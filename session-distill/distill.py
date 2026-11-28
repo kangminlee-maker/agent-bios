@@ -354,8 +354,11 @@ def cmd_declare(args):
                                   split_csv(args.invalidates))
         say(f"amended {run_dir}: declaration_seq {amendment['seq']}, invalidates {amendment['invalidates']}")
     elif args.from_file:
-        run = declare.create(run_dir, json.loads(pathlib.Path(args.from_file).read_text(encoding="utf-8")))
-        say(f"declared {run_dir}: declaration_seq {run['declaration_seq']}")
+        # the seats the declaration leaves out come from seats.json's launch-profile tiers, recorded as resolved
+        run = declare.create(run_dir, declare.fill_seats(json.loads(pathlib.Path(args.from_file).read_text(encoding="utf-8"))))
+        filled = ", ".join(key + "=" + run["seats"][key] for key in (run.get("seat_resolution") or {}).get("filled") or {})
+        say(f"declared {run_dir}: declaration_seq {run['declaration_seq']}"
+            + (f", seats filled from launch-profile tiers: {filled}" if filled else ""))
     elif args.set:
         declare.set_fields(run_dir, assignments_of(args))
         say(f"set {len(args.set)} field(s) in {run_dir}/run.json")
@@ -1012,6 +1015,23 @@ def self_test():
         code, err = cli("declare", "--run-id", "r1", "--from", str(out / "declaration.json"))
         control("declare writes run.json at declaration_seq 0",
                 code == 0 and records.read_json(records.run_json_path(run_dir))["declaration_seq"] == 0, err)
+        # the seats the declaration leaves out are filled from seats.json's launch-profile tiers and recorded; the
+        # ones it names are kept as written (owner, 2026-11-29)
+        from runlib import gate as seat_gate
+        r1_run, fx_seats = records.read_json(records.run_json_path(run_dir)), declare.fixture()["seats"]
+        left_out = {key: seat for key, seat in seat_gate.seat_defaults().items() if key not in fx_seats}
+        control("declare fills the seats a declaration leaves out from the launch-profile tiers",
+                bool(left_out) and all(r1_run["seats"].get(key) == seat for key, seat in left_out.items())
+                and all(r1_run["seats"].get(key) == seat for key, seat in fx_seats.items())
+                and r1_run.get("seat_resolution") == {
+                    "profile": "launch/agent-launch.toml", "profile_sha256": seat_gate.launch_profile_sha256(),
+                    "filled": {key: seat_gate.seat_default_tiers()[key] for key in left_out}}, f"{err} {r1_run.get('seat_resolution')}")
+        (out / "forged.json").write_text(json.dumps({**declare.fixture(), "seat_resolution": {
+            "profile": "launch/agent-launch.toml", "profile_sha256": "0" * 64, "filled": {"S3": "claude:helm"}}}), encoding="utf-8")
+        code, err = cli("declare", "--run-id", "r-forged", "--from", str(out / "forged.json"))
+        control("declare refuses a declaration that carries its own seat resolution",
+                code == 1 and "DECLARATION_INVALID seat_resolution" in err
+                and not records.run_json_path(out / "r-forged").exists(), err)
         bad = {**declare.fixture(), "seats": {**declare.fixture()["seats"], "S4": "claude:claude-opus-9-9/high"}}
         (out / "bad.json").write_text(json.dumps(bad), encoding="utf-8")
         code, err = cli("declare", "--run-id", "r2", "--from", str(out / "bad.json"))

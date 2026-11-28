@@ -1935,7 +1935,7 @@ class Supervisor:
         run, _digest, _amendments = records.declaration_state(self.run_dir, who="dispatch")
         held = gate.seats(self.seats_path)
         declared = {v for k, v in run["seats"].items() if k == stage or k.startswith(f"{stage}.")}
-        if seat not in declared | set(held.get("stage_seats", {}).get(stage, [])):
+        if seat not in declared | set(gate.stage_seats(held).get(stage, [])):
             raise Refused(f"SEAT_UNPINNED {call_id}: {seat} is neither declared in run.json nor pinned in seats.json for {stage}")
         # what the driver sends, counted by the rule's owner over everything this call SENDS: the packet
         # (its template, principles block and window payload are one object by now), the schema, and what
@@ -3799,7 +3799,7 @@ def self_test(scratch=None):
     # file the admission reads, never copied, so re-measuring preflight cannot leave this test behind. The
     # seat and the Claude host version are read from it too, so a re-pin moves this suite with it.
     vstage = "S3"
-    vseat, pinned_claude = gate.seats()["stage_seats"][vstage][0], gate.seats()["hosts"]["claude"]["version"]
+    vseat, pinned_claude = gate.stage_seats()[vstage][0], gate.seats()["hosts"]["claude"]["version"]
     claude_flags = gate.pinned_flags_sha256("claude", pinned_claude, "hermetic")
     claude_allowance = gate.seats()["hosts"]["claude"]["host_allowance"]["hermetic"]["allowance_tokens"]
 
@@ -5140,23 +5140,24 @@ def self_test(scratch=None):
             control("call-reserved-before-the-run-stopped-dispatches-nothing", (got or "").startswith("RUN_STOPPED INPUT_BOUND_EXCEEDED")
                     and launches == before and not (dv / "calls" / later["call_id"]).exists(), f"{got} {launches[len(before):]}")
 
-    # seats are pinned per stage (design §4 in seats.json, or run.json); a view-window call needs its measured allowance
-    design_4 = {  # design §4's stage table, "Seat (default)" column, copied by hand
-        "S3": ["claude:claude-sonnet-5-5/high"], "S4": ["claude:claude-opus-5-5/high"],
-        "S6": ["claude:claude-opus-5-5/high", "codex:gpt-6-astra/xhigh", "claude:claude-sonnet-5-5/medium", "codex:gpt-6-luna/medium"],
-        "S7": ["claude:claude-opus-5-5/high"], "S7b": ["codex:gpt-6-astra/xhigh"], "S9b": ["codex:gpt-6-astra/high"]}
-    # the owner's departures from that table, each named with its date: approving the C3 run (2026-11-12) the owner
-    # seated gpt-6.1-sol as S6's Judge B in place of gpt-6-astra, and on 2026-11-13 seated the same model for S7b and
-    # S9b; on 2026-11-24 the three moved to gpt-6.2-sol with the launch profile (D-20261124-ebb701). A seat that
-    # differs from §4 and is not listed here fails.
-    owner_departures = {("S6", 1): "codex:gpt-6.2-sol/xhigh", ("S7b", 0): "codex:gpt-6.2-sol/xhigh",
-                        ("S9b", 0): "codex:gpt-6.2-sol/high"}
-    expected_seats = {stage: [owner_departures.get((stage, n), seat) for n, seat in enumerate(row)] for stage, row in design_4.items()}
-    pinned = {k: v for k, v in gate.seats().get("stage_seats", {}).items() if not k.startswith("$")}
-    control("stage-seats-are-design-section-4", pinned == expected_seats, f"{pinned}")
-    control("and-an-owner-departure-replaces-a-seat-the-design-names",
-            all(design_4[stage][n] != seat for (stage, n), seat in owner_departures.items()) and expected_seats != design_4,
-            f"{owner_departures}")
+    # seats are pinned per stage through seats.json's launch-profile tiers (or declared in run.json); a view-window call
+    # needs its measured allowance. The owner's table of 2026-11-29 (D-20261129-946698), copied by hand: each stage on
+    # the tier its work matches, each cross review on the same tier of the other host, S9b's per-row check on WORKHORSE,
+    # and no SWEEP seat. Until then the seats were model names, design §4 and the owner's departures from it.
+    import tomllib
+    owner_tiers = {"S3": "claude:workhorse", "S4": "claude:helm", "S6.A": "claude:helm", "S6.B": "codex:helm",
+                   "S6.sweep_a": "claude:workhorse", "S6.sweep_b": "codex:workhorse", "S7": "claude:helm",
+                   "S7b": "codex:helm", "S9b": "codex:workhorse"}
+    control("seat-tiers-are-the-owner-s-table", gate.seat_default_tiers() == owner_tiers, f"{gate.seat_default_tiers()}")
+    # read from the launch profile here by this suite's own reading, not through gate.launch_tiers
+    profile = tomllib.loads(gate.LAUNCH_PROFILE.read_text(encoding="utf-8"))
+    by_profile = {}
+    for key, ref in owner_tiers.items():
+        host, _colon, tier = ref.partition(":")
+        bound_tier = profile["hosts"][host]["tiers"][tier]
+        by_profile.setdefault(key.split(".")[0], []).append(f"{host}:{bound_tier['model']}/{bound_tier['effort']}")
+    control("and-each-stage-seat-is-its-tier-in-the-launch-profile", gate.stage_seats() == by_profile,
+            f"{gate.stage_seats()} {by_profile}")
     # a slot is unmeasured (no number) or measured (a positive count and the measurement it came from);
     # the negative rows build their own slots, so the control keeps testing when every live slot is measured
     def allowance_slot_problem(slot):
@@ -5202,8 +5203,12 @@ def self_test(scratch=None):
     plain, measured = supervisor(da), supervisor(da, seats_path=measured_seats)
     got, untouched = admitted(plain, "S6", "claude:claude-opus-5-5/max", False)
     control("seat-neither-declared-nor-pinned-refused", (got or "").startswith("SEAT_UNPINNED") and untouched, f"{got}")
-    got, _untouched = admitted(plain, "S6", "codex:gpt-6-luna/medium", False)
-    control("seat-pinned-by-design-section-4-admitted", got is None, f"{got}")
+    # a seat seats.json pins for S6 through its tier and the run does not declare, so admission is the pin's alone
+    tier_pinned = gate.seat_defaults()["S6.sweep_b"]
+    got, _untouched = admitted(plain, "S6", tier_pinned, False)
+    control("seat-pinned-through-its-tier-admitted",
+            got is None and tier_pinned not in records.declaration_state(da, who="dispatch self-test")[0]["seats"].values(),
+            f"{got} {tier_pinned}")
     got, untouched = admitted(supervisor(da, seats_path=claude_unmeasured), vstage, vseat, True)
     control("view-window-call-without-a-measured-allowance-refused", (got or "").startswith("ALLOWANCE_UNMEASURED") and untouched,
             f"{got}")
