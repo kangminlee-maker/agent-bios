@@ -1,12 +1,14 @@
 # Re-pinning distill's hosts and moving its seats
 
 Distill dispatches each host only to the binary and version `session-distill/seats.json` pins
-(`hosts.<host>.version`, `hosts.<host>.path`), and seats each stage on the model `stage_seats` names. Three
-events oblige work here: Claude Code updates, the Codex CLI updates, or a seat moves to another model (with the
-launch profile's tiers, D-20261124-ebb701). When the pinned file is gone, dispatch refuses
+(`hosts.<host>.version`, `hosts.<host>.path`), and seats each stage on the launch-profile tier `seat_tiers`
+names, whose model and effort `gate.stage_seats` reads from the checkout's `launch/agent-launch.toml` (owner,
+2026-11-29). Three events oblige work here: Claude Code updates, the Codex CLI updates, or a tier the profile
+binds moves to another model, which moves every distill seat on that tier with it. When the pinned file is gone, dispatch refuses
 `HOST_BINARY_UNPINNED`. `gate.seats_problems` refuses a path that does not name its version
-(`PIN_PATH_VERSION`), a measurement that names another version than the pin (`PIN_STALE`), and a seated seat
-with no capacity row (`CAPACITY_UNDECLARED`).
+(`PIN_PATH_VERSION`), a measurement that names another version than the pin (`PIN_STALE`), a seated seat
+with no capacity row (`CAPACITY_UNDECLARED`), a tier that does not resolve or is SWEEP (`SEAT_TIER_UNKNOWN`,
+`SEAT_TIER_EXCLUDED`), and a cross review on the host of the work it reviews (`CROSS_REVIEW_SAME_PROVIDER`).
 
 Steps marked **(model call)** make live calls: they need the owner's leave, and nothing here runs them for
 you. Reading the owner's sessions needs its own approval for each read (D-20261103-c2f013). Everything else
@@ -16,9 +18,11 @@ What a pin still lacks is stated in `seats.json` itself; list it rather than tru
 
 ```bash
 python3 -I - <<'PY'
-import json
+import json, sys
+sys.path.insert(0, "session-distill")
+from runlib import gate  # the seats are the tiers, resolved through the launch profile
 d = json.load(open("session-distill/seats.json"))
-seated = {s for k, row in d["stage_seats"].items() if not k.startswith("$") for s in row}
+seated = {s for row in gate.stage_seats(d).values() for s in row}
 for host, h in d["hosts"].items():
     if not isinstance(h, dict):
         continue
@@ -235,10 +239,13 @@ refuses a binding that no prompting guide names.
    reference (then the mirrors), `docs/advanced-launch.md`, the expectations in `gates/check_parity.py` and
    `launch/test-tier-effort.py`, and `gates/goldens/review-matrix.json` recaptured with
    `python3 gates/capture-review-goldens.py`. Record the binding with `decisions/record-decision.py`.
-4. **Distill's seats (offline).** `stage_seats` in `seats.json`; the owner's departures from design §4 in
-   `runlib/dispatch.py`'s self-test (`owner_departures`), which holds the pinned seats against the design; and a
-   `seat_capacity` row for every newly seated seat — for Codex from the catalogue (Codex step 3), for Claude the
-   host-reported window, which takes a call (Claude step 6).
+4. **Distill's seats (offline).** They follow step 3 by themselves: `seat_tiers` in `seats.json` names a tier
+   per seat key, and the model and effort are the profile's. What step 3 leaves to do is a `seat_capacity` row
+   for every model a tier now resolves to — for Codex from the catalogue (Codex step 3), for Claude the
+   host-reported window, which takes a call (Claude step 6); until it is there, `gate.seats_problems` names the
+   seat `CAPACITY_UNDECLARED` and the commit hook fails. The script at the top lists it. Moving a stage to
+   another tier is an owner's decision: `seat_tiers`, and the owner's table in `runlib/dispatch.py`'s self-test
+   (`owner_tiers`), with a decision record. A run already declared keeps the seats its `run.json` holds.
 5. **The measurements (model calls, the owner's go).**
    - Distill's host allowance for the host of S3's seat, when S3's model changes (Codex step 6, Claude step 6):
      the counts are in the serving model's tokens, so a new model re-measures it even on an unchanged host

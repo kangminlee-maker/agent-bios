@@ -2377,7 +2377,7 @@ def self_test():
                 and "with its retry's correction room" in short_by_one, short_by_one)
 
         # W r1, F4: a run that died holding a reservation of S4 is closed, or refused beside, when S4 runs again
-        s4_seat = gate.seats()["stage_seats"][STAGE][0]
+        s4_seat = gate.stage_seats()[STAGE][0]
 
         def reserved_copy(label, plant=None):
             """A copy of the golden run whose S4 reservation a dead run left open, `plant` marking what it got to."""

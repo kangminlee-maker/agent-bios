@@ -35,6 +35,14 @@ optional field, is an earlier run's measured table of what a token covers per se
 it only where its own run has measured nothing of that seat and kind (`dispatch.measured_density`).
 Nothing copies it forward; whoever declares the run writes it.
 
+`fill_seats` is what `distill.py declare --from` does before `create`: every seat key seats.json
+seats through a launch-profile tier and the declaration leaves out takes that tier's model and
+effort from the checkout's `launch/agent-launch.toml`, and `seat_resolution` records which keys
+were filled from which tier and the sha256 of the profile they were resolved against, so the run
+holds concrete seats and says where they came from (owner, 2026-11-29). A seat the declaration
+names is kept as written. `create` itself fills nothing, so a run.json that seats no stage key is
+still refused by that stage by name.
+
   declare.py --self-test
 """
 import ast
@@ -159,6 +167,8 @@ def semantic_errors(run):
     if view_seat not in run["host_allowance"]:
         errors.append(f"ALLOWANCE_UNDECLARED seats.{VIEW_WINDOW_STAGE}: {view_seat} reads view windows and "
                       f"has no host_allowance entry")
+    errors.extend(f"DECLARATION_INVALID seat_resolution.filled.{key}: not a seat this declaration names"
+                  for key in ((run.get("seat_resolution") or {}).get("filled") or {}) if key not in run["seats"])
     return errors + density_errors(run) + retry_errors(run) + scope_errors(run)
 
 
@@ -334,6 +344,28 @@ def _validated(run, repo):
         raise Refused("\n".join(errors))
 
 
+def fill_seats(run, seats_doc=None, profile=None):
+    """`run` with every seat key seats.json seats through a launch-profile tier, and the declaration leaves out, taken
+    from that tier (`gate.seat_defaults`), and `seat_resolution` recording the keys filled, the tier each came from and
+    the sha256 of the launch profile resolved against. A seat the declaration names is kept. Nothing is added when the
+    declaration names every key. `seat_resolution` is written here, never declared: a declaration carrying one is
+    refused, since it would state a resolution nothing made."""
+    if "seat_resolution" in run:
+        raise Refused("DECLARATION_INVALID seat_resolution: written by declare when it fills a seat, never declared")
+    profile = gate.LAUNCH_PROFILE if profile is None else pathlib.Path(profile)
+    tiers = gate.launch_tiers(profile)
+    defaults = gate.seat_defaults(seats_doc, tiers)
+    named = dict(run.get("seats") or {})
+    filled = {key: seat for key, seat in defaults.items() if key not in named}
+    if not filled:
+        return run
+    refs = gate.seat_default_tiers(seats_doc)
+    return {**run, "seats": {**named, **filled},
+            "seat_resolution": {"profile": str(profile.relative_to(REPO)) if profile.is_relative_to(REPO) else str(profile),
+                                "profile_sha256": gate.launch_profile_sha256(profile),
+                                "filled": {key: refs[key] for key in filled}}}
+
+
 def create(run_dir, run, repo=REPO):
     """Write `run.json` for a new run at declaration_seq 0 and bind its sha256 to seq 0 in the
     declaration log; a declaration is never replaced."""
@@ -412,7 +444,7 @@ def fixture():
     digest = lambda name: records.sha256_bytes(name.encode())  # noqa: E731
     pinned = gate.seats()
     claude = pinned["hosts"]["claude"]["version"]
-    sonnet, opus = pinned["stage_seats"][VIEW_WINDOW_STAGE][0], "claude:claude-opus-5-5/high"
+    sonnet, opus = gate.stage_seats()[VIEW_WINDOW_STAGE][0], "claude:claude-opus-5-5/high"
     astra = "codex:gpt-6-astra/xhigh"
     return {
         "question": "Which repeated work patterns deserve a place in the library?",
@@ -499,6 +531,41 @@ def self_test():
             return [f"RAISED {exc!r}"]
         return []
 
+    # S0 fills the seats a declaration leaves out from seats.json's launch-profile tiers (owner, 2026-11-29). The
+    # profile here is a planted copy whose tiers bind models of its own, so the controls test the fill rather than
+    # whichever models the real profile binds today, and keep testing when it moves.
+    with tempfile.TemporaryDirectory(prefix="declare-tiers-") as tmp:
+        planted_profile = pathlib.Path(tmp) / "agent-launch.toml"
+        planted_profile.write_text("".join(
+            f'[hosts.{host}.tiers.{tier}]\nmodel = "planted-{host}-{tier}"\neffort = "high"\n\n'
+            for host in ("claude", "codex") for tier in gate.SEAT_TIERS), encoding="utf-8")
+        planted_seats = {"seat_tiers": {"S3": "claude:workhorse", "S7": "claude:helm", "S9b": "codex:workhorse"},
+                         "cross_review": {"S9b": "S7"}}
+        bare = {**fixture(), "seats": {"S3": "claude:named/high"}}
+        filled = fill_seats(bare, planted_seats, planted_profile)
+        control("S0 fills every seat a declaration leaves out from its launch-profile tier and keeps a named one",
+                [] if filled["seats"] == {"S3": "claude:named/high", "S7": "claude:planted-claude-helm/high",
+                                          "S9b": "codex:planted-codex-workhorse/high"}
+                and filled.get("seat_resolution") == {"profile": str(planted_profile),
+                                                  "profile_sha256": gate.launch_profile_sha256(planted_profile),
+                                                  "filled": {"S7": "claude:helm", "S9b": "codex:workhorse"}}
+                else [f"{filled['seats']} {filled.get('seat_resolution')}"])
+        whole = {**fixture(), "seats": {"S3": "claude:named/high", "S7": "claude:x/high", "S9b": "codex:y/high"}}
+        control("a declaration that names every seat key is filled with nothing",
+                [] if fill_seats(whole, planted_seats, planted_profile) == whole else ["changed"])
+        control("a declaration carrying its own seat resolution is refused",
+                refusal(fill_seats, {**bare, "seat_resolution": {"profile": "p", "profile_sha256": "0" * 64,
+                                                                 "filled": {"S7": "claude:helm"}}},
+                        planted_seats, planted_profile),
+                "DECLARATION_INVALID seat_resolution")
+        control("seats.json naming the sweep tier fills nothing and is refused by name",
+                refusal(fill_seats, bare, {"seat_tiers": {"S7": "claude:sweep"}}, planted_profile),
+                "SEAT_TIER_EXCLUDED seat_tiers.S7")
+    control("a seat resolution naming a key the declaration does not seat is refused",
+            mutated(lambda run: run.update(seat_resolution={"profile": "launch/agent-launch.toml", "profile_sha256": "0" * 64,
+                                                            "filled": {"S99": "claude:helm"}})),
+            "DECLARATION_INVALID seat_resolution.filled.S99")
+
     # The declaration's fields, copied here once: design §4.1's contents plus what the plan adds
     # (WP-01: declaration_seq, host_allowance, destinations; P3 / design §13.2: account, hosts) and
     # `posture`, whose authority is design/session-distill/2026-10-21T0318--2d4fbd4--plan-addendum-wp01.md,
@@ -516,9 +583,9 @@ def self_test():
     control("schema-requires-exactly-the-declared-fields",
             [] if set(SCHEMA["required"]) == declared
             and set(SCHEMA["properties"]) == declared | {"density", "retry", "retrieval", "judge",
-                                                          "sweeps", "environment"}
+                                                          "sweeps", "environment", "seat_resolution"}
             and all(f"{name} (optional)" in SCHEMA["$comment"]
-                    for name in ("density", "retry", "retrieval", "judge", "sweeps", "environment"))
+                    for name in ("density", "retry", "retrieval", "judge", "sweeps", "environment", "seat_resolution"))
             else [f"schema requires {sorted(SCHEMA['required'])}, declares {sorted(SCHEMA['properties'])}"])
     measured = {"bytes_per_token": 1.852, "measured_in": "c2-20261110", "samples": 8, "at": "2026-11-10T23:22:00+09:00"}
     s3_seat = fixture()["seats"][VIEW_WINDOW_STAGE]  # a name of its own: `sonnet` is assigned later in this function

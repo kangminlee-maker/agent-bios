@@ -3134,7 +3134,7 @@ def self_test():
               "quarantined by name", [q["reason"] for q in golden(root, "nobound", overhead=bound.INPUT_BOUND - 10_000)["manifest"]["quarantined"]],
               "WINDOW_UNBOUNDED")
         # The S3 seat and the Claude host version these controls cut against are the checkout's pins.
-        s3_seat, pinned_claude = gate.seats()["stage_seats"]["S3"][0], gate.seats()["hosts"]["claude"]["version"]
+        s3_seat, pinned_claude = gate.stage_seats()["S3"][0], gate.seats()["hosts"]["claude"]["version"]
         # BA#1: cutting a window reads the SAME declaration the dispatcher admits against, and there is no
         # default - a window cut against an invented capacity is cut against nothing.
         refused("control, BA#1: a seat seats.json declares no context capacity for cuts no window",

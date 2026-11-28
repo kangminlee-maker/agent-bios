@@ -727,8 +727,9 @@ def self_test():
                    "S7b": {"s7b": lambda: json.loads(s7b.schema_bytes())},
                    "S9b": {"s9b": lambda: json.loads(s9b.schema_bytes())}}
         seats_doc = json.loads((REPO / "session-distill" / "seats.json").read_text(encoding="utf-8"))
-        codex_stages = {stage for stage, held in seats_doc["stage_seats"].items()
-                        if not stage.startswith("$") and any(str(seat).startswith("codex:") for seat in held)}
+        from runlib import gate as gates  # gate imports this module, so inside the self-test only
+        codex_stages = {stage for stage, held in gates.stage_seats(seats_doc).items()
+                        if any(str(seat).startswith("codex:") for seat in held)}
         handed = {name: json.loads(schema_bytes(make())) for stage in sent_by for name, make in sent_by[stage].items()}
         found = {name: provider_schema(held, "codex") for name, held in handed.items()}
         reached = []
