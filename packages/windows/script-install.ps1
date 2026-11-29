@@ -21,6 +21,11 @@ $ErrorActionPreference = 'Stop'
 # PowerShell 7 enumerates it, so an empty list arrives as $null there. The cast and
 # the filter yield the same string array, possibly empty, in both.
 $approvedScriptSigners = [string[]]@([string[]](ConvertFrom-Json -InputObject '__AGENT_BIOS_SCRIPT_SIGNERS__') | Where-Object { $_ })
+# The CPython series this release's dependencies were built for; the builder fills it from
+# packages/windows/python-runtime.json, so the pin is the only place it is written.
+$pythonSeries = '__AGENT_BIOS_PYTHON_SERIES__'
+if ($pythonSeries -notmatch '^3\.\d+$') { throw 'This bootstrap was not built with a CPython series.' }
+$pythonMinor = [int]$pythonSeries.Split('.')[1]
 # A preview build carries no signer: the release had no signing identity yet. It
 # never runs silently; the caller must accept it, and stable builds refuse the flag.
 $unsignedPreview = (@($approvedScriptSigners).Count -eq 0)
@@ -147,9 +152,9 @@ function Get-ApprovedPython([string]$Candidate, [object[]]$Signers, [switch]$Req
         if ($LASTEXITCODE -ne 0) { throw "Python execution was denied or failed (exit $LASTEXITCODE)." }
         $info = ($probe -join "`n") | ConvertFrom-Json
         $executionFailure = $false
-        if ($info.version[0] -ne 3 -or $info.version[1] -ne 13 -or $info.bits -ne 64 -or
+        if ($info.version[0] -ne 3 -or $info.version[1] -ne $pythonMinor -or $info.bits -ne 64 -or
             $info.machine -notin @('AMD64', 'x86_64') -or $info.implementation -ne 'cpython') {
-            throw 'This release requires approved CPython 3.13 x64.'
+            throw "This release requires approved CPython $pythonSeries x64."
         }
         if (-not [string]::Equals([IO.Path]::GetFullPath([string]$info.executable), $full, [StringComparison]::OrdinalIgnoreCase)) {
             throw 'Python resolved to a different executable than the approved candidate.'
@@ -169,8 +174,8 @@ function Find-ApprovedPython([object[]]$Signers) {
             $candidates.Add($command.Source)
         }
     }
-    foreach ($key in @('HKCU:\Software\Python\PythonCore\3.13\InstallPath',
-                        'HKLM:\Software\Python\PythonCore\3.13\InstallPath')) {
+    foreach ($key in @("HKCU:\Software\Python\PythonCore\$pythonSeries\InstallPath",
+                        "HKLM:\Software\Python\PythonCore\$pythonSeries\InstallPath")) {
         if (Test-Path -LiteralPath $key) {
             $item = Get-Item -LiteralPath $key
             $executable = [string]$item.GetValue('ExecutablePath')
@@ -227,7 +232,7 @@ try {
     $manifest = Get-Content -LiteralPath $manifestFile -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($manifest.schema_version -ne 1 -or $manifest.platform -cne 'windows-x64' -or
         $manifest.version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$' -or
-        $manifest.runtime.version -notmatch '^3\.13\.\d+$' -or $manifest.runtime.architecture -cne 'x64' -or
+        $manifest.runtime.version -notmatch ('^' + [regex]::Escape($pythonSeries) + '\.\d+$') -or $manifest.runtime.architecture -cne 'x64' -or
         @($manifest.runtime.publisher_thumbprints).Count -eq 0) {
         throw 'Release metadata has an unsupported schema, version, platform or trust policy.'
     }
@@ -270,7 +275,7 @@ try {
     elseif ($PrivateRuntime) { $python = $null }
     else { $python = Find-ApprovedPython @($manifest.runtime.publisher_thumbprints) }
     if (-not $python) {
-        if ($NoRuntimeDownload) { throw 'No approved CPython 3.13 x64 is available. Use your approved Python deployment or specify -PythonPath.' }
+        if ($NoRuntimeDownload) { throw "No approved CPython $pythonSeries x64 is available. Use your approved Python deployment or specify -PythonPath." }
         Write-Host 'No compatible approved Python found. Preparing the pinned application-private Python runtime.'
         $stage = 'approved Python acquisition'
         $runtimeArchive = Join-Path $temporaryRoot 'python.zip'
