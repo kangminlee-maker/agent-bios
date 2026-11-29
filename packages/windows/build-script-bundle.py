@@ -92,9 +92,11 @@ def main():
     package.mkdir(parents=True);deps.mkdir();commands.mkdir()
     meta=json.loads((ROOT/'package.json').read_text(encoding='utf-8'))
     for name in [*meta['files'],'package.json','LICENSE']:
-        if name=='provenance.json':continue
+        # A `!pattern` entry is npm's bytecode exclusion, not a path; the installer skips it the
+        # same way and applies its own cache rule, which the ignore patterns below restate.
+        if name=='provenance.json' or name.startswith('!'):continue
         source,target=ROOT/name,package/name
-        if source.is_dir():shutil.copytree(source,target,ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
+        if source.is_dir():shutil.copytree(source,target,ignore=shutil.ignore_patterns('__pycache__','*.pyc','*.pyo'))
         else:target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,target)
     subprocess.run([sys.executable,'-m','pip','install','--disable-pip-version-check','--no-compile','--target',str(deps),'jsonschema==4.25.1','colorama==0.4.6'],check=True)
     # pip --target also emits console-script launchers (jsonschema.exe); the
