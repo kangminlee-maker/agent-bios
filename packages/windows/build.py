@@ -16,9 +16,11 @@ app = out / 'app'; package = app / 'package'; runtime = app / 'python'
 package.mkdir(parents=True); runtime.mkdir()
 manifest = json.loads((root / 'package.json').read_text())
 for name in [*manifest['files'], 'package.json', 'LICENSE']:
-    if name == 'provenance.json': continue
+    # A `!pattern` entry is npm's bytecode exclusion, not a path; the installer skips it the
+    # same way and applies its own cache rule, which the ignore patterns below restate.
+    if name == 'provenance.json' or name.startswith('!'): continue
     src, dst = root / name, package / name
-    if src.is_dir(): shutil.copytree(src, dst, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+    if src.is_dir(): shutil.copytree(src, dst, ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.pyo'))
     else: dst.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(src, dst)
 base = Path(sys.base_prefix)
 for pattern in ('*.exe', '*.dll', 'LICENSE*'):
