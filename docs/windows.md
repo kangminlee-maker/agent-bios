@@ -31,19 +31,28 @@ Windows workflow builds and exercises this route on every change; the Windows
 script release workflow publishes it as a GitHub release whose page carries the
 one-line PowerShell command for that exact release.
 
-The repository's GitHub Pages installation page also provides a shorter command
-at a fixed address. It names `powershell` and relaxes that process's execution
-policy, so it runs from the Command Prompt and the Run box as well as from an open
-PowerShell, and on a machine whose policy nobody changed. It saves the script to a
-fixed name under the temporary directory and invokes that file, rather than
-evaluating the downloaded text: the bootstrap authenticates itself through its own
-file path, which text piped into the shell does not have. The command carries no
-PowerShell variable, because a command pasted into PowerShell is expanded by that
-shell before the child starts. This convenience command trusts the HTTPS
-site for the initial script; it does not check that script's hash before execution.
-Dependent downloads still undergo the installer's checks. The fixed address
-serves an explicitly promoted release, so publishing another release does not
-silently change it. Preview commands retain `-AcceptUnsignedPreview`.
+The repository's GitHub Pages installation page also provides a short command at
+a fixed address: `irm <address>/install.ps1 | iex` in PowerShell, or the same
+program behind `powershell -c` from the Command Prompt and the Run box. The address
+serves a generated first stage, not the release bootstrap. Evaluated as text, the
+first stage is not subject to the execution policy. It downloads the promoted
+release's bootstrap from its immutable release asset, refuses it unless its SHA-256
+matches the value pinned inside, relaxes the execution policy for the current
+PowerShell process only, and invokes the checked file in that session, so the
+installed commands work there at once; from the Command Prompt they work in a new
+window. Because `irm | iex` cannot pass arguments, the installer's options are
+environment variables: `AGENT_BIOS_INSTALL_ROOT` installs into another folder and
+`AGENT_BIOS_NO_LAUNCH` skips opening setup. For a preview release the first stage
+prints a warning and supplies `-AcceptUnsignedPreview` itself. The older form of
+the command, which saves the address's script and invokes it with that flag, runs
+the same first stage.
+
+This convenience command trusts the HTTPS site for the first stage; it does not
+check that script's hash before execution. The fixed address serves an explicitly
+promoted release, so publishing another release does not silently change it.
+Endpoint-protection products can treat evaluating downloaded text as suspicious.
+On a managed machine that refuses it, use the release page's command, which saves
+the bootstrap and checks it before invoking the file.
 
 The same page carries a `curl` one-liner for macOS and Linux. That route is not
 this Windows distribution: it installs the published npm package, which needs
@@ -64,7 +73,7 @@ it prints a warning when accepted; the manifest and asset hashes pinned inside
 the script are still enforced. New preview release pages carry a tag-pinned command with that flag and a
 bootstrap digest check before execution. Older preview pages may require the user
 to compare the published bootstrap digest separately; their assets are not rewritten. Each published
-command relaxes the execution policy for the process it starts, because a machine
+command relaxes the execution policy for one PowerShell process, because a machine
 nobody configured refuses scripts under the default Restricted policy. Neither
 that relaxation nor anything installed edits the machine's saved policy, and a
 policy imposed by a domain still refuses: the invocation's own error names it.

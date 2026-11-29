@@ -7,6 +7,7 @@ so a caller that runs what this prints is running what a user would paste.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -24,14 +25,20 @@ def commands() -> dict[str, str]:
     owner, name = repository.split("/")[-2:]
     site = f"https://{owner.lower()}.github.io/{name}"
     config = json.loads((ROOT / "packages/windows/install-site.json").read_text(encoding="utf-8"))
-    _, _, channel = module.release_identity(config, repository)
-    return {"windows": module.install_command(site, channel),
-            "posix": module.posix_install_command(site)}
+    module.release_identity(config, repository)
+    return {"windows": module.install_command(site),
+            "windows-cmd": module.cmd_install_command(site),
+            "posix": module.posix_install_command(site),
+            # Not commands: what a check needs to run them somewhere else and to know
+            # which bytes the fixed address must serve.
+            "site": site,
+            "first-stage-sha256": hashlib.sha256(module.first_stage(config, repository, site)).hexdigest()}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--platform", choices=("windows", "posix"), default="windows")
+    parser.add_argument("--platform", choices=("windows", "windows-cmd", "posix", "site", "first-stage-sha256"),
+                        default="windows")
     print(commands()[parser.parse_args().platform])
 
 

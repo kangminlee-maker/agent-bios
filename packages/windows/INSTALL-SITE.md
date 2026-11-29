@@ -5,9 +5,12 @@ new Windows machine. It preserves the existing environment selection, personal
 state and installation authority boundaries.
 
 The public entry point is `https://kangminlee-maker.github.io/agent-bios/`.
-Its `install.ps1` path serves the exact bytes of one published release asset.
-`bootstrap.json` records the promoted release and bootstrap SHA256. The index
-provides the corresponding short PowerShell command.
+Its `install.ps1` path serves a first stage generated for one published release:
+it downloads that release's bootstrap asset and invokes it only after its SHA256
+matched the pinned value. `bootstrap.json` records the promoted release, the
+bootstrap SHA256 and the first stage's own SHA256. The index provides the short
+commands, `irm <address>/install.ps1 | iex` for PowerShell and the same program
+behind `powershell -c` for the Command Prompt and the Run box.
 
 ## Promote a release
 
@@ -18,10 +21,14 @@ provides the corresponding short PowerShell command.
 3. Run `python3 packages/windows/build-install-site.py`. The builder downloads
    the immutable asset over HTTPS and refuses a digest mismatch. Review
    `dist/install-site/` and commit through the normal repository gates.
-4. Push to `feat/windows-native` (or `main` after integration). The installation
-   address workflow deploys only the generated distribution files. It then
-   downloads the public script anonymously on Windows, verifies the digest and
-   parses it with Windows PowerShell 5.1.
+4. Push to `feat/windows-native` (or `main` after integration). Before deploying,
+   the installation address workflow runs every published Windows command against
+   the built site served locally (`packages/windows/check-install-site.ps1`), from
+   a Restricted execution policy in Windows PowerShell 5.1, PowerShell 7 and the
+   Command Prompt. It then deploys only the generated distribution files, downloads
+   the public script anonymously, verifies the first stage's digest, parses it with
+   Windows PowerShell 5.1 and runs the same commands against the public address.
+   A run dispatched from another branch qualifies the site and does not deploy.
 
 Pages uses the GitHub Actions build type and the `github-pages` environment.
 Only the designated publishing branches should be admitted by that environment.
@@ -41,13 +48,18 @@ version-specific, caller-verified command available on the release page for
 people who need that contract. Older release pages may require a separate hash
 comparison; the site does not rewrite their immutable assets or release notes.
 
-The preview flag remains explicit. The Windows command relaxes the execution policy
-for the one process it starts and names the interpreter, so it runs on an
-unconfigured machine and from cmd.exe or the Run box; the machine's saved policy is
-not edited and a domain-imposed policy still refuses. Neither command evaluates a
-downloaded string, and neither treats a script's self-check as verification before
-its execution. Moving this address from preview to stable also changes the displayed
-command to omit the preview-only flag.
+For a preview release the first stage prints a warning and supplies
+`-AcceptUnsignedPreview` itself: promoting a preview to this address is the
+deliberate acceptance, and the version-specific release command keeps the explicit
+flag. The first stage is evaluated as text, so the execution policy does not apply
+to it; it relaxes the policy for the current PowerShell process before it invokes
+the saved bootstrap, the machine's saved policy is not edited, and a domain-imposed
+policy still refuses. The bootstrap is invoked as a file, so a stable release's own
+signature check runs as it does from the release command. Moving this address from
+preview to stable changes only the first stage: it then supplies no flag.
+Endpoint-protection products can treat evaluating downloaded text as suspicious;
+the version-specific release command, which saves and checks the file before
+invoking it, is the alternative on a machine that refuses it.
 
 ## macOS and Linux
 

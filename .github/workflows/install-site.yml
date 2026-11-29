@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/install-site.yml'
       - 'packages/windows/build-install-site.py'
+      - 'packages/windows/check-install-site.ps1'
+      - 'packages/windows/publish-install-command.py'
       - 'packages/windows/install-site.json'
       - 'packages/posix/install.sh'
 permissions:
@@ -26,8 +28,25 @@ jobs:
       - uses: actions/upload-pages-artifact@v4
         with:
           path: dist/install-site
+  qualify-windows:
+    # Runs the published commands against the built site before it is public: a
+    # command that fails only on Windows must not reach the fixed address first.
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build the distribution site
+        run: python packages/windows/build-install-site.py
+      - name: Run every published Windows command against the site served locally
+        shell: powershell
+        run: ./packages/windows/check-install-site.ps1 -ServeDirectory dist/install-site -WorkRoot (Join-Path $env:RUNNER_TEMP 'qualify')
   deploy:
-    needs: build
+    needs: [build, qualify-windows]
+    # The github-pages environment admits only these branches, so a run dispatched
+    # from any other branch qualifies the site and stops here instead of failing.
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/windows-native'
     runs-on: ubuntu-latest
     permissions:
       pages: write
@@ -44,14 +63,19 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
       - name: Verify the public script in Windows PowerShell 5.1
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $repository = (Get-Content package.json | ConvertFrom-Json).repository.url -replace '^git\+', '' -replace '\.git$', ''
-          $parts = ([uri]$repository).AbsolutePath.Trim('/').Split('/')
-          $url = "https://$($parts[0].ToLowerInvariant()).github.io/$($parts[1])/install.ps1"
-          $expected = (Get-Content packages/windows/install-site.json | ConvertFrom-Json).bootstrap_sha256
+          # The expected bytes are derived from this checkout, so a published script
+          # that drifted from the promoted pin fails rather than being described.
+          $site = python packages/windows/publish-install-command.py --platform site
+          $expected = python packages/windows/publish-install-command.py --platform first-stage-sha256
+          if ($LASTEXITCODE -ne 0 -or -not $site -or -not $expected) { throw 'could not derive the expected first stage' }
+          $url = "$site/install.ps1"
           $path = Join-Path $env:RUNNER_TEMP 'published-install.ps1'
           $matched = $false
           for ($attempt = 0; $attempt -lt 12; $attempt++) {
@@ -62,33 +86,17 @@ jobs:
             if ($matched) { break }
             Start-Sleep -Seconds 10
           }
-          if (-not $matched) { throw 'Public bootstrap differs from the promoted release.' }
+          if (-not $matched) { throw 'The public first stage differs from the one this checkout promotes.' }
           $tokens = $null
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count) { throw ($errors | Out-String) }
           Write-Host "Anonymous download and PowerShell 5.1 parsing passed: $url"
-      - name: Run the published command the way a user pastes it
+      - name: Run every published Windows command against the public address
         shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          # Parsing the downloaded script cannot see this failure, and neither can
-          # any check on the command string: pasted into PowerShell, the published
-          # command sits inside THAT shell's quotes and is expanded before the child
-          # starts. A reported install died here with `= Join-Path C:\...` after the
-          # pasting shell consumed a $p the command meant for the child. The only
-          # check that sees it is running the command from a PowerShell prompt.
-          $command = python packages/windows/publish-install-command.py
-          if ($LASTEXITCODE -ne 0) { throw 'could not derive the published command' }
-          Write-Host $command
-          $root = Join-Path $env:RUNNER_TEMP 'pasted-install'
-          # -NoLaunch keeps the installed CLI from opening its interactive chooser on
-          # a runner with no terminal; everything before it is the published command.
-          Invoke-Expression ($command + " -NoLaunch -InstallRoot '$root'")
-          if (-not (Test-Path -LiteralPath (Join-Path $root 'bin/agent-bios.cmd'))) {
-            throw 'the pasted command did not install the commands'
-          }
-          Write-Host 'The published command runs from a PowerShell prompt.'
+        # Parsing the script cannot see a failure in how a shell hands the command to
+        # it; running the command from each place a user starts it can.
+        run: ./packages/windows/check-install-site.ps1 -WorkRoot (Join-Path $env:RUNNER_TEMP 'public')
   verify-posix:
     needs: deploy
     runs-on: ubuntu-latest
