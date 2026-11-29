@@ -12,23 +12,49 @@ bootstrap SHA256 and the first stage's own SHA256. The index provides the short
 commands, `irm <address>/install.ps1 | iex` for PowerShell and the same program
 behind `powershell -c` for the Command Prompt and the Run box.
 
-## Promote a release
+## Which release it serves
 
-1. Publish and qualify the Windows script release through the existing release
-   workflow. This site does not create a new application release.
-2. Set the release tag and final bootstrap digest in `install-site.json`. Take
-   the digest from the verified release artifacts, not a mutable latest URL.
-3. Run `python3 packages/windows/build-install-site.py`. The builder downloads
-   the immutable asset over HTTPS and refuses a digest mismatch. Review
-   `dist/install-site/` and commit through the normal repository gates.
-4. Push to `feat/windows-native` (or `main` after integration). Before deploying,
-   the installation address workflow runs every published Windows command against
-   the built site served locally (`packages/windows/check-install-site.ps1`), from
-   a Restricted execution policy in Windows PowerShell 5.1, PowerShell 7 and the
-   Command Prompt. It then deploys only the generated distribution files, downloads
-   the public script anonymously, verifies the first stage's digest, parses it with
-   Windows PowerShell 5.1 and runs the same commands against the public address.
-   A run dispatched from another branch qualifies the site and does not deploy.
+`install-site.json` is `{"follow": "npm-latest"}`: the site serves the newest Windows
+script release of the npm registry's latest version whose release run succeeded, a
+stable release above every preview. Until that version has one, it keeps serving the
+newest older one; it never serves a version newer than npm's. The bootstrap digest is
+that release's `checksums.json` value, and the builder downloads the asset again and
+refuses a mismatch. The deployment's `build` job resolves this once and hands the
+resulting tag and digest to every later job, so the jobs that qualify, serve and verify
+judge the same release. `bootstrap.json` records it under `windows_resolution`.
+
+**An npm release reaches Windows without a step here.** `.github/workflows/windows-follow.yml`
+runs every 30 minutes (and by hand, with a dry-run option) through
+`packages/windows/follow-npm-release.py`:
+
+1. When npm's latest version has no `windows-script-v<version>-preview.<n>` tag, it reads
+   the commit the published tarball names in `provenance.json` (after npm's SHA-512
+   check, and only from a clean pack that `main` contains), tags it
+   `windows-script-v<version>-preview.1`, and runs the release workflow on that tag. A
+   tag the workflow token creates starts no push run, so the release workflow accepts a
+   manual run whose ref is the named tag as publishing that existing tag.
+2. When a qualified release of npm latest exists and the public `bootstrap.json` names
+   another, it starts the installation address workflow on `main`.
+3. When a tag of npm latest exists without a successful run and none is running, it
+   fails and names the tag. It never mints a second tag: a build that fails the same way
+   every time would otherwise leave a tag behind every half hour.
+
+A later preview of the same version (a Python pin move, a builder fix) is still pushed by
+a person, as `windows-script-v<version>-preview.<n+1>` on a commit with the npm release's
+application files; the next tick serves it once its release run succeeds.
+
+To hold the site on one release instead, whatever npm serves, set `install-site.json` to
+exactly a tag and its final bootstrap digest (taken from the release's `checksums.json`,
+never a mutable latest URL) and push to `main`. Restoring `{"follow": "npm-latest"}`
+resumes following.
+
+Before deploying, the installation address workflow runs every published Windows command
+against the built site served locally (`packages/windows/check-install-site.ps1`), from a
+Restricted execution policy in Windows PowerShell 5.1, PowerShell 7 and the Command
+Prompt. It then deploys only the generated distribution files, downloads the public
+script anonymously, verifies the first stage's digest, parses it with Windows PowerShell
+5.1 and runs the same commands against the public address. A run dispatched from another
+branch qualifies the site and does not deploy.
 
 Pages uses the GitHub Actions build type and the `github-pages` environment.
 Only the designated publishing branches should be admitted by that environment.
@@ -36,7 +62,7 @@ The workflow needs `pages: write` and `id-token: write` for its deployment job;
 it has no release-publication permission. No custom domain is configured.
 
 A failed public check requires inspecting the deployment; it does not roll back
-automatically. To roll back deliberately, restore the previous pointer and
+automatically. To roll back deliberately, set a hold on the previous release and
 redeploy. CDN caches can briefly retain the previous complete, pinned script.
 
 ## Initial trust
@@ -76,12 +102,28 @@ or refused with the missing prerequisite named. User-facing detail is in
 
 **No agent-bios version is pinned here, and that is the difference between the two
 routes.** The Windows bootstrap carries the release assets' own digests, so which
-release it installs is part of what it verifies, and promotion is a deliberate step.
-This one resolves the registry's latest at install time and checks the tarball the
+release it installs is part of what it verifies, and a Windows release has to exist
+before the address can follow npm to it. This one resolves the registry's latest at install time and checks the tarball the
 way npm does, so publishing to npm needs no action on this site. What it pins is the
 private Python, because nothing else vouches for that download; changing the pin is
 an edit to `python-runtime.json`, which the builder holds to one build per supported
 machine.
+
+## The private Python pins
+
+Both routes download a pinned CPython where no usable one exists:
+`packages/posix/python-runtime.json` (python-build-standalone) and
+`packages/windows/python-runtime.json` (python.org's embeddable zip), on one series. The
+Windows series also fixes which approved Python a machine may reuse, because the bundled
+dependencies are built for it. `packages/check-python-pins.py` holds the pins' structure
+in the commit hook, and `.github/workflows/python-pins.yml` runs it daily with `--online`:
+it fails when upstream has a newer fix of the series or the series has reached end of
+life, and discloses a security-only series and a fix without a Windows binary. To move a
+pin, take each size and SHA-256 from two upstream sources (the release's `SHA256SUMS` and
+GitHub's asset digest; python.org's release-file API and a download), push, and let the
+installation address workflow qualify it. A POSIX pin reaches users at that deployment.
+A Windows pin is inside the Windows release, so it reaches users with the next one: the
+next npm release, or a preview pushed for the current version.
 
 Before deployment, `qualify-posix` runs `packages/posix/check-install-site.py` on
 Linux x86_64 and ARM64 and on Apple silicon and Intel macOS: the checkout is packed

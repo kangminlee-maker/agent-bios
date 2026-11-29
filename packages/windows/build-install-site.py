@@ -1,10 +1,22 @@
 #!/usr/bin/env python3
-"""Promote an explicitly pinned, already published bootstrap to a fixed Pages URL.
+"""Promote an already published, qualified bootstrap to a fixed Pages URL.
 
 The fixed address serves a generated first stage that downloads that bootstrap
 from its release and checks its pinned digest before invoking it. The site
-contains distribution files only. It neither builds a new application release
-nor follows GitHub's mutable latest-release selector.
+contains distribution files only and never builds an application release.
+
+Which release it serves comes from packages/windows/install-site.json:
+
+  {"follow": "npm-latest"}   the newest Windows script release of the npm registry's
+                             latest version whose release run succeeded, stable above
+                             preview; until one exists, the newest older one. Its digest
+                             is that release's checksums.json value, re-checked against
+                             the downloaded asset.
+  {"tag": ..., "bootstrap_sha256": ...}
+                             a hold: exactly this release, whatever npm serves. Used to
+                             roll back or to stop following.
+
+GitHub's mutable latest-release selector is never consulted.
 """
 from __future__ import annotations
 
@@ -16,6 +28,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import urllib.request
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,6 +47,104 @@ def release_identity(config: dict, repository: str) -> tuple[str, str, str]:
         raise ValueError("Expected the published bootstrap SHA256")
     channel = "preview" if "-preview." in tag else "stable"
     return repository + "/releases/tag/" + tag, repository + "/releases/download/" + tag + "/install.ps1", channel
+
+
+FOLLOW = {"follow": "npm-latest"}
+RELEASE_TAG = re.compile(r"windows-script-v(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?")
+RELEASE_ASSETS = frozenset({"install.ps1", "checksums.json", "release.json"})
+NPM_LATEST = "https://registry.npmjs.org/agent-bios/latest"
+
+
+def tag_version(tag: str) -> tuple[int, int, int] | None:
+    match = RELEASE_TAG.fullmatch(tag)
+    return tuple(int(part) for part in match.groups()[:3]) if match else None
+
+
+def tag_rank(tag: str) -> tuple:
+    """Order releases of one version: stable above every preview, later previews above earlier."""
+    match = RELEASE_TAG.fullmatch(tag)
+    return (tag_version(tag), 1 if match.group(4) is None else 0, int(match.group(4) or 0))
+
+
+def choose_release(npm_version: str, releases: list[dict], qualified: set[str]) -> tuple[str, str]:
+    """The release the fixed address should serve, and why.
+
+    `releases` are GitHub release records (tag_name, draft, asset names); `qualified` is the
+    set of tags whose Windows script release run succeeded, because a release page appears
+    before the run's post-publication checks finish and can outlive their failure."""
+    if not re.fullmatch(r"\d+\.\d+\.\d+", npm_version):
+        raise ValueError(f"npm latest {npm_version!r} is not a release version")
+    target = tuple(int(part) for part in npm_version.split("."))
+    usable = [r["tag_name"] for r in releases
+              if not r.get("draft") and tag_version(r.get("tag_name", "")) and r["tag_name"] in qualified
+              and RELEASE_ASSETS <= set(r.get("assets", ()))]
+    same = [tag for tag in usable if tag_version(tag) == target]
+    if same:
+        return max(same, key=tag_rank), f"the newest qualified Windows release of npm latest {npm_version}"
+    older = [tag for tag in usable if tag_version(tag) < target]
+    if older:
+        tag = max(older, key=tag_rank)
+        return tag, f"npm latest {npm_version} has no qualified Windows release yet, so the newest older one"
+    raise ValueError(f"no qualified Windows script release at or below npm latest {npm_version}")
+
+
+def _get(url: str) -> bytes:
+    request = urllib.request.Request(url, headers={"User-Agent": "agent-bios-install-site"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return response.read()
+
+
+def _gh_lines(path: str, jq: str) -> list[str]:
+    done = subprocess.run(["gh", "api", "--paginate", path, "--jq", jq],
+                          check=True, capture_output=True, text=True)
+    return [line for line in done.stdout.splitlines() if line.strip()]
+
+
+def repository_slug(repository: str) -> str:
+    return urlsplit(repository.removeprefix("git+")).path.strip("/").removesuffix(".git")
+
+
+def release_state(repository: str) -> tuple[list[dict], set[str]]:
+    """(releases, qualified tags) read from GitHub through the gh CLI."""
+    slug = repository_slug(repository)
+    releases = [json.loads(line) for line in _gh_lines(
+        f"repos/{slug}/releases?per_page=100",
+        ".[] | {tag_name, draft, assets: [.assets[].name]}")]
+    qualified = set(_gh_lines(
+        f"repos/{slug}/actions/workflows/release-windows.yml/runs?status=success&per_page=100",
+        ".workflow_runs[].head_branch"))
+    return releases, qualified
+
+
+def npm_latest_version() -> str:
+    return str(json.loads(_get(NPM_LATEST))["version"])
+
+
+def validate_config(config: dict, repository: str) -> str:
+    """'follow' or 'hold', offline; anything else is refused."""
+    if config == FOLLOW:
+        return "follow"
+    if isinstance(config, dict) and set(config) == {"tag", "bootstrap_sha256"}:
+        release_identity(config, repository)
+        return "hold"
+    raise ValueError('install-site.json is either {"follow": "npm-latest"} or exactly a tag and bootstrap_sha256 hold')
+
+
+def resolve(config: dict, repository: str, state=None, npm_version=None, fetch=_get) -> tuple[dict, dict]:
+    """A hold config as given, or the follow config resolved to a pinned tag and digest."""
+    if validate_config(config, repository) == "hold":
+        return dict(config), {"mode": "hold"}
+    npm_version = npm_version or npm_latest_version()
+    releases, qualified = state or release_state(repository)
+    tag, reason = choose_release(npm_version, releases, qualified)
+    base = repository.removeprefix("git+").removesuffix(".git") + "/releases/download/" + tag + "/"
+    checksums = json.loads(fetch(base + "checksums.json"))
+    manifest = json.loads(fetch(base + "release.json"))
+    if ".".join(map(str, tag_version(tag))) != manifest.get("version"):
+        raise ValueError(f"{tag}'s release.json names version {manifest.get('version')!r}")
+    resolved = {"tag": tag, "bootstrap_sha256": str(checksums.get("install.ps1", ""))}
+    release_identity(resolved, repository)
+    return resolved, {"mode": "follow", "npm_latest": npm_version, "reason": reason}
 
 
 def _windows_program(site_url: str) -> str:
@@ -195,7 +306,8 @@ def posix_bootstrap(site_url: str) -> bytes:
     return text.encode("ascii")
 
 
-def build(config: dict, repository: str, site_url: str, bootstrap: bytes, output: Path) -> dict:
+def build(config: dict, repository: str, site_url: str, bootstrap: bytes, output: Path,
+          resolution: dict | None = None) -> dict:
     release_url, asset_url, channel = release_identity(config, repository)
     command = install_command(site_url)
     cmd_command = cmd_install_command(site_url)
@@ -213,6 +325,8 @@ def build(config: dict, repository: str, site_url: str, bootstrap: bytes, output
                 "posix_bootstrap_sha256": hashlib.sha256(posix).hexdigest(),
                 "posix_private_python": {"version": runtime["version"], "build": runtime["build"],
                                          "assets": runtime["assets"]}}
+    if resolution is not None:
+        metadata["windows_resolution"] = resolution
     notice = ("This is an unsigned preview, and the script says so before it installs. "
               "Run it only where your organization permits unsigned scripts."
               if channel == "preview" else "This is the signed stable distribution.")
@@ -231,7 +345,7 @@ def build(config: dict, repository: str, site_url: str, bootstrap: bytes, output
 <h2>macOS and Linux</h2>
 <p>Run this one line in a terminal. It needs no npm, Node.js or preinstalled Python, and opens first-time setup when it finishes.</p>
 <pre><code>{html.escape(posix_command)}</code></pre>
-<p>It installs the latest published release after checking it against the npm registry's SHA-512. An existing Python 3.12 or newer is used; otherwise a pinned CPython {html.escape(runtime["version"])} is downloaded into agent-bios's own folder and checked by SHA-256 first. The command goes to <code>~/.local/bin</code>; no shell profile is edited, and the line to add that folder to PATH is printed when it is missing. Releases from before this route still install with npm.</p>
+<p>It installs the latest published release after checking it against the npm registry's SHA-512. An existing Python 3.12 or newer is used; otherwise a pinned CPython {html.escape(runtime["version"])} is downloaded into agent-bios's own folder and checked by SHA-256 first. The command goes to <code>~/.local/bin</code>; when that folder is not on PATH, one marked block is added to the shell's startup file (<code>AGENT_BIOS_NO_MODIFY_PATH=1</code> prints the line instead). Releases from before this route still install with npm.</p>
 <h2>What these commands trust</h2>
 <p>Each convenience command trusts this HTTPS site for the initial script and does not pin or verify that script before execution. On Windows that script is a short first stage: it downloads the release installer and runs it only if its SHA-256 matches the value pinned inside, and the installer then verifies every dependent download the same way. On macOS and Linux the script checks the package against the npm registry's SHA-512, as npm does, and the private Python against the SHA-256 pinned inside. For a command that verifies the initial script too, use the version-specific release instructions.</p>
 <p><a href="install.ps1">Windows script</a> · <a href="install.sh">macOS and Linux script</a> · <a href="bootstrap.json">Versions and SHA256</a></p>
@@ -254,9 +368,14 @@ def main() -> None:
     parser.add_argument("--bootstrap", type=Path, help="Use a local copy of the pinned published asset")
     parser.add_argument("--site-url", help="Override the repository's default GitHub Pages URL")
     parser.add_argument("--output", type=Path, default=ROOT / "dist/install-site")
+    parser.add_argument("--write-config", type=Path,
+                        help="Also write the resolved hold config, so later jobs serve and verify the same release")
     args = parser.parse_args()
-    config = json.loads(args.config.read_text(encoding="utf-8"))
     repository = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["repository"]["url"]
+    config, resolution = resolve(json.loads(args.config.read_text(encoding="utf-8")), repository)
+    if args.write_config:
+        args.write_config.parent.mkdir(parents=True, exist_ok=True)
+        args.write_config.write_text(json.dumps(config, separators=(",", ":")) + "\n", encoding="utf-8")
     _, asset_url, _ = release_identity(config, repository)
     owner, name = urlsplit(repository.removeprefix("git+")).path.strip("/").removesuffix(".git").split("/")
     site_url = args.site_url or f"https://{owner.lower()}.github.io/{name}"
@@ -267,7 +386,7 @@ def main() -> None:
                             "--proto", "=https", "--proto-redir", "=https", "--retry", "3",
                             "--connect-timeout", "20", "--max-time", "120",
                             "--output", str(bootstrap), asset_url], check=True)
-        metadata = build(config, repository, site_url, bootstrap.read_bytes(), args.output)
+        metadata = build(config, repository, site_url, bootstrap.read_bytes(), args.output, resolution)
     print(json.dumps(metadata, indent=2))
 
 

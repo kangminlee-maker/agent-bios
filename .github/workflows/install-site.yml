@@ -18,27 +18,44 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # Resolves which Windows release the site serves (install-site.json follows npm latest
+    # or holds a tag) once, and hands that pin to every later job, so a release finishing
+    # mid-run cannot make the jobs that serve and verify disagree.
+    outputs:
+      windows: ${{ steps.site.outputs.windows }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
-      - name: Verify the pinned public bootstrap and build the distribution site
-        run: python packages/windows/build-install-site.py
+      - name: Resolve the Windows release, verify its public bootstrap and build the distribution site
+        id: site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python packages/windows/build-install-site.py --write-config dist/windows-release.json
+          echo "windows=$(cat dist/windows-release.json)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v4
         with:
           path: dist/install-site
   qualify-windows:
     # Runs the published commands against the built site before it is public: a
     # command that fails only on Windows must not reach the fixed address first.
+    needs: build
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
-      - name: Build the distribution site
-        run: python packages/windows/build-install-site.py
+      - name: Build the distribution site for the resolved release
+        env:
+          WINDOWS_RELEASE: ${{ needs.build.outputs.windows }}
+        run: |
+          Set-Content -LiteralPath windows-release.json -Value $env:WINDOWS_RELEASE -Encoding ascii
+          python packages/windows/build-install-site.py --config windows-release.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run every published Windows command against the site served locally
         shell: powershell
         run: ./packages/windows/check-install-site.ps1 -ServeDirectory dist/install-site -WorkRoot (Join-Path $env:RUNNER_TEMP 'qualify')
@@ -46,6 +63,7 @@ jobs:
     # The macOS and Linux command, pasted from a PATH without python, node or npm,
     # against the built site and this checkout packed into a loopback registry. Each
     # machine downloads its own pinned Python, so all four pins are exercised.
+    needs: build
     strategy:
       fail-fast: false
       matrix:
@@ -59,8 +77,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Build the distribution site
-        run: python packages/windows/build-install-site.py
+      - name: Build the distribution site for the resolved release
+        env:
+          WINDOWS_RELEASE: ${{ needs.build.outputs.windows }}
+        run: |
+          printf '%s' "$WINDOWS_RELEASE" > windows-release.json
+          python packages/windows/build-install-site.py --config windows-release.json
       - name: Run the published macOS and Linux command against the site served locally
         # A short work path: the cases' temporary folders hold sockets, and macOS caps a
         # socket path at 104 bytes.
@@ -82,7 +104,7 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v4
   verify:
-    needs: deploy
+    needs: [build, deploy]
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -91,12 +113,16 @@ jobs:
           python-version: '3.14'
       - name: Verify the public script in Windows PowerShell 5.1
         shell: powershell
+        env:
+          WINDOWS_RELEASE: ${{ needs.build.outputs.windows }}
         run: |
           $ErrorActionPreference = 'Stop'
-          # The expected bytes are derived from this checkout, so a published script
-          # that drifted from the promoted pin fails rather than being described.
-          $site = python packages/windows/publish-install-command.py --platform site
-          $expected = python packages/windows/publish-install-command.py --platform first-stage-sha256
+          # The expected bytes are derived from this checkout and the release the build job
+          # resolved, so a published script that drifted from that pin fails rather than
+          # being described.
+          Set-Content -LiteralPath windows-release.json -Value $env:WINDOWS_RELEASE -Encoding ascii
+          $site = python packages/windows/publish-install-command.py --platform site --config windows-release.json
+          $expected = python packages/windows/publish-install-command.py --platform first-stage-sha256 --config windows-release.json
           if ($LASTEXITCODE -ne 0 -or -not $site -or -not $expected) { throw 'could not derive the expected first stage' }
           $url = "$site/install.ps1"
           $path = Join-Path $env:RUNNER_TEMP 'published-install.ps1'
@@ -121,7 +147,7 @@ jobs:
         # it; running the command from each place a user starts it can.
         run: ./packages/windows/check-install-site.ps1 -WorkRoot (Join-Path $env:RUNNER_TEMP 'public')
   verify-posix:
-    needs: deploy
+    needs: [build, deploy]
     strategy:
       fail-fast: false
       matrix:
@@ -136,12 +162,15 @@ jobs:
         with:
           node-version: '22'
       - name: Wait for the public macOS and Linux script this checkout builds
+        env:
+          WINDOWS_RELEASE: ${{ needs.build.outputs.windows }}
         run: |
           set -euo pipefail
           # The expected bytes are derived from this checkout, so a published script
           # that drifted from it fails rather than being described.
-          site=$(python packages/windows/publish-install-command.py --platform site)
-          expected=$(python packages/windows/publish-install-command.py --platform posix-bootstrap-sha256)
+          printf '%s' "$WINDOWS_RELEASE" > windows-release.json
+          site=$(python packages/windows/publish-install-command.py --platform site --config windows-release.json)
+          expected=$(python packages/windows/publish-install-command.py --platform posix-bootstrap-sha256 --config windows-release.json)
           for attempt in $(seq 1 12); do
             if curl -fsSL --proto '=https' --proto-redir '=https' -o published.sh "$site/install.sh"; then
               actual=$(python -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' published.sh)

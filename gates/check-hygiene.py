@@ -138,7 +138,7 @@ def _install_site_commands(root: pathlib.Path) -> tuple:
     owner, name = repository.split("/")[-2:]
     site = f"https://{owner.lower()}.github.io/{name}"
     config = json.loads((root / "packages/windows/install-site.json").read_text(encoding="utf-8"))
-    module.release_identity(config, repository)
+    module.validate_config(config, repository)
     return module.install_command(site), module.cmd_install_command(site), module.posix_install_command(site)
 
 

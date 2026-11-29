@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def commands() -> dict[str, str]:
+def commands(config_path: Path | None = None) -> dict[str, str]:
     spec = importlib.util.spec_from_file_location(
         "agent_bios_install_site_command", ROOT / "packages/windows/build-install-site.py")
     module = importlib.util.module_from_spec(spec)
@@ -24,8 +24,10 @@ def commands() -> dict[str, str]:
     repository = raw.removeprefix("git+").removesuffix(".git")
     owner, name = repository.split("/")[-2:]
     site = f"https://{owner.lower()}.github.io/{name}"
-    config = json.loads((ROOT / "packages/windows/install-site.json").read_text(encoding="utf-8"))
-    module.release_identity(config, repository)
+    # A follow config names no release; the deployment's build job resolves it once and hands
+    # the resolved hold to the jobs that serve and verify, so they all judge the same bytes.
+    config, _ = module.resolve(json.loads((config_path or ROOT / "packages/windows/install-site.json")
+                                          .read_text(encoding="utf-8")), repository)
     return {"windows": module.install_command(site),
             "windows-cmd": module.cmd_install_command(site),
             "posix": module.posix_install_command(site),
@@ -41,7 +43,9 @@ def main() -> None:
     parser.add_argument("--platform", choices=("windows", "windows-cmd", "posix", "site", "first-stage-sha256",
                                                   "posix-bootstrap-sha256"),
                         default="windows")
-    print(commands()[parser.parse_args().platform])
+    parser.add_argument("--config", type=Path, help="a resolved install-site config (default: the checked-in one)")
+    args = parser.parse_args()
+    print(commands(args.config)[args.platform])
 
 
 if __name__ == "__main__":

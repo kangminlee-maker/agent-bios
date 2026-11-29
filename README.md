@@ -60,7 +60,7 @@ workflow. It provides `agent-bios.exe` and `agent-launch.exe` without npm or WSL
 The same workflow also qualifies a script distribution that uses an approved or
 provisioned CPython 3.14 with signed PowerShell commands and no custom EXE.
 Each Windows script release page carries the one-line PowerShell command for
-that release, and the fixed address below serves an explicitly promoted one.
+that release, and the fixed address below follows the npm registry's latest version.
 See [Windows installation and validation limits](docs/windows.md).
 
 ## Quick start
