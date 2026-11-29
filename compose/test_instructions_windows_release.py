@@ -448,6 +448,23 @@ class WindowsFollowsNpmTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 site.validate_config(bad, self.repository)
 
+    def test_published_commands_need_no_github_access_only_the_first_stage_digest_does(self):
+        # The qualification harnesses ask for the commands and the site from a job with no
+        # GitHub token; only the first-stage digest depends on which release is served.
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "python3").symlink_to(sys.executable)
+            env = {"PATH": tmp, "HOME": tmp}
+            tool = BUILDER_PATH.with_name("publish-install-command.py")
+            for platform in ("windows", "windows-cmd", "posix", "site", "posix-bootstrap-sha256"):
+                with self.subTest(platform=platform):
+                    done = subprocess.run([sys.executable, str(tool), "--platform", platform],
+                                          capture_output=True, text=True, env=env, timeout=60)
+                    self.assertEqual(0, done.returncode, done.stderr)
+                    self.assertTrue(done.stdout.strip())
+            done = subprocess.run([sys.executable, str(tool), "--platform", "first-stage-sha256"],
+                                  capture_output=True, text=True, env=env, timeout=60)
+            self.assertNotEqual(0, done.returncode, "a follow config resolved without GitHub")
+
     def test_the_follower_serves_waits_reports_or_releases_and_never_retries(self):
         v = "1.2.0"
         p1, p2 = f"windows-script-v{v}-preview.1", f"windows-script-v{v}-preview.2"
