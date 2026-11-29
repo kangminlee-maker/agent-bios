@@ -12,7 +12,7 @@ offers to install.
 ## What the command does
 
 1. It finds a Python. An existing `python3` that is CPython 3.12 or newer, and not a
-   virtual environment, is used. Otherwise a pinned CPython 3.13 build from
+   virtual environment, is used. Otherwise a pinned CPython 3.14 build from
    python-build-standalone is downloaded into agent-bios's own folder, after its size
    and SHA-256 match the values pinned in the script. Builds are pinned for Apple
    silicon and Intel Macs and for x86_64 and ARM64 Linux with glibc; on musl Linux

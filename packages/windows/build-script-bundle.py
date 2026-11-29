@@ -15,6 +15,15 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def python_series(runtime: dict) -> tuple[int, int]:
+    """The CPython series the pinned runtime belongs to; the dependency ABI, the bootstrap's
+    approved-Python check and the release notes all follow it, so the pin is its only home."""
+    parts = str(runtime.get('version', '')).split('.')
+    if len(parts) != 3 or parts[0] != '3' or not all(p.isdigit() for p in parts):
+        raise ValueError('packages/windows/python-runtime.json must pin a CPython 3.x.y version')
+    return 3, int(parts[1])
+
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -69,8 +78,9 @@ def main():
     parser.add_argument('--output',type=Path,default=ROOT/'dist/windows-script')
     parser.add_argument('--timestamp-server',help='RFC 3161 timestamp server URL; required for stable')
     args=parser.parse_args()
-    if os.name!='nt' or sys.version_info[:2]!=(3,13):
-        parser.error('Windows CPython 3.13 is required to build the qualified dependency ABI')
+    series=python_series(json.loads((ROOT/'packages/windows/python-runtime.json').read_text()))
+    if os.name!='nt' or sys.version_info[:2]!=series:
+        parser.error('Windows CPython %d.%d is required to build the qualified dependency ABI' % series)
     if args.channel in ('stable','preview') and not args.public_base_url:
         parser.error(args.channel+' requires an explicit release-pinned public base URL')
     if args.public_base_url and not args.public_base_url.startswith('https://'):
@@ -129,7 +139,8 @@ def main():
         'script_signer_thumbprints':[args.signer_thumbprint.upper()] if signed else []}
     manifestpath=out/'release.json';manifestpath.write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')
     template=(ROOT/'packages/windows/script-install.ps1').read_text(encoding='utf-8')
-    content=template.replace('__AGENT_BIOS_MANIFEST_URL__',url('release.json')).replace('__AGENT_BIOS_MANIFEST_SHA256__',digest(manifestpath)).replace('__AGENT_BIOS_SCRIPT_SIGNERS__',json.dumps(manifest['script_signer_thumbprints'],separators=(',',':')))
+    content=template.replace('__AGENT_BIOS_MANIFEST_URL__',url('release.json')).replace('__AGENT_BIOS_MANIFEST_SHA256__',digest(manifestpath)).replace('__AGENT_BIOS_SCRIPT_SIGNERS__',json.dumps(manifest['script_signer_thumbprints'],separators=(',',':'))).replace('__AGENT_BIOS_PYTHON_SERIES__','%d.%d' % series)
+    if '__AGENT_BIOS_' in content:raise RuntimeError('the bootstrap template kept a placeholder the builder does not fill')
     install=out/'install.ps1';install.write_text(content,encoding='utf-8-sig',newline='\r\n')
     if signed:sign(install,args.signer_thumbprint,args.timestamp_server)
     checksums={p.name:digest(p) for p in [appzip,runtimezip,manifestpath,install]}
@@ -176,7 +187,7 @@ def release_notes(channel,version,commit,command_base,checksums,runtime,signer_t
     lines=['# agent-bios '+version+' for Windows ('+channel+' script distribution)','',
            'Source commit `'+commit+'`. Windows 10/11 x64, Windows PowerShell 5.1 or PowerShell 7.',
            'No custom EXE, npm, WSL or manual Python installation is required: the bootstrap reuses an',
-           'approved CPython 3.13 x64 when one is installed and otherwise provisions the pinned official',
+           'approved CPython %d.%d x64 when one is installed and otherwise provisions the pinned official' % python_series(runtime),
            'embeddable runtime '+runtime['version']+' into an application-private folder.','',
            '## Install (one line, PowerShell)','','```powershell',
            one_line_command(command_base,unsigned,bootstrap_sha256=checksums['install.ps1'],signer_thumbprints=signer_thumbprints),'```','',

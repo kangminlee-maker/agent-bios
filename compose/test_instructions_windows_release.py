@@ -107,7 +107,7 @@ class WindowsReleaseCommandTests(unittest.TestCase):
         final_digest = hashlib.sha256(self.bootstrap + b"# signature fixture\r\n").hexdigest()
         notes = builder.release_notes(
             "stable", "1.2.3", "source-commit", self.base,
-            {"install.ps1": final_digest}, {"version": "3.13.15"}, (self.signer,),
+            {"install.ps1": final_digest}, {"version": "3.14.10"}, (self.signer,),
         )
         command = notes.split("```powershell\n", 1)[1].split("\n```", 1)[0]
         self.assertIn("-ine '" + final_digest + "'", command)
@@ -115,10 +115,34 @@ class WindowsReleaseCommandTests(unittest.TestCase):
         self.assertIn(self.signer, command)
         self.assertNotIn("before executing anything", notes)
 
+    def test_the_windows_python_series_has_one_home_the_pin(self):
+        # The dependency ABI, the bootstrap's approved-Python check and the release notes all
+        # follow packages/windows/python-runtime.json; a series written anywhere else would
+        # let a pin move while the bootstrap still demanded the old interpreter.
+        root = BUILDER_PATH.parents[2]
+        import json as _json
+        pin = _json.loads((root / "packages/windows/python-runtime.json").read_text())
+        series = builder.python_series(pin)
+        self.assertEqual(series, tuple(int(x) for x in pin["version"].split(".")[:2]))
+        template = (root / "packages/windows/script-install.ps1").read_text(encoding="utf-8-sig")
+        source = BUILDER_PATH.read_text(encoding="utf-8")
+        placeholders = set(re.findall(r"__AGENT_BIOS_[A-Z0-9_]+__", template))
+        self.assertIn("__AGENT_BIOS_PYTHON_SERIES__", placeholders)
+        for name in placeholders:
+            self.assertIn(".replace('" + name + "'", source, name + " is never filled by the builder")
+        self.assertIsNone(re.search(r"\b3\.1\d\b|-ne 1\d\b", template),
+                          "the bootstrap names a CPython series instead of reading the pinned one")
+        notes = builder.release_notes("preview", "1.2.3", "c", self.base, {"install.ps1": self.digest},
+                                      {"version": "3.99.1"})
+        self.assertIn("approved CPython 3.99 x64", notes)
+        for bad in ({"version": "3.14"}, {"version": "2.7.18"}, {}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                builder.python_series(bad)
+
     def test_preview_notes_disclose_the_source_of_initial_trust(self):
         notes = builder.release_notes(
             "preview", "1.2.3", "source-commit", self.base,
-            {"install.ps1": self.digest}, {"version": "3.13.15"},
+            {"install.ps1": self.digest}, {"version": "3.14.10"},
         )
         self.assertIn("Trust in this initial pin comes from the release page and command", notes)
         self.assertIn("**This preview is unsigned.**", notes)

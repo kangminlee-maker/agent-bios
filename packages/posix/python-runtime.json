@@ -1,28 +1,28 @@
 {
-  "version": "3.13.18",
+  "version": "3.14.10",
   "build": "20261124",
   "flavor": "install_only_stripped",
   "base_url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124",
   "assets": {
     "aarch64-apple-darwin": {
-      "name": "cpython-3.13.18+20261124-aarch64-apple-darwin-install_only_stripped.tar.gz",
-      "size": 25528531,
-      "sha256": "296f0903cccda15a5c9d3d8393cd2204718aeffd9b095a00f812d75c7b1c0967"
+      "name": "cpython-3.14.10+20261124-aarch64-apple-darwin-install_only_stripped.tar.gz",
+      "size": 26957069,
+      "sha256": "81fca81fcc8a715288fd12286b66bbdaaf4a0db6818bc91826ddbcffae2ac2cf"
     },
     "x86_64-apple-darwin": {
-      "name": "cpython-3.13.18+20261124-x86_64-apple-darwin-install_only_stripped.tar.gz",
-      "size": 25284253,
-      "sha256": "bb16e167ec9e38368118ce3e43ba2c7852fea2cdba16e1852555a8997747f78a"
+      "name": "cpython-3.14.10+20261124-x86_64-apple-darwin-install_only_stripped.tar.gz",
+      "size": 27077714,
+      "sha256": "8198777467d9d3900417dc1cfd9d512956deaebabe293d08aea5cfa5c70d6957"
     },
     "x86_64-unknown-linux-gnu": {
-      "name": "cpython-3.13.18+20261124-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
-      "size": 35634173,
-      "sha256": "b56ceb4fc1d8f0c49b7bd4dc91cd176bad7b86a88b9fc509bae6b10b3ee36692"
+      "name": "cpython-3.14.10+20261124-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+      "size": 36887544,
+      "sha256": "73ee0629c19e9f87077f318cd50d7e703137c274479ce8e8fd5723e75c86c9bc"
     },
     "aarch64-unknown-linux-gnu": {
-      "name": "cpython-3.13.18+20261124-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz",
-      "size": 29714958,
-      "sha256": "300d388cef58ff23f101e1a41512dc51db9adae136b138c61af9ae1b1d9703a7"
+      "name": "cpython-3.14.10+20261124-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz",
+      "size": 30790703,
+      "sha256": "2f5df923b202f9054b665c4b4c6ee3fc08bf1ec46cc640bb68ec52aecc658d30"
     }
   }
 }

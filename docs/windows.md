@@ -80,8 +80,9 @@ policy imposed by a domain still refuses: the invocation's own error names it.
 
 After caller-side verification, the bootstrap verifies the pinned release manifest
 and dependent archives before running downloaded application or runtime code. It reuses an approved
-CPython 3.13 x64 installation found on the machine, or provisions the pinned
-official embeddable runtime into an application-private folder. Neither an
+CPython 3.14 x64 installation found on the machine, or provisions the pinned
+official embeddable runtime into an application-private folder. An installed Python
+of another series is not reused, because the bundled dependencies are built for one. Neither an
 existing Python nor its packages are modified. The bootstrap adds the command
 directory to the current PowerShell session, so `agent-bios` and `agent-launch`
 work without reopening the terminal; other open terminals are unaffected.

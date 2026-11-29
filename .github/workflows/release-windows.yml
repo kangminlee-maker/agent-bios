@@ -1,6 +1,6 @@
 name: Windows script release
 # Publishes the script distribution (signed PowerShell bootstrap + wrappers over an
-# approved or provisioned CPython 3.13, no custom EXE) as an immutable GitHub
+# approved or provisioned CPython 3.14, no custom EXE) as an immutable GitHub
 # release. The release page carries the one-line command for that exact tag.
 #
 #   preview  unsigned prerelease; the bootstrap runs only with -AcceptUnsignedPreview.
@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: '3.14'
           architecture: x64
       - name: Resolve the tag and channel and validate them against the package version
         shell: pwsh
