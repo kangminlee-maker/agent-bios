@@ -42,6 +42,9 @@
 #
 # Verified against codex-cli 0.144.1; capture against 0.163.0.
 set -euo pipefail
+# The helpers run under the interpreter the installation bound (the agent-launch
+# launcher exports AGENT_BIOS_PYTHON on the standalone route), else python3 on PATH.
+helper_python="${AGENT_BIOS_PYTHON:-python3}"
 
 usage() {
   cat <<'USAGE'
@@ -356,23 +359,23 @@ if [ -n "$capture_dir" ]; then
     if [ "$prev" = "-c" ]; then render_c+=(-c "$a"); fi
     prev="$a"
   done
-  env ${run_env[@]+"${run_env[@]}"} DISABLE_AUTOUPDATER=1 python3 "$helper" context --codex "$codex_bin" \
+  env ${run_env[@]+"${run_env[@]}"} DISABLE_AUTOUPDATER=1 "$helper_python" "$helper" context --codex "$codex_bin" \
     --version "$CODEX_RUN_VERSION" --codex-home "$run_home" --child-home "$child_home" \
     --cwd "$cd_dir" --capture "$capture_dir" --work "$work" "${render_c[@]}" \
     || { echo "codex-run: CONTEXT_EVIDENCE_MISSING the effective-context evidence failed, so nothing is dispatched" >&2; exit 3; }
-  t0="$(python3 -c 'import time; print(int(time.time() * 1000))')"
+  t0="$("$helper_python" -c 'import time; print(int(time.time() * 1000))')"
   set +e
   # codex's stdout (the --json events) goes to fd 9, its stderr through the filter, which
   # passes every line on to this script's stderr and keeps the reduced records.
   exec 9> "$work/events.raw"
   env ${run_env[@]+"${run_env[@]}"} CODEX_HOME="$run_home" DISABLE_AUTOUPDATER=1 "$codex_bin" "${args[@]}" --json -o "$work/result" \
     < "$work/packet" 2>&1 >&9 9>&- \
-    | python3 "$helper" filter --frames "$capture_dir/frames.jsonl" --rust-log "${RUST_LOG:-}" 9>&-
+    | "$helper_python" "$helper" filter --frames "$capture_dir/frames.jsonl" --rust-log "${RUST_LOG:-}" 9>&-
   status=${PIPESTATUS[0]}
   exec 9>&-
   set -e
-  t1="$(python3 -c 'import time; print(int(time.time() * 1000))')"
-  python3 "$helper" events --out "$capture_dir/events.jsonl" < "$work/events.raw" \
+  t1="$("$helper_python" -c 'import time; print(int(time.time() * 1000))')"
+  "$helper_python" "$helper" events --out "$capture_dir/events.jsonl" < "$work/events.raw" \
     || echo "codex-run: WARNING: events not captured" >&2
   # the bytes delivered on stdout are the final message and one newline, as without capture
   if [ -s "$work/result" ]; then { cat "$work/result"; printf '\n'; } > "$work/stdout"; else : > "$work/stdout"; fi
@@ -382,7 +385,7 @@ if [ -n "$capture_dir" ]; then
   fi
   evidence=()
   while IFS= read -r line; do evidence+=(--evidence "$line"); done < <(
-    python3 "$helper" finish --capture "$capture_dir" --work "$work" --call-id "$call_id" --profile "$profile" \
+    "$helper_python" "$helper" finish --capture "$capture_dir" --work "$work" --call-id "$call_id" --profile "$profile" \
       --cwd "$cd_dir" --packet "$work/packet" --model "${cmodel:-$model}" --effort "${ceffort:-$effort}" \
       --exit-status "$status" --wall-ms "$((t1 - t0))" ${schema:+--schema "$schema"} \
       ${REVIEW_CONTEXT_MANIFEST:+--manifest "$REVIEW_CONTEXT_MANIFEST"} ${flag_args[@]+"${flag_args[@]}"} \

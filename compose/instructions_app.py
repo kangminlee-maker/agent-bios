@@ -133,6 +133,20 @@ class AppBridge:
                     config["launch_venv"] = saved["launch_venv"]
                 if "python_binding" in saved:
                     config["python_binding"] = saved["python_binding"]
+        if "AGENT_BIOS_PYTHON" in self.env:
+            # A registration made by a bound command (the standalone route) keeps that
+            # interpreter, so the bridge's install.sh children run under it; unbound
+            # registrations carry nothing and keep resolving python3 as before.
+            value = self.env["AGENT_BIOS_PYTHON"]
+            if value:
+                if not Path(value).is_absolute():
+                    raise AppError("AGENT_BIOS_PYTHON must be an absolute interpreter path")
+                config["python"] = value
+        else:
+            current = self._owned_target()
+            saved = _read_json(current / "bridge.json") if current is not None else {}
+            if isinstance(saved.get("python"), str):
+                config["python"] = saved["python"]
         binding = runtime_environment(self.env)
         if binding:
             config["python_binding"] = binding
@@ -193,7 +207,9 @@ class AppBridge:
         config = _read_json(raw / "bridge.json")
         base = self._base_config()
         if (any(config.get(key) != value for key, value in base.items())
-                or set(config) - set(base) - {"launch_venv", "python_binding"}
+                or set(config) - set(base) - {"launch_venv", "python_binding", "python"}
+                or ("python" in config and (not isinstance(config["python"], str)
+                    or not Path(config["python"]).is_absolute()))
                 or ("launch_venv" in config and (not isinstance(config["launch_venv"], str)
                     or (config["launch_venv"] and not Path(config["launch_venv"]).is_absolute())))):
             raise AppError(f"app skill belongs to different private root settings: {self.target}")
@@ -434,10 +450,12 @@ class AppSessions:
                                   "AGENT_BIOS_PRIVATE_INSTRUCTIONS": "1", "AGENT_BIOS_LEGACY_INSTALL": "0"}}
         result["environment"].update(runtime_environment())
         registered = bridge.managed_status().get("registered")
-        if "AGENT_LAUNCH_VENV" in self.env or registered:
+        if "AGENT_LAUNCH_VENV" in self.env or "AGENT_BIOS_PYTHON" in self.env or registered:
             config = bridge._config()
             if "launch_venv" in config:
                 result["environment"]["AGENT_LAUNCH_VENV"] = config["launch_venv"]
+            if "python" in config:
+                result["environment"]["AGENT_BIOS_PYTHON"] = config["python"]
         if registered:
             result["bridge_learn_argv"] = python_argv(bridge.target / "scripts/bridge.py", "learn")
         return result

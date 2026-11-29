@@ -669,10 +669,26 @@ class InstructionsInstaller:
 
     def _current_launcher_runtime(self):
         if not WINDOWS:
-            return None
+            # A POSIX launcher names an interpreter only when the command that ran this
+            # install was bound to one (the standalone route exports AGENT_BIOS_PYTHON).
+            # Unbound, it stays the PATH-resolved launcher every earlier receipt recorded.
+            python = self.env.get('AGENT_BIOS_PYTHON')
+            if not python:
+                return None
+            if not Path(python).is_absolute():
+                raise InstallError('AGENT_BIOS_PYTHON must be an absolute interpreter path')
+            return {'schema_version': 1, 'python': python, 'environment': {}}
         env = runtime_environment(self.env)
         return {'schema_version': 1, 'python': env.get('AGENT_BIOS_PYTHON_EXECUTABLE', str(Path(sys.executable).resolve())),
                 'environment': env}
+
+    @staticmethod
+    def _checked_launcher_runtime(spec) -> dict[str, Any]:
+        if (not isinstance(spec, dict) or set(spec) != {'schema_version', 'python', 'environment'}
+                or spec['schema_version'] != 1 or not isinstance(spec['python'], str)
+                or not Path(spec['python']).is_absolute() or not isinstance(spec['environment'], dict)):
+            raise InstallError('invalid recorded launcher runtime')
+        return spec
 
     def _launcher_body(self, package_root: Path, *, launcher_runtime=None, current=True) -> bytes:
         if WINDOWS:
@@ -680,11 +696,7 @@ class InstructionsInstaller:
             if spec is None:
                 # Exact pre-binding Windows source format, for existing receipts.
                 return ('@echo off\r\n"' + sys.executable + '" "' + str(package_root / "compose/native_cli.py") + '" launch %*\r\n').encode("utf-8")
-            if (not isinstance(spec, dict) or set(spec) != {'schema_version', 'python', 'environment'}
-                    or spec['schema_version'] != 1 or not isinstance(spec['python'], str)
-                    or not Path(spec['python']).is_absolute() or not isinstance(spec['environment'], dict)):
-                raise InstallError('invalid recorded launcher runtime')
-            env = spec['environment']
+            env = self._checked_launcher_runtime(spec)['environment']
             allowed = {'AGENT_BIOS_PYTHON_ENTRY', 'AGENT_BIOS_PYTHON_DEPS', 'AGENT_BIOS_PYTHON_EXECUTABLE'}
             if env and (set(env) != allowed or any(not isinstance(v, str) or not Path(v).is_absolute() for v in env.values())):
                 raise InstallError('invalid recorded launcher dependency binding')
@@ -701,6 +713,19 @@ class InstructionsInstaller:
         canonical = (package_root / "compose/instructions_store.py").is_file()
         activation = ("unset AGENT_BIOS_PRIVATE_CORPUS\nexport AGENT_BIOS_PRIVATE_INSTRUCTIONS=1\n"
                       if canonical else "export AGENT_BIOS_PRIVATE_CORPUS=1\n")
+        spec = self._current_launcher_runtime() if current else launcher_runtime
+        if spec is not None:
+            # Exported as well as executed: the launcher's shell adapters run their Python
+            # helpers as $AGENT_BIOS_PYTHON, and a user's shell carries no such binding.
+            python = self._checked_launcher_runtime(spec)['python']
+            if spec['environment'] or any(c in python for c in '\r\n\0'):
+                raise InstallError('invalid recorded POSIX launcher runtime')
+            return ("#!/bin/sh\n"
+                    + activation
+                    + f"export AGENT_BIOS_PACKAGE_ROOT={quoted}\n"
+                    + f"AGENT_BIOS_PYTHON={shlex.quote(python)}\n"
+                    "export AGENT_BIOS_PYTHON\n"
+                    "exec \"$AGENT_BIOS_PYTHON\" \"$AGENT_BIOS_PACKAGE_ROOT/launch/agent-launch.py\" \"$@\"\n").encode("utf-8")
         return ("#!/bin/sh\n"
                 + activation
                 + f"export AGENT_BIOS_PACKAGE_ROOT={quoted}\n"
@@ -946,8 +971,9 @@ class InstructionsInstaller:
             "launcher": launcher, "config_files": config, "created_at": int(time.time()),
             "mode": "private-session-scoped", "needs_action": [],
         }
-        if WINDOWS:
-            record["launcher_runtime"] = self._current_launcher_runtime()
+        launcher_runtime = self._current_launcher_runtime()
+        if WINDOWS or launcher_runtime is not None:
+            record["launcher_runtime"] = launcher_runtime
         if selection_mode is not None:
             record["selection_mode"] = selection_mode
         paths = [{"path": str(path), "before": self._file_version(path),

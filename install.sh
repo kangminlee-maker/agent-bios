@@ -94,6 +94,24 @@ PROJECTION_FAILED=0
 # because the closing summary must not claim a clean removal that did not happen.
 UNBACKED=0
 
+# The interpreter every Python step below runs under. A command that bound one (the
+# standalone route's ~/.local/bin/agent-bios exports AGENT_BIOS_PYTHON) is held to it,
+# so a later PATH lookup cannot reach a different, older or missing python3; with the
+# variable unset, PATH decides exactly as it always has.
+if [ -n "${AGENT_BIOS_PYTHON:-}" ]; then
+  case "$AGENT_BIOS_PYTHON" in
+    /*) ;;
+    *) printf 'agent-bios: AGENT_BIOS_PYTHON must be an absolute path, not %s\n' "$AGENT_BIOS_PYTHON" >&2; exit 2 ;;
+  esac
+  if [ -d "$AGENT_BIOS_PYTHON" ] || [ ! -x "$AGENT_BIOS_PYTHON" ]; then
+    printf 'agent-bios: the bound Python %s is missing or not executable; rerun the install command to repair it\n' "$AGENT_BIOS_PYTHON" >&2
+    exit 2
+  fi
+  PY="$AGENT_BIOS_PYTHON"
+else
+  PY=python3
+fi
+
 log()  { printf '%s\n' "$*"; }
 info() { printf '  %s\n' "$*"; }
 run()  { if [ "$DRY_RUN" = 1 ]; then printf '  [dry-run] %s\n' "$*"; else "$@"; fi; }
@@ -102,9 +120,9 @@ run()  { if [ "$DRY_RUN" = 1 ]; then printf '  [dry-run] %s\n' "$*"; else "$@"; 
 check_prereqs() {
   local ok=0
   command -v git >/dev/null 2>&1 || { log "missing prerequisite: git"; ok=1; }
-  command -v python3 >/dev/null 2>&1 || { log "missing prerequisite: python3"; ok=1; }
-  if command -v python3 >/dev/null 2>&1; then
-    python3 -c 'import sys; sys.exit(0 if sys.version_info>=(3,12) else 1)' 2>/dev/null \
+  command -v "$PY" >/dev/null 2>&1 || { log "missing prerequisite: python3"; ok=1; }
+  if command -v "$PY" >/dev/null 2>&1; then
+    "$PY" -c 'import sys; sys.exit(0 if sys.version_info>=(3,12) else 1)' 2>/dev/null \
       || { log "python3 >= 3.12 required (tomllib)"; ok=1; }
   fi
   command -v zsh >/dev/null 2>&1 || log "note: zsh not found; the shell hook targets zsh"
@@ -189,7 +207,7 @@ selection_args() {   # -> SEL_ARGS
 # not cover is treated exactly like a file a later release withdrew.
 selected_skills() {
   selection_args
-  python3 "$REPO/compose/assemble.py" --selected-skills --state-dir "$STATE_DIR" \
+  "$PY" "$REPO/compose/assemble.py" --selected-skills --state-dir "$STATE_DIR" \
     ${SEL_ARGS[@]+"${SEL_ARGS[@]}"}
 }
 
@@ -255,7 +273,7 @@ prune_stale_skills() {
 # run cannot leave the user with neither the change nor its backup.
 prune_backups() {
   [ -f "$REPO/compose/prune-backups.py" ] || return 0
-  python3 "$REPO/compose/prune-backups.py" --state-dir "$STATE_DIR" \
+  "$PY" "$REPO/compose/prune-backups.py" --state-dir "$STATE_DIR" \
     --claude-dir "$CLAUDE_DIR" --codex-dir "$CODEX_DIR" \
     $([ "$DRY_RUN" = 1 ] && echo --dry-run) || log "note: backup pruning skipped"
 }
@@ -275,7 +293,7 @@ prune_backups() {
 # is a broken payload rather than a configuration a user might have.
 author_only_guides() {
   local out
-  if ! out=$(python3 - "$REPO" <<'PY'
+  if ! out=$("$PY" - "$REPO" <<'PY'
 import pathlib, sys
 root = pathlib.Path(sys.argv[1])
 sys.path.insert(0, str(root / "compose"))
@@ -340,7 +358,7 @@ prune_withheld() {
 # dropped later by re-assembling, with no need to know which bytes came from where; and uninstall
 # can take everything of ours because nothing of theirs is mixed into it.
 all_domains_csv() {
-  python3 -c "import json,sys;print(','.join(sorted(json.load(open(sys.argv[1]))['domains'])))" \
+  "$PY" -c "import json,sys;print(','.join(sorted(json.load(open(sys.argv[1]))['domains'])))" \
     "$REPO/compose/domains.json"
 }
 
@@ -355,7 +373,7 @@ assemble_instructions() {
   local prior="$PRIOR_MANIFEST"
   [ "$DRY_RUN" = 1 ] && prior="$MANIFEST"
   [ -f "$prior" ] && args+=(--prior-manifest "$prior")
-  python3 "$REPO/compose/assemble.py" "${args[@]}" || rc=$?
+  "$PY" "$REPO/compose/assemble.py" "${args[@]}" || rc=$?
   if [ "$rc" = 2 ]; then
     ENTRY_NEEDS_ACTION=1
     log "entry file needs user action (import line missing); central content will not load until it is added"
@@ -383,7 +401,7 @@ assemble_instructions() {
     local source_guides="$REPO/claude/guides" codex_guides="$REPO/codex/guides"
     manifest_guide_members() {
       # Pin the installed resolver file independently of the selected content tree.
-      python3 - "$REPO/compose/assemble.py" "$1" "$2" <<'PY'
+      "$PY" - "$REPO/compose/assemble.py" "$1" "$2" <<'PY'
 import pathlib
 import sys
 
@@ -459,7 +477,7 @@ migrate_state() {
 # tomllib-validated before any write. Modes: merge | check | remove.
 codex_config_additions() {
   AB_MODE="$1" AB_CODEX_DIR="$CODEX_DIR" AB_FRAGMENT="$REPO/codex/config-additions.toml" \
-  AB_BACKUP="${BACKUP_DIR:-}" AB_DRY="$DRY_RUN" python3 - <<'PY'
+  AB_BACKUP="${BACKUP_DIR:-}" AB_DRY="$DRY_RUN" "$PY" - <<'PY'
 import os, pathlib, sys, tomllib
 
 mode = os.environ["AB_MODE"]
@@ -601,7 +619,7 @@ PY
 # need it. launch/agent-launch.toml is the single source for both the command
 # that gates a route and the install line offered here.
 capability_table() {
-  python3 - "$REPO/launch/agent-launch.toml" <<'PY'
+  "$PY" - "$REPO/launch/agent-launch.toml" <<'PY'
 import sys, tomllib
 # `${backend}` means "the CLI of the host this capability offers on". Resolved HERE because
 # the probe below runs `command -v` on whatever this prints, and the literal sentinel is not
@@ -681,7 +699,7 @@ migrate_user_presets() {
   local dst="$LAUNCH_DIR/profiles.toml"
   local user="$LAUNCH_DIR/$USER_PRESETS_NAME"
   [ -f "$dst" ] || return 0
-  python3 - "$src" "$dst" "$user" "$DRY_RUN" <<'PY' || { log "user preset migration failed; not overwriting $LAUNCH_DIR/profiles.toml"; return 1; }
+  "$PY" - "$src" "$dst" "$user" "$DRY_RUN" <<'PY' || { log "user preset migration failed; not overwriting $LAUNCH_DIR/profiles.toml"; return 1; }
 import os, pathlib, re, sys, tomllib
 
 src, dst, user, dry_run = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]), sys.argv[4] == "1"
@@ -767,9 +785,9 @@ migrate_learnings() {
   [ "$DRY_RUN" = 1 ] && dry=(--dry-run) || dry=()
   # ${dry[@]+...}: expanding an empty array as "${dry[@]}" is an unbound-variable
   # error under `set -u` on bash 3.2 (macOS default) and would abort the install.
-  python3 "$script" --host claude --config-dir "$CLAUDE_DIR" "${sel[@]}" ${dry[@]+"${dry[@]}"} \
+  "$PY" "$script" --host claude --config-dir "$CLAUDE_DIR" "${sel[@]}" ${dry[@]+"${dry[@]}"} \
     || info "learnings migrate (claude) skipped"
-  python3 "$script" --host codex --config-dir "$CODEX_DIR" "${sel[@]}" ${dry[@]+"${dry[@]}"} \
+  "$PY" "$script" --host codex --config-dir "$CODEX_DIR" "${sel[@]}" ${dry[@]+"${dry[@]}"} \
     || info "learnings migrate (codex) skipped"
 }
 
@@ -915,7 +933,7 @@ cmd_install() {
   else
     local projection_log
     projection_log="$(mktemp "${TMPDIR:-/tmp}/instructions-projection.XXXXXX")"
-    if python3 "$REPO/compose/instructions-state.py" project --repo "$REPO" >"$projection_log" 2>&1; then
+    if "$PY" "$REPO/compose/instructions-state.py" project --repo "$REPO" >"$projection_log" 2>&1; then
       info "instructions-status projected"
       rm -f "$projection_log"
     else
@@ -930,7 +948,7 @@ cmd_install() {
   # package.json (version + releaseDate) — distinct from the instructions content
   # version. Best-effort: a failure here never fails the install.
   if [ "$DRY_RUN" != 1 ]; then
-    if python3 - "$REPO/package.json" "$STATE_DIR/version.json" "$REPO/provenance.json" \
+    if "$PY" - "$REPO/package.json" "$STATE_DIR/version.json" "$REPO/provenance.json" \
          "$([ -e "$REPO/.git" ] && echo clone || echo package)" <<'PY' 2>/dev/null
 import json, os, sys
 pkg = json.load(open(sys.argv[1]))
@@ -1031,7 +1049,7 @@ cmd_verify() {
   # Instructions surfaces are selection-derived, not repo-identical, so verify reads the assembled
   # shape rather than byte-comparing against the repo. The entry file is user-owned — READ-check
   # the import line, never rewrite it.
-  python3 "$REPO/compose/check-domains.py" >/dev/null 2>&1 && info "domains gate OK" || { log "domains gate FAILED"; fail=1; }
+  "$PY" "$REPO/compose/check-domains.py" >/dev/null 2>&1 && info "domains gate OK" || { log "domains gate FAILED"; fail=1; }
   verify_present "$CLAUDE_DIR/central/bundle.md" || fail=1
   if grep -qF '@central/bundle.md' "$CLAUDE_DIR/CLAUDE.md" 2>/dev/null; then
     info "entry import line present"
@@ -1088,7 +1106,7 @@ cmd_verify() {
   for lang in en ko ja; do
     verify_match "$REPO/launch/i18n/$lang.toml" "$LAUNCH_DIR/i18n/$lang.toml" || fail=1
   done
-  python3 - "$CODEX_DIR/agents" <<'PY' && info "agent TOMLs OK" || fail=1
+  "$PY" - "$CODEX_DIR/agents" <<'PY' && info "agent TOMLs OK" || fail=1
 import sys, pathlib, tomllib
 root = pathlib.Path(sys.argv[1])
 required = {"frontier.toml", "workhorse.toml", "sweep.toml", "reviewer.toml"}
@@ -1221,7 +1239,7 @@ cmd_uninstall() {
     # the end went on saying "nothing of ours is left on this machine" — while the spans this
     # step exists to remove were still in the user's settings.json, now pointing at hook files
     # the next step deletes. A warning nobody reads is how the two came to disagree.
-    python3 "$REPO/compose/assemble.py" --remove-owned --claude-dir "$CLAUDE_DIR" \
+    "$PY" "$REPO/compose/assemble.py" --remove-owned --claude-dir "$CLAUDE_DIR" \
       --codex-dir "$CODEX_DIR" --state-dir "$STATE_DIR" ${DRY_RUN:+} \
       $([ "$DRY_RUN" = 1 ] && echo --dry-run) \
       || { CLEANUP_FAILED=1; log "warning: could not remove assembler-owned regions"; }
@@ -1359,7 +1377,7 @@ archive_and_purge() {
   # match here, which also claims a `notes.bak-old` the user saved by hand; these sit in
   # directories we share with them and with other tools, so the name must carry the ownership.
   if [ -f "$REPO/compose/prune-backups.py" ]; then
-    python3 "$REPO/compose/prune-backups.py" --list-owned \
+    "$PY" "$REPO/compose/prune-backups.py" --list-owned \
       --claude-dir "$CLAUDE_DIR" --codex-dir "$CODEX_DIR" >"$list" 2>/dev/null || : >"$list"
   else
     log "note: compose/prune-backups.py is absent, so loose backup copies are left where they are"
@@ -1436,7 +1454,7 @@ cmd_onboard() {
   log "agent-bios onboarding — pick your domain packages (core + infra always install)"
   local names=() line i=1 choice sel="" n picks
   while IFS= read -r line; do names+=("$line"); done \
-    < <(python3 -c "import json;print('\n'.join(sorted(json.load(open('$REPO/compose/domains.json'))['domains'])))")
+    < <("$PY" -c "import json;print('\n'.join(sorted(json.load(open('$REPO/compose/domains.json'))['domains'])))")
   [ "${#names[@]}" -ge 1 ] || { log "no domains found in compose/domains.json"; exit 1; }
   if [ "$DOMAINS_SET" = 1 ]; then
     # Non-interactive path, per this installer's input contract (stdin is
@@ -1480,7 +1498,7 @@ cmd_onboard() {
   apply_rc=$?
   set -e
   if [ "$apply_rc" -ne 0 ]; then
-    python3 "$REPO/compose/instructions-state.py" record-apply \
+    "$PY" "$REPO/compose/instructions-state.py" record-apply \
       --requested "$sel" --outcome install_failed >/dev/null 2>&1 || true
     exit "$apply_rc"
   fi
@@ -1494,7 +1512,7 @@ cmd_onboard() {
     # probe" (no CLI/auth). Both leave the apply unproven, so both record as
     # canary_failed — the tail carries which, so the panel's loud line does
     # not send the operator to debug imports over an auth problem.
-    python3 "$REPO/compose/instructions-state.py" record-apply \
+    "$PY" "$REPO/compose/instructions-state.py" record-apply \
       --requested "$sel" --outcome canary_failed \
       --error-tail "canary exit $canary_rc$([ "$canary_rc" = 3 ] && printf ' (could not probe)')" \
       >/dev/null 2>&1 || true
@@ -1508,7 +1526,7 @@ cmd_onboard() {
   # selection was applied. That is the state this whole change exists to remove, so it
   # cannot be the one still guarded by `|| true`.
   record_log="$(mktemp "${TMPDIR:-/tmp}/instructions-record-apply.XXXXXX")"
-  if ! python3 "$REPO/compose/instructions-state.py" record-apply \
+  if ! "$PY" "$REPO/compose/instructions-state.py" record-apply \
        --requested "$sel" --outcome applied >"$record_log" 2>&1; then
     log "ONBOARDING INCOMPLETE: the instructions applied, but recording that outcome failed —"
     log "the instructions panel would not show this selection as applied. Its own output:"
@@ -1530,7 +1548,7 @@ cmd_onboard() {
 # registry cannot see this, which is why it went unnoticed three times.
 json_field() {  # $1=file $2=key
   [ -f "$1" ] || return 1
-  python3 -c 'import json,sys
+  "$PY" -c 'import json,sys
 try:
     v=json.load(open(sys.argv[1])).get(sys.argv[2])
 except Exception:
@@ -1545,7 +1563,7 @@ json_true() {  # exit 0 iff $2 in $1 is JSON true — json.dump writes '"k": tru
   # with a space, so byte-matching a compact spelling read the real writer's
   # output as false forever.
   [ -f "$1" ] || return 1
-  python3 -c 'import json,sys
+  "$PY" -c 'import json,sys
 try:
     v=json.load(open(sys.argv[1])).get(sys.argv[2])
 except Exception:
@@ -1736,7 +1754,9 @@ refresh_update_cache() {
   if ! pwd -P >/dev/null 2>&1; then
     cd "$HOME" 2>/dev/null || cd /
   fi
+  local asked=0
   if command -v npm >/dev/null 2>&1; then
+    asked=1
     # `|| latest=""` is not defensive noise: this file runs under `set -euo pipefail`,
     # so an npm that exits non-zero (offline, firewalled, private registry down) makes
     # the PIPELINE fail and `set -e` abort the function before it can record the
@@ -1747,9 +1767,13 @@ refresh_update_cache() {
   mkdir -p "$STATE_DIR" || return 1
   out="$STATE_DIR/update-check.json"
   # Atomic: a half-written cache read by the launcher is a crash in the TUI.
-  python3 "$REPO/compose/write-update-cache.py" "$out" "$now" "$latest" "$(source_version)" || return 1
+  "$PY" "$REPO/compose/write-update-cache.py" "$out" "$now" "$latest" "$(source_version)" || return 1
   if [ -n "$latest" ]; then
     log "update check: latest $latest (installed $(source_version))"
+  elif [ "$asked" = 0 ]; then
+    # The standalone route installs without npm, so its absence is the normal case
+    # there; calling that an unreachable registry blamed a network nobody asked.
+    log "update check: npm is not installed, so no registry was asked; recorded the attempt"
   else
     log "update check: could not reach the registry; recorded the attempt"
   fi
@@ -1766,8 +1790,14 @@ cmd_update() {
     if [ "${AGENT_BIOS_LEGACY_INSTALL:-0}" = 1 ]; then
       cmd_install
     else
-      python3 "$REPO/compose/instructions_install.py" --repo "$REPO" install --non-interactive
+      "$PY" "$REPO/compose/instructions_install.py" --repo "$REPO" install --non-interactive
     fi
+  elif [ -n "${AGENT_BIOS_INSTALL_COMMAND:-}" ]; then
+    # Set by the standalone command. Rerunning the install command is the update: it
+    # installs the latest release beside this one and refreshes the private library.
+    log "Installed by the install command. Update by running it again:"
+    log "  $(printf '%s' "$AGENT_BIOS_INSTALL_COMMAND" | tr -d '\000-\037\177')"
+    log "It keeps your saved selection and personal instructions."
   else
     log "Installed as an npm package. Update with:"
     log "  npm install -g agent-bios@latest && agent-bios install"
@@ -1812,7 +1842,7 @@ agent-bios — manage private instructions content for explicitly activated sess
   agent-bios status      show what is installed and where
   agent-bios cost        the session cost / context meter (session-cost.py), from any
                          directory: agent-bios cost [--context [--budget N]] <transcript>
-  agent-bios update      git pull + reinstall (clone), or print the npm update line
+  agent-bios update      git pull + reinstall (clone), or print the npm or install-command update line
   agent-bios update --check   ask the registry for the latest version and cache it
                       for the launcher's badge; sends the package name and nothing
                       else, runs at most daily, AGENT_BIOS_UPDATE_CHECK=0 disables it
@@ -1846,6 +1876,7 @@ Flags: --dry-run       print actions without changing anything
 Env:   AGENT_BIOS_STATE_DIR, AGENT_BIOS_INSTRUCTIONS_DIR (private runtime and user roots)
        CLAUDE_CONFIG_DIR, CODEX_HOME (native host configuration)
        AGENT_LAUNCH_VENV, ZDOTDIR
+       AGENT_BIOS_PYTHON (absolute interpreter every Python step uses; default: python3 on PATH)
 EOF
   # DERIVED, not typed: the hardcoded pair went stale the moment a capability was renamed,
   # and the name it still advertised selected a different capability than the one that
@@ -1871,37 +1902,37 @@ if [ $# -gt 0 ]; then shift; fi
 # compatibility installation and its regression fixtures. No private operation
 # falls through to a global writer.
 if [ "$CMD" = "instructions" ] || [ "$CMD" = "corpus" ]; then
-  exec python3 "$REPO/compose/instructions.py" --repo "$REPO" "$@" <&3
+  exec "$PY" "$REPO/compose/instructions.py" --repo "$REPO" "$@" <&3
 fi
 if [ "$CMD" = "shell" ]; then
-  exec python3 "$REPO/launch/shell_integration.py" "$@" <&3
+  exec "$PY" "$REPO/launch/shell_integration.py" "$@" <&3
 fi
 if [ "$CMD" = "understand" ]; then
-  exec python3 "$REPO/compose/instructions_understand.py" --repo "$REPO" "$@" <&3
+  exec "$PY" "$REPO/compose/instructions_understand.py" --repo "$REPO" "$@" <&3
 fi
 if [ "$CMD" = "app" ]; then
-  exec python3 "$REPO/compose/instructions_app.py" --repo "$REPO" "$@" <&3
+  exec "$PY" "$REPO/compose/instructions_app.py" --repo "$REPO" "$@" <&3
 fi
 if [ "$CMD" = "import" ]; then
-  exec python3 "$REPO/compose/instructions_import.py" --repo "$REPO" "$@" <&3
+  exec "$PY" "$REPO/compose/instructions_import.py" --repo "$REPO" "$@" <&3
 fi
 if [ "$CMD" = "setup" ]; then
-  if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' </dev/null; then
+  if ! command -v "$PY" >/dev/null 2>&1 || ! "$PY" -c 'import sys; sys.exit(sys.version_info < (3, 12))' </dev/null; then
     log "Python 3.12 or newer is required for conversation setup."
     log "Install Python with your operating system package manager, then rerun this command."
     exit 1
   fi
-  exec python3 "$REPO/compose/instructions_setup_cli.py" --repo "$REPO" "$@" <&3
+  exec "$PY" "$REPO/compose/instructions_setup_cli.py" --repo "$REPO" "$@" <&3
 fi
 if [ "${AGENT_BIOS_LEGACY_INSTALL:-0}" != 1 ]; then
   case "$CMD" in
     install|onboard|verify|status|uninstall|migrate|reset)
-      if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' </dev/null; then
+      if ! command -v "$PY" >/dev/null 2>&1 || ! "$PY" -c 'import sys; sys.exit(sys.version_info < (3, 12))' </dev/null; then
         log "Python 3.12 or newer is required for the installer and dependency chooser."
         log "Install Python with your operating system package manager, then rerun this command."
         exit 1
       fi
-      exec python3 "$REPO/compose/instructions_install.py" --repo "$REPO" "$CMD" "$@" <&3
+      exec "$PY" "$REPO/compose/instructions_install.py" --repo "$REPO" "$CMD" "$@" <&3
       ;;
   esac
 fi
@@ -1914,8 +1945,8 @@ fi
 if [ "$CMD" = "learn" ]; then
   collector="$REPO/learn/collect-learning.py"
   [ -f "$collector" ] || { log "learn: collector missing at $collector"; exit 1; }
-  learning_python="python3"
-  if ! python3 -c 'from jsonschema import Draft202012Validator' </dev/null >/dev/null 2>&1; then
+  learning_python="$PY"
+  if ! "$PY" -c 'from jsonschema import Draft202012Validator' </dev/null >/dev/null 2>&1; then
     learning_python="${AGENT_LAUNCH_VENV:-$HOME/.local/share/agent-launch/venv}/bin/python"
     if [ ! -x "$learning_python" ] || ! "$learning_python" -c 'from jsonschema import Draft202012Validator' </dev/null >/dev/null 2>&1; then
       log "learn: JSON Schema support is missing; select jsonschema in agent-bios install --interactive."
@@ -1932,7 +1963,7 @@ fi
 if [ "$CMD" = "cost" ]; then
   meter="$REPO/session-cost.py"
   [ -f "$meter" ] || { log "cost: meter missing at $meter"; exit 1; }
-  exec python3 "$meter" "$@" <&3
+  exec "$PY" "$meter" "$@" <&3
 fi
 
 WITH=""

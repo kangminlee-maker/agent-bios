@@ -32,12 +32,14 @@ def commands() -> dict[str, str]:
             # Not commands: what a check needs to run them somewhere else and to know
             # which bytes the fixed address must serve.
             "site": site,
-            "first-stage-sha256": hashlib.sha256(module.first_stage(config, repository, site)).hexdigest()}
+            "first-stage-sha256": hashlib.sha256(module.first_stage(config, repository, site)).hexdigest(),
+            "posix-bootstrap-sha256": hashlib.sha256(module.posix_bootstrap(site)).hexdigest()}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--platform", choices=("windows", "windows-cmd", "posix", "site", "first-stage-sha256"),
+    parser.add_argument("--platform", choices=("windows", "windows-cmd", "posix", "site", "first-stage-sha256",
+                                                  "posix-bootstrap-sha256"),
                         default="windows")
     print(commands()[parser.parse_args().platform])
 

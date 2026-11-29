@@ -195,54 +195,121 @@ class WindowsInstallSiteTests(unittest.TestCase):
         for line in (site.install_command(self.site_url), command):
             self.assertEqual(len(line.splitlines()), 1)
 
-    def test_posix_bootstrap_installs_the_published_latest_and_reports_what_it_got(self):
-        body = site.posix_bootstrap().decode("utf-8")
-        # A version pinned here would need re-promoting after every publish, and a
-        # forgotten promotion serves an old release with nothing to show for it.
-        self.assertIn("npm install --global agent-bios@latest", body)
-        self.assertNotIn("agent-bios@0.", body)
-        # Which release 'latest' resolved to is then the only thing that says so --
-        # a stale registry packument is visible exactly here and nowhere else.
-        self.assertIn('note "installed agent-bios ${version', body)
-        self.assertEqual(body, site.POSIX_BOOTSTRAP.read_text(encoding="utf-8"),
-                         "the served script must be the authored one, byte for byte")
+    def test_posix_bootstrap_resolves_latest_and_pins_only_the_private_python(self):
+        served = site.posix_bootstrap(self.site_url)
+        body = served.decode("ascii")
+        self.assertIsNone(re.search(r"@[A-Z_]+@", body))
+        # No agent-bios version is pinned: a pin would need re-promoting after every
+        # publish, and a forgotten promotion serves an old release silently.
+        self.assertIn('REQUESTED="${AGENT_BIOS_VERSION:-latest}"', body)
+        self.assertNotIn("agent-bios@latest", body)
+        self.assertIn("INSTALL_COMMAND='" + site.posix_install_command(self.site_url) + "'", body)
+        runtime = site.posix_runtime()
+        for triple, asset in runtime["assets"].items():
+            self.assertIn(f"    {triple}) asset_name='{asset['name']}' asset_size={asset['size']} "
+                          f"asset_sha256='{asset['sha256']}' ;;", body)
+        # Checked before use: the registry's SHA-512 before extraction, the private
+        # Python's size and SHA-256 before it is unpacked or run.
+        for steps in (("digest != integrity", "fail(\"the downloaded package does not match", "extractall("),
+                      ('fetch "$PYTHON_BASE_URL/$name"', '= "$size" ] || fail', '[ "$actual" = "$sha" ] || fail',
+                       'tar -xzf "$archive"', 'fail "the downloaded Python does not run')):
+            positions = [body.index(step) for step in steps]
+            self.assertEqual(positions, sorted(positions), steps)
+        # `curl | bash` must have parsed everything before anything runs.
+        self.assertTrue(body.rstrip().endswith('main "$@"'))
+        self.assertEqual(1, len(re.findall(r'(?m)^main "\$@"$', body)))
 
-    @unittest.skipIf(os.name == "nt", "the POSIX bootstrap runs under bash")
-    def test_posix_bootstrap_reports_the_installed_version_in_one_line(self):
-        # A text check passed while the line was broken: agent-bios has no --version
-        # command, so asking it printed "unknown command" and the whole help text where
-        # the version belonged. Run the script against stubs and read what it says.
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "global/agent-bios").mkdir(parents=True)
-            (root / "global/agent-bios/package.json").write_text('{"name": "agent-bios", "version": "9.9.9"}')
-            stubs = root / "bin"
-            stubs.mkdir()
-            (stubs / "npm").write_text(f'#!/bin/sh\ncase "$1" in root) echo "{root}/global";; esac\nexit 0\n')
-            (stubs / "agent-bios").write_text('#!/bin/sh\necho "unknown command: $1"; echo "help text"; exit 2\n')
-            (stubs / "python3").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
-            for stub in stubs.iterdir():
-                stub.chmod(0o755)
-            done = subprocess.run(["bash", str(site.POSIX_BOOTSTRAP)], capture_output=True, text=True, timeout=60,
-                                  env={**os.environ, "PATH": f"{stubs}{os.pathsep}{os.environ.get('PATH', '')}"})
-        self.assertEqual(0, done.returncode, done.stderr)
-        self.assertIn("agent-bios: installed agent-bios 9.9.9\n", done.stdout)
-        self.assertNotIn("unknown command", done.stdout)
-        self.assertNotIn("help text", done.stdout)
+    def test_posix_runtime_pin_is_held_to_one_build_per_supported_machine(self):
+        import json
+        good = json.loads(site.POSIX_RUNTIME.read_text(encoding="utf-8"))
+        triple = "x86_64-unknown-linux-gnu"
+        broken = []
+        for change in (lambda d: d["assets"].pop(triple),
+                       lambda d: d["assets"][triple].update(name=d["assets"]["aarch64-apple-darwin"]["name"]),
+                       lambda d: d["assets"][triple].update(sha256="0" * 63),
+                       lambda d: d["assets"][triple].update(size=0),
+                       lambda d: d.update(base_url="https://example.test/python"),
+                       lambda d: d.update(version="3.11.9")):
+            data = json.loads(json.dumps(good))
+            change(data)
+            broken.append(data)
+        original = site.POSIX_RUNTIME
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                for index, data in enumerate(broken):
+                    path = Path(tmp) / f"runtime-{index}.json"
+                    path.write_text(json.dumps(data), encoding="utf-8")
+                    site.POSIX_RUNTIME = path
+                    with self.subTest(index=index), self.assertRaises(ValueError):
+                        site.posix_bootstrap(self.site_url)
+        finally:
+            site.POSIX_RUNTIME = original
+        site.posix_bootstrap(self.site_url)
 
-    def test_posix_command_installs_and_stops_before_the_interactive_step(self):
+    def test_posix_command_is_unchanged_and_refuses_injected_sites(self):
         command = site.posix_install_command(self.site_url)
         self.assertEqual(command, "curl -fsSL " + self.site_url + "/install.sh | bash")
-        body = site.posix_bootstrap().decode("utf-8")
-        # `curl | bash` hands the shell a pipe, so the chooser cannot be opened here;
-        # saying which command opens it is what keeps the install from looking finished.
-        self.assertIn("agent-bios install", body)
-        self.assertNotIn("&& agent-bios install", body)
-        # npm exits 0 having written a command the caller's PATH may not carry.
-        self.assertIn("is not on PATH", body)
         for url in ("http://example.test", "https://example.test/';exit", "https://u:p@example.test"):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 site.posix_install_command(url)
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                site.posix_bootstrap(url)
+
+    @unittest.skipIf(os.name == "nt", "the POSIX bootstrap runs under bash")
+    def test_posix_bootstrap_installs_reruns_and_removes_without_npm(self):
+        # The built script against a loopback registry and a tiny package. The real
+        # package and the real Python download run in the install-site workflow.
+        with tempfile.TemporaryDirectory() as tmp, PosixRegistry() as registry:
+            root = Path(tmp)
+            script = root / "install.sh"
+            script.write_bytes(site.posix_bootstrap(self.site_url))
+            home = root / "home"
+            home.mkdir()
+            env = {"HOME": str(home), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "SHELL": "/bin/sh",
+                   "TMPDIR": str(root), "AGENT_BIOS_PYTHON": sys.executable, "AGENT_BIOS_NO_LAUNCH": "1"}
+
+            def run(scenario, **extra):
+                return subprocess.run(["/bin/bash", str(script)], capture_output=True, text=True, timeout=120,
+                                      stdin=subprocess.DEVNULL,
+                                      env={**env, "AGENT_BIOS_REGISTRY": f"{registry.url}/{scenario}", **extra})
+
+            command = home / ".local/bin/agent-bios"
+            program = home / ".local/share/agent-bios-standalone"
+            profile = home / ".profile"
+            done = run("good")
+            self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+            text = command.read_text()
+            self.assertIn("AGENT_BIOS_PYTHON='" + sys.executable + "'", text)
+            self.assertIn("AGENT_BIOS_INSTALL_COMMAND='" + site.posix_install_command(self.site_url) + "'", text)
+            ran = subprocess.run([str(command), "hello"], capture_output=True, text=True, timeout=30, env=env)
+            self.assertEqual("fake agent-bios 9.9.9 hello python=" + sys.executable, ran.stdout.strip())
+            self.assertEqual(1, profile.read_text().splitlines().count("# >>> agent-bios PATH >>>"))
+            again = run("good")
+            self.assertEqual(0, again.returncode, again.stderr)
+            self.assertIn("already here", again.stdout)
+            self.assertEqual(1, profile.read_text().splitlines().count("# >>> agent-bios PATH >>>"))
+            removed = subprocess.run(["/bin/sh", str(program / "uninstall.sh")], capture_output=True, text=True,
+                                     timeout=60, env=env)
+            self.assertEqual(0, removed.returncode, removed.stderr)
+            self.assertIn("fake agent-bios 9.9.9 uninstall", removed.stdout)
+            self.assertFalse(command.exists() or program.exists())
+            self.assertEqual("", profile.read_text())
+
+            for scenario, words in (("tampered", "does not match the registry's SHA-512"),
+                                    ("legacy", "predates installation without npm")):
+                with self.subTest(scenario=scenario):
+                    refused = run(scenario)
+                    self.assertNotEqual(0, refused.returncode)
+                    self.assertIn(words, refused.stderr)
+                    self.assertFalse(command.exists())
+                    self.assertFalse((program / "releases/9.9.9").exists())
+            command.parent.mkdir(parents=True, exist_ok=True)
+            command.write_text("#!/bin/sh\necho mine\n")
+            refused = run("good")
+            self.assertNotEqual(0, refused.returncode)
+            self.assertIn("was not written by this installer", refused.stderr)
+            self.assertEqual("#!/bin/sh\necho mine\n", command.read_text())
+
 
     def test_mutable_or_injected_source_and_install_urls_are_refused(self):
         for tag in ("latest", "windows-script-v1.2.3/../../main", "windows-script-v1.2.3';exit"):
@@ -254,6 +321,62 @@ class WindowsInstallSiteTests(unittest.TestCase):
                           lambda u: site.first_stage(self.config(), self.repository, u)):
                 with self.subTest(url=url, build=build), self.assertRaises(ValueError):
                     build(url)
+
+
+class PosixRegistry:
+    """A loopback npm registry: /good, /tampered and /legacy serve agent-bios 9.9.9."""
+
+    def __enter__(self):
+        import base64, http.server, io, json, tarfile, threading
+
+        def package(marker):
+            buffer = io.BytesIO()
+            manifest = {"name": "agent-bios", "version": "9.9.9", **({"agentBiosStandalone": 1} if marker else {})}
+            files = {"package/package.json": json.dumps(manifest).encode(),
+                     "package/install.sh": b'echo "fake agent-bios 9.9.9 $* python=$AGENT_BIOS_PYTHON"\n'}
+            with tarfile.open(fileobj=buffer, mode="w:gz") as bundle:
+                for name, data in files.items():
+                    info = tarfile.TarInfo(name)
+                    info.size, info.mode = len(data), 0o644
+                    bundle.addfile(info, io.BytesIO(data))
+            return buffer.getvalue()
+
+        def integrity(data):
+            return "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()
+
+        good, legacy = package(True), package(False)
+        served = {"good": good, "legacy": legacy, "tampered": good[:-8] + bytes(8)}
+        claimed = {"good": integrity(good), "legacy": integrity(legacy), "tampered": integrity(good)}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_GET(self):
+                parts = self.path.strip("/").split("/")
+                if len(parts) == 3 and parts[0] in served and parts[1:] == ["agent-bios", "latest"]:
+                    origin = f"http://127.0.0.1:{self.server.server_address[1]}"
+                    body = json.dumps({"name": "agent-bios", "version": "9.9.9", "dist": {
+                        "tarball": f"{origin}/{parts[0]}/agent-bios/-/agent-bios-9.9.9.tgz",
+                        "integrity": claimed[parts[0]]}}).encode()
+                elif len(parts) == 4 and parts[0] in served and parts[2] == "-":
+                    body = served[parts[0]]
+                else:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        return self
+
+    def __exit__(self, *_exc):
+        self.server.shutdown()
+        self.server.server_close()
 
 
 if __name__ == "__main__":

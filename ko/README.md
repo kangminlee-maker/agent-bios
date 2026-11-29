@@ -59,8 +59,7 @@ agent-bios는 일하는 기준과 방법을 담은 규칙·가이드·절차, **
 
 ### 터미널에서
 
-운영체제마다 한 줄입니다. 두 명령 모두 프로젝트 설치 페이지에서 내려받으며,
-이 페이지는 최신판을 따라가지 않고 명시적으로 승격된 릴리즈를 제공합니다.
+운영체제마다 한 줄이며, 모두 프로젝트 설치 페이지에서 내려받습니다.
 
 **Windows** — PowerShell에서 실행합니다. 현재 릴리즈는 서명되지 않은 미리보기이며,
 설치하기 전에 스크립트가 그 사실을 알립니다.
@@ -79,14 +78,21 @@ powershell -c "irm https://kangminlee-maker.github.io/agent-bios/install.ps1 | i
 버전별 명령을 쓰세요. 이 명령은 스크립트를 파일로 저장하고 SHA-256을 먼저
 확인합니다([Windows 설치](../docs/windows.md)).
 
-**macOS 또는 Linux** — **Python 3.12 이상**과 **Node.js 18 이상·npm**이 이미
-설치되어 있어야 합니다.
+**macOS 또는 Linux**
 
 ```text
 curl -fsSL https://kangminlee-maker.github.io/agent-bios/install.sh | bash
 ```
 
-이어서 작업 환경을 배치합니다.
+npm, Node.js, 미리 설치된 Python이 필요 없습니다. 최신 릴리즈를 받아 npm 저장소의
+SHA-512 값과 맞는지 확인하고, Python 3.12 이상이 있으면 그것을 쓰고 없으면 고정된
+Python을 전용 폴더에 받습니다. `~/.local/bin`이 PATH에 없으면 셸 시작 파일에 추가한 뒤
+설정 화면을 엽니다. 0.20.1까지의 릴리즈는 이 방식 이전에 나와서 지금처럼 npm으로
+설치되며, Python 3.12 이상과 Node.js 18 이상·npm이 필요합니다. 옵션과 제거 방법은
+[macOS·Linux 설치](../docs/macos-linux.md)를 보세요.
+
+설정 화면이 열리지 않았다면(npm으로 설치된 릴리즈이거나 터미널 없이 실행한 경우)
+다음 명령으로 작업 환경을 배치합니다.
 
 ```bash
 agent-bios install
