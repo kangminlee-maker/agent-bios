@@ -75,8 +75,11 @@ session records and any Python installed outside that folder are kept.
 
 An `agent-bios` command in `~/.local/bin` that this command did not write, such as
 an npm installation whose prefix is `~/.local`, is left untouched and the run stops.
-An npm installation elsewhere stays installed; the command says when it comes first
-on PATH.
+An npm installation elsewhere stays installed, and the command says which of the two
+`agent-bios` a terminal now runs: when it adds `~/.local/bin` to PATH, new terminals
+run this installation, and when `~/.local/bin` is already on PATH behind npm's folder,
+the npm one keeps running. Keep one of them, for example with
+`npm uninstall -g agent-bios`, so updates reach the one you use.
 
 The zsh shell connection reads `claude`'s subcommands with the `python3` your
 terminal finds. On a Mac with no Python of its own it says so and starts `claude`

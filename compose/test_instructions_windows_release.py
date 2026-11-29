@@ -311,6 +311,41 @@ class WindowsInstallSiteTests(unittest.TestCase):
             self.assertEqual("#!/bin/sh\necho mine\n", command.read_text())
 
 
+    @unittest.skipIf(os.name == "nt", "the POSIX bootstrap runs under bash")
+    def test_posix_bootstrap_names_an_npm_agent_bios_it_leaves_in_place(self):
+        # An npm installation is never removed, but which agent-bios a terminal runs
+        # afterwards changes, so the run says so and how to keep one.
+        with tempfile.TemporaryDirectory() as tmp, PosixRegistry() as registry:
+            root = Path(tmp)
+            script = root / "install.sh"
+            script.write_bytes(site.posix_bootstrap(self.site_url))
+            package = root / "npm/lib/node_modules/agent-bios"
+            package.mkdir(parents=True)
+            (package / "install.sh").write_text("#!/bin/sh\necho npm agent-bios\n")
+            (package / "install.sh").chmod(0o755)
+            npm_bin = root / "npm/bin"
+            npm_bin.mkdir()
+            (npm_bin / "agent-bios").symlink_to("../lib/node_modules/agent-bios/install.sh")
+            for name, first in (("not-on-path", None), ("behind-npm", False)):
+                with self.subTest(name):
+                    home = root / name
+                    home.mkdir()
+                    path = [str(npm_bin), "/usr/bin", "/bin"]
+                    if first is False:
+                        path.append(str(home / ".local/bin"))
+                    done = subprocess.run(
+                        ["/bin/bash", str(script)], capture_output=True, text=True, timeout=120,
+                        stdin=subprocess.DEVNULL,
+                        env={"HOME": str(home), "PATH": os.pathsep.join(path), "SHELL": "/bin/sh",
+                             "TMPDIR": str(root), "AGENT_BIOS_PYTHON": sys.executable,
+                             "AGENT_BIOS_NO_LAUNCH": "1", "AGENT_BIOS_REGISTRY": f"{registry.url}/good"})
+                    self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+                    self.assertIn(str(npm_bin / "agent-bios"), done.stderr)
+                    self.assertIn("To keep one: npm uninstall -g agent-bios", done.stderr)
+                    self.assertIn("New terminals run this installation" if first is None else "comes first on PATH",
+                                  done.stderr)
+                    self.assertTrue((package / "install.sh").is_file())
+
     def test_mutable_or_injected_source_and_install_urls_are_refused(self):
         for tag in ("latest", "windows-script-v1.2.3/../../main", "windows-script-v1.2.3';exit"):
             with self.subTest(tag=tag), self.assertRaises(ValueError):

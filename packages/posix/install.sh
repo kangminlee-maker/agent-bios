@@ -414,13 +414,29 @@ profile_candidates() {
 # command would be "not found" in every new terminal. One marked block is appended to
 # the shell's startup file -- once, and uninstall.sh removes exactly that block.
 # AGENT_BIOS_NO_MODIFY_PATH=1 prints the line instead of adding it.
+# An agent-bios this bootstrap did not write, found on PATH: usually the npm package.
+# It is never removed here; the user is told which one runs and how to keep one.
+other_command() {
+  local found target
+  found="$(command -v agent-bios 2>/dev/null || true)"
+  case "$found" in "" | "$COMMAND") return 1 ;; esac
+  target="$found"
+  if [ -L "$found" ]; then target="$(readlink "$found" 2>/dev/null || printf '%s' "$found")"; fi
+  case "$target" in
+    */node_modules/agent-bios/*) OTHER_REMOVAL="npm uninstall -g agent-bios" ;;
+    *) OTHER_REMOVAL="remove or rename $found" ;;
+  esac
+  OTHER="$found"
+}
+
 add_to_path() {
   local file line
+  OTHER=""; OTHER_REMOVAL=""
+  other_command || true
   case ":${PATH:-}:" in
     *":$COMMAND_DIR:"*)
-      resolved="$(command -v agent-bios 2>/dev/null || true)"
-      if [ -n "$resolved" ] && [ "$resolved" != "$COMMAND" ]; then
-        warn "another agent-bios comes first on PATH ($resolved) and was left as is; this installation is $COMMAND"
+      if [ -n "$OTHER" ]; then
+        warn "another agent-bios comes first on PATH ($OTHER) and was left as is, so it is what 'agent-bios' runs; this installation is $COMMAND. To keep one: $OTHER_REMOVAL"
       fi
       return 0 ;;
   esac
@@ -446,6 +462,9 @@ add_to_path() {
     printf '  %s\n' "$line"
   fi
   note "new terminals find agent-bios; in this one, run:  export PATH=\"$COMMAND_DIR:\$PATH\""
+  if [ -n "$OTHER" ] && [ "${AGENT_BIOS_NO_MODIFY_PATH:-}" != 1 ]; then
+    warn "another agent-bios is installed at $OTHER and was left as is. New terminals run this installation instead, because $COMMAND_DIR now comes first on PATH. To keep one: $OTHER_REMOVAL"
+  fi
 }
 
 main() {
