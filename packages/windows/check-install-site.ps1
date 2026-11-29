@@ -69,6 +69,14 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), handler).serve_
 param([string]$Line, [string]$Root)
 $ErrorActionPreference = 'Stop'
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Restricted -Force
+# Without this refusal the case would pass whether or not the command copes with
+# Restricted, so it is shown before the command runs.
+$probe = Join-Path ([IO.Path]::GetTempPath()) ('agent-bios-probe-' + [guid]::NewGuid().ToString('N') + '.ps1')
+Set-Content -LiteralPath $probe -Value "'ran'" -Encoding ASCII
+$refused = $false
+try { & $probe | Out-Null } catch { $refused = $true }
+Remove-Item -LiteralPath $probe -Force
+if (-not $refused) { throw 'Restricted did not refuse a script file, so this case would prove nothing.' }
 $env:AGENT_BIOS_INSTALL_ROOT = $Root
 $env:AGENT_BIOS_NO_LAUNCH = '1'
 Invoke-Expression $Line
@@ -108,6 +116,16 @@ Write-Host "agent-bios resolves to $($resolved.Source) in the window that ran th
     # PowerShell's own argument quoting. PSExecutionPolicyPreference starts the child
     # PowerShell under Restricted, as on an unconfigured machine.
     $batches = [ordered]@{ 'Command Prompt' = $cmdLine; 'Earlier command' = $earlierLine }
+    # The same refusal, shown for the variable the batch cases rely on.
+    $probe = Join-Path $WorkRoot 'probe.ps1'
+    Set-Content -LiteralPath $probe -Value "'ran'" -Encoding ASCII
+    Write-Host '== A script file under PSExecutionPolicyPreference=Restricted (a refusal is expected here)'
+    $env:PSExecutionPolicyPreference = 'Restricted'
+    $ErrorActionPreference = 'Continue'
+    $windowsPowerShell = $editions['Windows PowerShell 5.1']
+    try { & $windowsPowerShell -NoProfile -File $probe; $probeExit = $LASTEXITCODE }
+    finally { $ErrorActionPreference = 'Stop'; Remove-Item Env:PSExecutionPolicyPreference -ErrorAction SilentlyContinue }
+    if ($probeExit -eq 0) { throw 'PSExecutionPolicyPreference=Restricted did not refuse a script file, so the batch cases would prove nothing.' }
     foreach ($name in $batches.Keys) {
         $index++
         $root = Join-Path $WorkRoot "batch-$index"
