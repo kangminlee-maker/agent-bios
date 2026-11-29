@@ -63,21 +63,36 @@ invoking it, is the alternative on a machine that refuses it.
 
 ## macOS and Linux
 
-The same address serves `install.sh`, which is `packages/posix/install.sh` byte for
-byte. It installs the published latest npm release and stops: deployment is
-`agent-bios install`, whose chooser needs a terminal that `curl | bash` does not
-provide. The bootstrap edits no shell profile and installs no package manager, and
-it reports the case npm leaves behind -- a successful global install whose command
-the caller's PATH does not carry.
+The same address serves `install.sh`, generated from `packages/posix/install.sh` with
+the public command and the private Python pin (`packages/posix/python-runtime.json`)
+filled in, ASCII only. It needs no npm, Node.js or preinstalled Python: it reads the
+registry's version document, extracts the npm tarball only after it matches the
+document's SHA-512, binds an existing CPython 3.12+ or downloads the pinned
+python-build-standalone build (size and SHA-256 checked), writes `~/.local/bin/agent-bios`,
+adds that folder to the shell's PATH when it is missing, and opens setup. A release
+whose `package.json` lacks `"agentBiosStandalone": 1` is installed with npm as before,
+or refused with the missing prerequisite named. User-facing detail is in
+`docs/macos-linux.md`; the design is under `design/posix-install/`.
 
-**This route pins nothing, and that is the difference between the two.** The Windows
-bootstrap carries the release assets' own digests, so which release it installs is
-part of what it verifies, and promotion is a deliberate step. This one carries no
-digests: npm resolves the version and checks the tarball. A version pinned here
-would add a promotion step to every publish whose omission serves an old release
-silently, so the script prints the version it installed instead -- which is also
-where a stale registry packument becomes visible.
+**No agent-bios version is pinned here, and that is the difference between the two
+routes.** The Windows bootstrap carries the release assets' own digests, so which
+release it installs is part of what it verifies, and promotion is a deliberate step.
+This one resolves the registry's latest at install time and checks the tarball the
+way npm does, so publishing to npm needs no action on this site. What it pins is the
+private Python, because nothing else vouches for that download; changing the pin is
+an edit to `python-runtime.json`, which the builder holds to one build per supported
+machine.
 
-Publishing to npm therefore needs no action on this site. The workflow derives the
-expected bytes from the checkout, downloads the public script anonymously, compares
-the digest, parses it, and requires its refusal path to refuse.
+Before deployment, `qualify-posix` runs `packages/posix/check-install-site.py` on
+Linux x86_64 and ARM64 and on Apple silicon and Intel macOS: the checkout is packed
+into a loopback registry, the built site is served locally, and the published command
+is pasted from a PATH without python, node or npm. The cases cover a downloaded and
+a reused Python, deployment and `verify` through the bound interpreter, a rerun, the
+PATH block, removal, a tampered tarball, a release without the marker and a foreign
+command file. After deployment, `verify-posix` waits for the public script to match
+the checkout's bytes and runs the same cases through it, plus one `--live` case
+against the real registry's latest. The loopback cases install this checkout, so
+only that case says whether the published release already takes this route; until a
+release declares `agentBiosStandalone: 1` it reports that the command still needs npm.
+After publishing such a release, dispatch this workflow (or run the script with
+`--live`) to see the route on.

@@ -4,13 +4,14 @@
 # the JSON Schema validator used by learn. Existing other packages are preserved.
 #
 #   AGENT_LAUNCH_VENV   override the venv location (default below)
-#   AGENT_LAUNCH_PYTHON python used to create the venv (default: python3)
+#   AGENT_LAUNCH_PYTHON python used to create the venv (default: the installation's
+#                       bound AGENT_BIOS_PYTHON, else python3)
 set -eu
 
 TEXTUAL_PIN="textual==8.2.8"
 JSONSCHEMA_PIN="jsonschema==4.26.0"
 VENV="${AGENT_LAUNCH_VENV:-$HOME/.local/share/agent-launch/venv}"
-PYTHON="${AGENT_LAUNCH_PYTHON:-python3}"
+PYTHON="${AGENT_LAUNCH_PYTHON:-${AGENT_BIOS_PYTHON:-python3}}"
 PACKAGES=("$TEXTUAL_PIN")
 case "${1:-}" in
   "") [ "$#" -eq 0 ] || { printf 'usage: provision-venv.sh [--learning-only]\n' >&2; exit 2; } ;;

@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 POSIX_BOOTSTRAP = ROOT / "packages/posix/install.sh"
+POSIX_RUNTIME = ROOT / "packages/posix/python-runtime.json"
 
 
 def release_identity(config: dict, repository: str) -> tuple[str, str, str]:
@@ -141,18 +142,57 @@ def posix_install_command(site_url: str) -> str:
     return "curl -fsSL " + site_url.rstrip("/") + "/install.sh | bash"
 
 
-def posix_bootstrap() -> bytes:
-    """Serve the macOS and Linux bootstrap exactly as authored.
+POSIX_TRIPLES = ("aarch64-apple-darwin", "x86_64-apple-darwin",
+                 "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu")
 
-    Nothing is substituted. npm resolves the version and verifies the tarball, so
-    a version pinned here would only add a promotion step whose omission serves an
-    old release without saying so. The Windows route pins because its bootstrap
-    carries the release assets' own digests; this one carries no digests at all.
+
+def posix_runtime() -> dict:
+    """The pinned private Python for the macOS and Linux bootstrap, checked for shape.
+
+    One python-build-standalone build per supported machine, each named by the
+    build's own file-naming rule, so a pin edited for one triple cannot silently
+    point another triple at a different interpreter.
     """
-    text = POSIX_BOOTSTRAP.read_text(encoding="utf-8")
-    if "agent-bios@latest" not in text:
-        raise ValueError("The POSIX bootstrap must install the published latest release")
-    return text.encode("utf-8")
+    data = json.loads(POSIX_RUNTIME.read_text(encoding="utf-8"))
+    version, build, flavor = data.get("version", ""), data.get("build", ""), data.get("flavor", "")
+    if not re.fullmatch(r"3\.1[2-9]\.\d+", version) or not re.fullmatch(r"\d{8}", build) \
+            or flavor not in ("install_only", "install_only_stripped"):
+        raise ValueError("The POSIX Python pin needs a CPython 3.12+ version, a build date and a flavor")
+    if data.get("base_url") != f"https://github.com/astral-sh/python-build-standalone/releases/download/{build}":
+        raise ValueError("The POSIX Python pin must download from that build's python-build-standalone release")
+    assets = data.get("assets")
+    if not isinstance(assets, dict) or set(assets) != set(POSIX_TRIPLES):
+        raise ValueError("The POSIX Python pin must cover exactly " + ", ".join(POSIX_TRIPLES))
+    for triple, asset in assets.items():
+        if asset.get("name") != f"cpython-{version}+{build}-{triple}-{flavor}.tar.gz" \
+                or not isinstance(asset.get("size"), int) or asset["size"] <= 0 \
+                or not re.fullmatch(r"[0-9a-f]{64}", str(asset.get("sha256", ""))):
+            raise ValueError(f"The POSIX Python pin for {triple} is malformed")
+    return data
+
+
+def posix_bootstrap(site_url: str) -> bytes:
+    """The macOS and Linux bootstrap with its public command and Python pin filled in.
+
+    No agent-bios version is pinned: the script resolves the registry's latest at
+    install time and checks the tarball against the registry's SHA-512, so this site
+    has no per-release promotion to forget. What it pins is the private Python, by
+    size and SHA-256, because nothing else vouches for that download. ASCII only, so
+    no transfer or locale can change the bytes a shell parses.
+    """
+    runtime = posix_runtime()
+    arms = "\n".join(
+        f"    {triple}) asset_name='{asset['name']}' asset_size={asset['size']} asset_sha256='{asset['sha256']}' ;;"
+        for triple, asset in sorted(runtime["assets"].items()))
+    text = (POSIX_BOOTSTRAP.read_text(encoding="utf-8")
+            .replace("@INSTALL_COMMAND@", posix_install_command(site_url))
+            .replace("@PYTHON_VERSION@", runtime["version"])
+            .replace("@PYTHON_BUILD@", runtime["build"])
+            .replace("@PYTHON_BASE_URL@", runtime["base_url"])
+            .replace("@PYTHON_ASSETS@", arms))
+    if re.search(r"@[A-Z_]+@", text):
+        raise ValueError("POSIX bootstrap template has an unfilled placeholder")
+    return text.encode("ascii")
 
 
 def build(config: dict, repository: str, site_url: str, bootstrap: bytes, output: Path) -> dict:
@@ -163,13 +203,16 @@ def build(config: dict, repository: str, site_url: str, bootstrap: bytes, output
     if digest != config["bootstrap_sha256"]:
         raise ValueError("Published bootstrap SHA256 mismatch; refusing to promote it")
     stage = first_stage(config, repository, site_url)
-    posix = posix_bootstrap()
+    posix = posix_bootstrap(site_url)
     posix_command = posix_install_command(site_url)
+    runtime = posix_runtime()
     metadata = {**config, "channel": channel, "release_url": release_url,
                 "asset_url": asset_url, "install_url": site_url.rstrip("/") + "/install.ps1",
                 "first_stage_sha256": hashlib.sha256(stage).hexdigest(),
                 "posix_install_url": site_url.rstrip("/") + "/install.sh",
-                "posix_bootstrap_sha256": hashlib.sha256(posix).hexdigest()}
+                "posix_bootstrap_sha256": hashlib.sha256(posix).hexdigest(),
+                "posix_private_python": {"version": runtime["version"], "build": runtime["build"],
+                                         "assets": runtime["assets"]}}
     notice = ("This is an unsigned preview, and the script says so before it installs. "
               "Run it only where your organization permits unsigned scripts."
               if channel == "preview" else "This is the signed stable distribution.")
@@ -186,11 +229,11 @@ def build(config: dict, repository: str, site_url: str, bootstrap: bytes, output
 <p>{notice} It relaxes the execution policy for that PowerShell window only and leaves the machine's policy unchanged.</p>
 <p>Current release: <a href="{html.escape(release_url)}">{html.escape(config['tag'])}</a>.</p>
 <h2>macOS and Linux</h2>
-<p>Run this one line. It installs the published package, which needs Node.js 18+ and python3 3.12+ already present; it then tells you the command that deploys your work environment.</p>
+<p>Run this one line in a terminal. It needs no npm, Node.js or preinstalled Python, and opens first-time setup when it finishes.</p>
 <pre><code>{html.escape(posix_command)}</code></pre>
-<p>Installs the current published release and prints the version it installed. It changes no shell profile and installs no package manager.</p>
+<p>It installs the latest published release after checking it against the npm registry's SHA-512. An existing Python 3.12 or newer is used; otherwise a pinned CPython {html.escape(runtime["version"])} is downloaded into agent-bios's own folder and checked by SHA-256 first. The command goes to <code>~/.local/bin</code>; no shell profile is edited, and the line to add that folder to PATH is printed when it is missing. Releases from before this route still install with npm.</p>
 <h2>What these commands trust</h2>
-<p>Each convenience command trusts this HTTPS site for the initial script and does not pin or verify that script before execution. On Windows that script is a short first stage: it downloads the release installer and runs it only if its SHA-256 matches the value pinned inside, and the installer then verifies every dependent download the same way. For a command that verifies the initial script too, use the version-specific release instructions.</p>
+<p>Each convenience command trusts this HTTPS site for the initial script and does not pin or verify that script before execution. On Windows that script is a short first stage: it downloads the release installer and runs it only if its SHA-256 matches the value pinned inside, and the installer then verifies every dependent download the same way. On macOS and Linux the script checks the package against the npm registry's SHA-512, as npm does, and the private Python against the SHA-256 pinned inside. For a command that verifies the initial script too, use the version-specific release instructions.</p>
 <p><a href="install.ps1">Windows script</a> · <a href="install.sh">macOS and Linux script</a> · <a href="bootstrap.json">Versions and SHA256</a></p>
 </main></html>
 '''

@@ -12,12 +12,13 @@ Commands below use the installed `agent-bios` CLI. From a source checkout, run
 | Route | Requirements | Interface |
 | --- | --- | --- |
 | Codex app | A local task with command/file access on the intended machine, Bash, Python 3.12+ | Questions and effect review in the conversation; no extra Codex CLI or model login |
-| Terminal | macOS or Linux, Bash, Python 3.12+, an input/output terminal; Node.js 18+/npm for package installation | Included Textual wizard |
+| Terminal | macOS or Linux and an input/output terminal; the install command needs only curl, tar and Bash, the npm package Python 3.12+ and Node.js 18+/npm | Included Textual wizard |
 | Automation | Bash, Python 3.12+, explicit machine commands | JSON inspection, review and results |
 
 Host CLIs and their authentication are needed when you choose to launch them.
 Node/npm are needed to obtain the npm package and for any selected capability that
-uses them. Source acquisition through the app does not require npm. The app and
+uses them; the macOS and Linux install command obtains the same package without
+them and supplies a Python when none is installed. Source acquisition through the app does not require npm. The app and
 storage routes do not require every host CLI. Full versions,
 purposes and provisioning boundaries are in [Dependencies](../DEPENDENCIES.md).
 
@@ -30,7 +31,10 @@ older installation mode.
 
 ## Guided terminal installation
 
-Install the exact package version, then start setup:
+On macOS or Linux, the README's one-line install command installs the latest
+release without npm and opens setup ([macOS and Linux installation](macos-linux.md)).
+
+With npm, install the exact package version, then start setup:
 
 ```bash
 npm install -g agent-bios@0.19.0

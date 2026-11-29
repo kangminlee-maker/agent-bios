@@ -33,7 +33,7 @@ wiring. Neither activates instructions in a task.
 | `agent-bios reset` | preview reset; keep sources, snapshots, and pins |
 | `agent-bios reset --apply --yes --expected-revision REV` | use the revision returned by preview |
 | `agent-bios migrate` | preview legacy global cleanup; --apply --yes performs it |
-| `agent-bios update` | git pull + reinstall (clone), or print the npm update line |
+| `agent-bios update` | git pull + reinstall (clone), or print the npm or install-command update line |
 | `agent-bios uninstall` | remove owned runtime entries; retain user instructions and pinned sessions |
 
 `agent-launch` examples assume `~/.local/bin` is on `PATH`; otherwise use `"$HOME/.local/bin/agent-launch"`. From a checkout, deploy with `bash install.sh install` at its root, not the globally installed CLI. A blocked npm postinstall message does not deploy the instructions; the explicit `install` command remains necessary.

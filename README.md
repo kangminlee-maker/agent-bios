@@ -71,8 +71,7 @@ See [setup and prerequisites](docs/setup.md).
 
 ### In a terminal
 
-One line per platform. Each downloads from the project's installation page, which
-serves an explicitly promoted release rather than a moving latest.
+One line per platform, each from the project's installation page.
 
 On **Windows**, in PowerShell. The current release is an unsigned preview, and
 the script says so before it installs:
@@ -91,14 +90,21 @@ If a managed machine's security software refuses a downloaded script run this
 way, use the version-specific command on the release page, which saves the
 script and checks its SHA-256 first ([Windows installation](docs/windows.md)).
 
-On **macOS or Linux**, where **Python 3.12+** and **Node.js 18+ with npm** must
-already be present:
+On **macOS or Linux**:
 
 ```text
 curl -fsSL https://kangminlee-maker.github.io/agent-bios/install.sh | bash
 ```
 
-Then deploy the work environment:
+It needs no npm, Node.js or preinstalled Python. It installs the latest release
+after checking it against the npm registry's SHA-512, uses an existing Python 3.12+
+or downloads a pinned one into its own folder, adds `~/.local/bin` to your shell's
+PATH when it is missing, and opens setup. Releases up to 0.20.1 predate this and
+still install through npm, which needs Python 3.12+ and Node.js 18+ with npm.
+Options and removal: [macOS and Linux installation](docs/macos-linux.md).
+
+When setup did not open (an npm-installed release, or a run without a terminal),
+deploy the work environment with:
 
 ```bash
 agent-bios install

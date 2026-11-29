@@ -218,6 +218,44 @@ class AppInstructionsTests(unittest.TestCase):
         self.assertTrue(Path(first["generation"]).exists())
         self.assert_protected()
 
+    @unittest.skipIf(os.name == "nt", "the POSIX bridge reaches the CLI through install.sh")
+    def test_a_bound_registration_hands_its_interpreter_to_the_install_sh_child(self):
+        # The app starts the bridge without AGENT_BIOS_PYTHON. A registration made by a
+        # bound command carries the interpreter, so a PATH python3 is not what the
+        # install.sh child runs; an unbound registration still resolves python3 on PATH.
+        decoy = self.root / "python-decoy-bin"
+        decoy.mkdir()
+        fake = decoy / "python3"
+        fake.write_text("#!/bin/sh\necho PATH-PYTHON-DECOY >&2\nexit 97\n")
+        fake.chmod(0o755)
+        caller = {key: value for key, value in self.env.items() if key != "AGENT_BIOS_PYTHON"}
+        caller["PATH"] = str(decoy) + os.pathsep + "/usr/bin:/bin"
+        AppBridge(self.repo, {**self.env, "AGENT_BIOS_PYTHON": sys.executable}).register()
+        self.assertEqual(sys.executable, json.loads((self.bridge.target / "bridge.json").read_text())["python"])
+        response = self.helper("instructions", "--help", env=caller)
+        self.assertEqual(0, response.returncode, response.stderr)
+        self.assertNotIn("PATH-PYTHON-DECOY", response.stderr)
+        use = AppSessions(self.repo, self.env).use(cwd=self.project)
+        self.assertEqual(sys.executable, use["runtime"]["environment"]["AGENT_BIOS_PYTHON"])
+        AppBridge(self.repo, self.env).register()
+        self.assertEqual(sys.executable, json.loads((self.bridge.target / "bridge.json").read_text())["python"],
+                         "re-registering from an unbound context dropped the saved binding")
+
+    @unittest.skipIf(os.name == "nt", "the POSIX bridge reaches the CLI through install.sh")
+    def test_an_unbound_registration_leaves_the_install_sh_child_on_path_python3(self):
+        self.bridge.register()
+        self.assertNotIn("python", json.loads((self.bridge.target / "bridge.json").read_text()))
+        decoy = self.root / "python-decoy-bin"
+        decoy.mkdir()
+        fake = decoy / "python3"
+        fake.write_text("#!/bin/sh\necho PATH-PYTHON-DECOY >&2\nexit 97\n")
+        fake.chmod(0o755)
+        caller = {key: value for key, value in self.env.items() if key != "AGENT_BIOS_PYTHON"}
+        caller["PATH"] = str(decoy) + os.pathsep + "/usr/bin:/bin"
+        response = self.helper("instructions", "--help", env=caller)
+        self.assertEqual(97, response.returncode, response.stderr)
+        self.assertIn("PATH-PYTHON-DECOY", response.stderr)
+
     def test_bridge_preserves_only_the_configured_managed_runtime_override(self):
         selected = self.root / "custom managed runtime"
         selected_env = {**self.env, "AGENT_LAUNCH_VENV": str(selected),

@@ -6,6 +6,7 @@
   "bin": {
     "agent-bios": "install.sh"
   },
+  "agentBiosStandalone": 1,
   "files": [
     "claude/CLAUDE.md",
     "claude/settings.template.json",

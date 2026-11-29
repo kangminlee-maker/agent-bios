@@ -58,6 +58,14 @@ def main() -> int:
             if not isinstance(value, str) or (value and not Path(value).is_absolute()):
                 raise RuntimeError("registered bridge has an invalid managed runtime path")
             env["AGENT_LAUNCH_VENV"] = value
+        if "python" in config:
+            # Registered by a bound command: install.sh runs its Python steps as
+            # $AGENT_BIOS_PYTHON, and the app starts this bridge without that variable,
+            # so the binding travels in the registration instead.
+            value = config["python"]
+            if not isinstance(value, str) or not Path(value).is_absolute():
+                raise RuntimeError("registered bridge has an invalid bound Python")
+            env["AGENT_BIOS_PYTHON"] = value
         if "python_binding" in config:
             bound = config["python_binding"]
             if not isinstance(bound, dict):

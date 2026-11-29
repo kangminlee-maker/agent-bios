@@ -9,7 +9,7 @@ on:
       - 'packages/windows/check-install-site.ps1'
       - 'packages/windows/publish-install-command.py'
       - 'packages/windows/install-site.json'
-      - 'packages/posix/install.sh'
+      - 'packages/posix/**'
 permissions:
   contents: read
 concurrency:
@@ -42,8 +42,31 @@ jobs:
       - name: Run every published Windows command against the site served locally
         shell: powershell
         run: ./packages/windows/check-install-site.ps1 -ServeDirectory dist/install-site -WorkRoot (Join-Path $env:RUNNER_TEMP 'qualify')
+  qualify-posix:
+    # The macOS and Linux command, pasted from a PATH without python, node or npm,
+    # against the built site and this checkout packed into a loopback registry. Each
+    # machine downloads its own pinned Python, so all four pins are exercised.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the distribution site
+        run: python packages/windows/build-install-site.py
+      - name: Run the published macOS and Linux command against the site served locally
+        # A short work path: the cases' temporary folders hold sockets, and macOS caps a
+        # socket path at 104 bytes.
+        run: python packages/posix/check-install-site.py --serve dist/install-site --work "$(mktemp -d /tmp/qp.XXXXXX)/run"
   deploy:
-    needs: [build, qualify-windows]
+    needs: [build, qualify-windows, qualify-posix]
     # The github-pages environment admits only these branches, so a run dispatched
     # from any other branch qualifies the site and stops here instead of failing.
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/windows-native'
@@ -99,45 +122,40 @@ jobs:
         run: ./packages/windows/check-install-site.ps1 -WorkRoot (Join-Path $env:RUNNER_TEMP 'public')
   verify-posix:
     needs: deploy
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Verify the public macOS and Linux script
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Wait for the public macOS and Linux script this checkout builds
         run: |
           set -euo pipefail
           # The expected bytes are derived from this checkout, so a published script
-          # that drifted from the promoted pin fails rather than being described.
-          python - <<'PY' > expected.env
-          import hashlib, json, importlib.util, pathlib
-          spec = importlib.util.spec_from_file_location("site", "packages/windows/build-install-site.py")
-          site = importlib.util.module_from_spec(spec); spec.loader.exec_module(site)
-          repository = json.loads(pathlib.Path("package.json").read_text())["repository"]["url"]
-          owner, name = repository.removeprefix("git+").removesuffix(".git").split("/")[-2:]
-          print("URL=https://%s.github.io/%s/install.sh" % (owner.lower(), name))
-          print("DIGEST=" + hashlib.sha256(site.posix_bootstrap()).hexdigest())
-          PY
-          . ./expected.env
+          # that drifted from it fails rather than being described.
+          site=$(python packages/windows/publish-install-command.py --platform site)
+          expected=$(python packages/windows/publish-install-command.py --platform posix-bootstrap-sha256)
           for attempt in $(seq 1 12); do
-            if curl -fsSL --proto '=https' --proto-redir '=https' -o published.sh "$URL"; then
-              if [ "$(sha256sum published.sh | cut -d' ' -f1)" = "$DIGEST" ]; then matched=1; break; fi
+            if curl -fsSL --proto '=https' --proto-redir '=https' -o published.sh "$site/install.sh"; then
+              actual=$(python -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' published.sh)
+              if [ "$actual" = "$expected" ]; then matched=1; break; fi
             fi
             echo "Waiting for the public deployment (attempt $attempt)"
             sleep 10
           done
-          [ "${matched:-0}" = 1 ] || { echo 'Public POSIX bootstrap differs from this checkout.' >&2; exit 1; }
+          [ "${matched:-0}" = 1 ] || { echo 'The public POSIX bootstrap differs from this checkout.' >&2; exit 1; }
           bash -n published.sh
-          # A refusal path must refuse. The probe PATH carries what the script needs
-          # to reach its npm check and nothing more; emptying PATH outright would
-          # hide npm behind a missing uname and refuse for the wrong reason.
-          probe=$(mktemp -d)
-          ln -s "$(command -v uname)" "$probe/uname"
-          ln -s "$(command -v python3)" "$probe/python3"
-          set +e
-          out=$(PATH="$probe" /bin/bash published.sh 2>&1); code=$?
-          set -e
-          [ "$code" -ne 0 ] || { echo 'The bootstrap continued without npm.' >&2; exit 1; }
-          case "$out" in *npm*) ;; *) echo "Unexpected refusal: $out" >&2; exit 1 ;; esac
-          echo "Anonymous download, syntax and refusal path passed: $URL"
+          echo "Anonymous download and syntax passed: $site/install.sh"
+      - name: Run the published command against the public address
+        # The same cases as before deployment, now through the public script; the
+        # package still comes from this checkout through the loopback registry. --live
+        # adds the registry's real latest and says whether it already takes this route,
+        # which no loopback case can show.
+        run: python packages/posix/check-install-site.py --live --work "$(mktemp -d /tmp/qp.XXXXXX)/run"

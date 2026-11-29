@@ -1558,6 +1558,11 @@ reach = reach_from(read_real)
 # restatement AGENTS.md warns a gate's own copy always becomes.
 LIFECYCLE_GATED = {
     D + 'check-publish.sh': 'package.json',   # prepack/prepublishOnly run the live gate
+    # The macOS/Linux install-command qualification packs the checkout with npm and
+    # downloads the pinned Python, so it runs where the install site is built: before
+    # and after each deployment. The bootstrap itself runs at commit time through
+    # compose/test_instructions_windows_release.py against a loopback registry.
+    'packages/posix/check-install-site.py': '.github/workflows/install-site.yml',
 }
 for path, wiring in LIFECYCLE_GATED.items():
     wtext = read_real(wiring)

@@ -89,7 +89,10 @@ def dependency_inventory(repo: Path, environ: dict[str, str] | None = None, *,
     add("bash", "Bash", "runtime", "Runs the package entry point and bundled shell tools.",
         path=paths["bash"], argv=[paths["bash"], "--version"] if paths["bash"] else None,
         action=formula("bash"), scope="Homebrew prefix", reason="Install Bash using your operating system package manager.")
-    py = sys.executable if system == "Windows" else paths["python3"]
+    # A bound installation (AGENT_BIOS_PYTHON, set by the standalone command) runs every Python
+    # step under that interpreter, so it is the one to report, not whatever python3 PATH finds.
+    bound = env.get("AGENT_BIOS_PYTHON")
+    py = sys.executable if system == "Windows" else (bound if bound and Path(bound).is_absolute() else paths["python3"])
     add("python3", "Python 3.12+", "runtime", "Runs installation, instructions storage, and terminal interfaces.", path=py,
         argv=[py, "-c", "import sys; print(sys.version.split()[0]); raise SystemExit(sys.version_info < (3,12))"] if py else None,
         action=formula("python"), scope="Homebrew prefix", reason="Install Python 3.12+ and ensure python3 resolves to it.")

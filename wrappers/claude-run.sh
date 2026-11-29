@@ -45,6 +45,9 @@
 # Verified against claude 2.1.221 (inherit). The hermetic flag set is verified per host version by
 # the author-side re-pin, on the version session-distill/seats.json pins.
 set -euo pipefail
+# The helpers run under the interpreter the installation bound (the agent-launch
+# launcher exports AGENT_BIOS_PYTHON on the standalone route), else python3 on PATH.
+helper_python="${AGENT_BIOS_PYTHON:-python3}"
 
 usage() {
   cat <<'USAGE'
@@ -358,7 +361,7 @@ if [ "$needs_evidence" = 1 ]; then
     echo "claude-run: CAPTURE_HELPER_MISSING the evidence helper is missing beside the adapter: $helper" >&2
     exit 2
   fi
-  command -v python3 >/dev/null 2>&1 || { echo "claude-run: CAPTURE_HELPER_MISSING python3 is required by $helper" >&2; exit 2; }
+  command -v "$helper_python" >/dev/null 2>&1 || { echo "claude-run: CAPTURE_HELPER_MISSING $helper_python is required by $helper" >&2; exit 2; }
 fi
 
 # Builtins only: the token never reaches an argv (where any process listing shows it), a
@@ -383,7 +386,7 @@ read_token() {
 # database, so a HOME pointed elsewhere changes nothing), the operator's own, mode 700, and no
 # instruction surface in it or any ancestor.
 if [ "$profile" = hermetic ]; then
-  python3 "$helper" check-root --root "${cell_root:-$(dirname "$cell")}" --home "$HOME" || exit 2
+  "$helper_python" "$helper" check-root --root "${cell_root:-$(dirname "$cell")}" --home "$HOME" || exit 2
 fi
 if [ -n "$cell" ]; then
   for part in home config cwd; do
@@ -421,7 +424,7 @@ fi
 # The cell used is the cell validated: it and its homes resolve beneath the checked root, and the
 # producing profile reads only the working directory the manifest declares.
 if [ "$profile" = hermetic ]; then
-  python3 "$helper" bind --root "${cell_root:-$(dirname "$cell")}" --cell "$cell" --cwd "$cd_dir" \
+  "$helper_python" "$helper" bind --root "${cell_root:-$(dirname "$cell")}" --cell "$cell" --cwd "$cd_dir" \
     ${manifest:+--manifest "$manifest"} || exit 2
 fi
 
@@ -450,7 +453,7 @@ fi
 # the environment the call gets, so the organisation the token belongs to is the one reported. The
 # helper runs `claude doctor` with stdin closed and a bound, and prints only the status of its one line.
 if [ "$server_policy_probe" = 1 ]; then
-  py="$(command -v python3)"
+  py="$(command -v "$helper_python")"
   (
     for name in $(compgen -e); do unset "$name" 2>/dev/null || true; done
     export PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$cell/home" CLAUDE_CONFIG_DIR="$cell/config" \
@@ -471,7 +474,7 @@ appended_snaps=()
 if [ "$needs_evidence" = 1 ]; then
   strict=()
   if [ "$profile" = hermetic ]; then strict=(--strict); fi
-  session_id="$(python3 "$helper" prepare --cell "$cell" --cwd "${cd_dir:-$PWD}" --home "$HOME" \
+  session_id="$("$helper_python" "$helper" prepare --cell "$cell" --cwd "${cd_dir:-$PWD}" --home "$HOME" \
                 --out "$work/pre.json" ${strict[@]+"${strict[@]}"})" || exit 2
 fi
 if [ "$profile" = hermetic ]; then
@@ -625,14 +628,14 @@ if [ "$needs_evidence" = 1 ]; then
                --appended-declared "${append_declared[$i]}")
       i=$((i + 1))
     done
-    if python3 "$helper" "${render[@]}" > "$work/result"; then
+    if "$helper_python" "$helper" "${render[@]}" > "$work/result"; then
       cat "$work/result"
     else
       # A hermetic call without its evidence is not a completed call, whatever claude said.
       echo "claude-run: the evidence of call $call_id could not be rendered" >&2
       [ "$status" -ne 0 ] || status=70
     fi
-  elif ! python3 "$helper" "${render[@]}" >/dev/null; then
+  elif ! "$helper_python" "$helper" "${render[@]}" >/dev/null; then
     echo "claude-run: WARNING: the evidence of call $call_id could not be rendered" >&2
   fi
   # A cell this adapter made is deleted on exit; its transcripts are evidence, kept first.
