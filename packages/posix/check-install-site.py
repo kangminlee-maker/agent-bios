@@ -10,7 +10,11 @@ Every case runs from a PATH that holds the system's own tools and no python, nod
 npm, after showing that PATH really lacks them, because a case that passes with a
 Python or npm in reach proves nothing about installing without them.
 
-  python3 packages/posix/check-install-site.py --work DIR [--serve dist/install-site | --site URL]
+  python3 packages/posix/check-install-site.py --work DIR [--serve dist/install-site | --site URL] [--live]
+
+--live adds one case against the real npm registry, which says whether the release
+published as latest already installs without npm. The loopback cases cannot say that:
+they install this checkout, not what the registry serves.
 
 Needs a checkout, npm (to pack it) and network access for the pinned Python download.
 """
@@ -211,6 +215,8 @@ def main() -> None:
     where = parser.add_mutually_exclusive_group()
     where.add_argument("--serve", type=Path, help="serve this built site locally and paste against it")
     where.add_argument("--site", help="paste against this site instead of the published address")
+    parser.add_argument("--live", action="store_true",
+                        help="also install the registry's real latest release and report whether it uses this route")
     args = parser.parse_args()
     work = args.work.resolve()
     check(not work.exists() or not any(work.iterdir()), f"{work} must be empty")
@@ -302,6 +308,29 @@ def main() -> None:
     print("foreign command: refused and kept")
 
     print("Every macOS/Linux case installed or refused as published, from a PATH without python, node or npm.")
+    if args.live:
+        live(work, line, existing_path, public_command)
+
+
+def live(work: Path, line: str, path: str, public_command: str) -> None:
+    """The public registry's latest, through the same command: a disclosure of which route it takes."""
+    import urllib.request
+    with urllib.request.urlopen("https://registry.npmjs.org/agent-bios/latest", timeout=60) as response:
+        latest = json.load(response)
+    version = latest["version"]
+    print(f"== live: the registry's latest agent-bios {version}, from a PATH with python3 and no npm")
+    case = Case(work, "live", path)
+    code, output = case.run(["/bin/bash", "-c", line])
+    if "predates installation without npm" in output:
+        check(code != 0 and not case.command.exists(), "a release without the marker was installed this way", output)
+        print(f"LIVE: agent-bios {version} predates the npm-free route, so the public command still needs npm "
+              "and python3 for it. Publishing a release that declares agentBiosStandalone: 1 turns the route on.")
+        return
+    check(code == 0, "the public command failed against the real registry", output)
+    check(latest.get("agentBiosStandalone") in (1, None), "unexpected registry document", json.dumps(latest)[:400])
+    bound = installed(case, version, output)
+    deploy_and_verify(case, bound, public_command)
+    print(f"LIVE: agent-bios {version} installs without npm from the public registry, deployed and verified.")
 
 
 if __name__ == "__main__":

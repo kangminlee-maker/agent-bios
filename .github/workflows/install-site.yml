@@ -155,5 +155,7 @@ jobs:
           echo "Anonymous download and syntax passed: $site/install.sh"
       - name: Run the published command against the public address
         # The same cases as before deployment, now through the public script; the
-        # package still comes from this checkout through the loopback registry.
-        run: python packages/posix/check-install-site.py --work "$(mktemp -d /tmp/qp.XXXXXX)/run"
+        # package still comes from this checkout through the loopback registry. --live
+        # adds the registry's real latest and says whether it already takes this route,
+        # which no loopback case can show.
+        run: python packages/posix/check-install-site.py --live --work "$(mktemp -d /tmp/qp.XXXXXX)/run"

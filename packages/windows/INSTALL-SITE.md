@@ -90,4 +90,9 @@ is pasted from a PATH without python, node or npm. The cases cover a downloaded 
 a reused Python, deployment and `verify` through the bound interpreter, a rerun, the
 PATH block, removal, a tampered tarball, a release without the marker and a foreign
 command file. After deployment, `verify-posix` waits for the public script to match
-the checkout's bytes and runs the same cases through it.
+the checkout's bytes and runs the same cases through it, plus one `--live` case
+against the real registry's latest. The loopback cases install this checkout, so
+only that case says whether the published release already takes this route; until a
+release declares `agentBiosStandalone: 1` it reports that the command still needs npm.
+After publishing such a release, dispatch this workflow (or run the script with
+`--live`) to see the route on.
