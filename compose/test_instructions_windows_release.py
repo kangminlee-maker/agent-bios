@@ -436,17 +436,47 @@ class WindowsFollowsNpmTests(unittest.TestCase):
         files = {"checksums.json": _json.dumps({"install.ps1": "b" * 64}).encode(),
                  "release.json": _json.dumps({"version": "1.2.0"}).encode()}
         fetch = lambda url: files[url.rsplit("/", 1)[1]]
-        resolved, why = site.resolve(site.FOLLOW, self.repository, state=state, npm_version="1.2.0", fetch=fetch)
+        resolved, why = site.resolve(site.FOLLOW, self.repository, state=state, npm_version="1.2.0", fetch=fetch, served=None)
         self.assertEqual({"tag": tag, "bootstrap_sha256": "b" * 64}, resolved)
         self.assertEqual(("follow", "1.2.0"), (why["mode"], why["npm_latest"]))
         files["release.json"] = _json.dumps({"version": "1.2.1"}).encode()
         with self.assertRaisesRegex(ValueError, "release.json"):
-            site.resolve(site.FOLLOW, self.repository, state=state, npm_version="1.2.0", fetch=fetch)
+            site.resolve(site.FOLLOW, self.repository, state=state, npm_version="1.2.0", fetch=fetch, served=None)
         hold = {"tag": tag, "bootstrap_sha256": "c" * 64}
         self.assertEqual((hold, {"mode": "hold"}), site.resolve(hold, self.repository))
         for bad in ({"follow": "latest"}, {**hold, "follow": "npm-latest"}, {"tag": tag}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 site.validate_config(bad, self.repository)
+
+    def test_a_run_qualifies_only_the_tag_it_ran_on_at_that_tags_commit(self):
+        tag, sha = "windows-script-v1.2.0-preview.1", "a" * 40
+        commits = {tag: sha}
+        run = {"head_branch": tag, "head_sha": sha, "event": "push", "conclusion": "success"}
+        self.assertEqual({tag}, site.qualified_tags([run], commits))
+        self.assertEqual({tag}, site.qualified_tags([{**run, "event": "workflow_dispatch"}], commits))
+        for name, bad in (("a branch named like the tag, at another commit", {**run, "head_sha": "b" * 40,
+                                                                               "event": "workflow_dispatch"}),
+                          ("a run that failed", {**run, "conclusion": "failure"}),
+                          ("another trigger", {**run, "event": "schedule"}),
+                          ("a name no tag carries", {**run, "head_branch": "windows-script-v1.2.0-preview.9"})):
+            with self.subTest(name):
+                self.assertEqual(set(), site.qualified_tags([bad], commits))
+
+    def test_following_never_moves_the_site_back_without_a_hold(self):
+        new, old = "windows-script-v1.2.0-preview.1", "windows-script-v1.3.0-preview.1"
+        state = ([self.release(new)], {new})
+        files = {"checksums.json": b'{"install.ps1": "' + b"b" * 64 + b'"}', "release.json": b'{"version": "1.2.0"}'}
+        fetch = lambda url: files[url.rsplit("/", 1)[1]]
+        with self.assertRaisesRegex(ValueError, "move the site back from " + old):
+            site.resolve(site.FOLLOW, self.repository, state=state, npm_version="1.2.0", fetch=fetch, served=old)
+        self.assertEqual(new, site.resolve(site.FOLLOW, self.repository, state=state, npm_version="1.2.0",
+                                           fetch=fetch, served="windows-script-v1.1.0-preview.4")[0]["tag"])
+        action, subject = follow.decide("1.2.0", [self.release(new)], {new}, [new], set(), old)
+        self.assertEqual("attention", action)
+        self.assertIn("hold", subject)
+        stable, preview = "windows-script-v1.2.0", "windows-script-v1.2.0-preview.3"
+        with self.assertRaises(ValueError):
+            site.refuse_moving_back(preview, stable)
 
     def test_published_commands_need_no_github_access_only_the_first_stage_digest_does(self):
         # The qualification harnesses ask for the commands and the site from a job with no

@@ -28,6 +28,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
@@ -104,16 +105,54 @@ def repository_slug(repository: str) -> str:
     return urlsplit(repository.removeprefix("git+")).path.strip("/").removesuffix(".git")
 
 
+def qualified_tags(runs: list[dict], tag_commits: dict[str, str]) -> set[str]:
+    """Tags a successful Windows script release run published.
+
+    A run's ref name alone is not enough: a branch can carry a tag's name. The workflow
+    starts on a push only for tags, and a manual run publishes the tag it is dispatched on
+    (or creates the named tag at its own commit), so a run counts for a tag when its ref
+    name is the tag, it was a push or a manual run, and it ran the commit the tag names now."""
+    return {run["head_branch"] for run in runs
+            if run.get("conclusion") == "success" and run.get("event") in ("push", "workflow_dispatch")
+            and run.get("head_branch") in tag_commits and run.get("head_sha") == tag_commits[run["head_branch"]]}
+
+
 def release_state(repository: str) -> tuple[list[dict], set[str]]:
     """(releases, qualified tags) read from GitHub through the gh CLI."""
     slug = repository_slug(repository)
     releases = [json.loads(line) for line in _gh_lines(
         f"repos/{slug}/releases?per_page=100",
         ".[] | {tag_name, draft, assets: [.assets[].name]}")]
-    qualified = set(_gh_lines(
+    runs = [json.loads(line) for line in _gh_lines(
         f"repos/{slug}/actions/workflows/release-windows.yml/runs?status=success&per_page=100",
-        ".workflow_runs[].head_branch"))
-    return releases, qualified
+        ".workflow_runs[] | {head_branch, head_sha, event, conclusion}")]
+    tag_commits = {}
+    for line in _gh_lines(f"repos/{slug}/git/matching-refs/tags/windows-script-v",
+                          '.[] | "\\(.ref) \\(.object.type) \\(.object.sha)"'):
+        ref, kind, sha = line.split()
+        if kind == "tag":  # an annotated tag names a tag object; the commit is behind it
+            sha = _gh_lines(f"repos/{slug}/git/tags/{sha}", ".object.sha")[0]
+        tag_commits[ref.removeprefix("refs/tags/")] = sha
+    return releases, qualified_tags(runs, tag_commits)
+
+
+def served_release(site_url: str, fetch=_get) -> str | None:
+    """The tag the public site serves now; None only when the site has never been deployed."""
+    try:
+        return json.loads(fetch(site_url.rstrip("/") + "/bootstrap.json")).get("tag")
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
+
+
+def refuse_moving_back(chosen: str, served: str | None) -> None:
+    """Following never moves the site to an older release than it serves: npm's latest
+    moving backwards, or a newer release losing its qualification, needs a person, who
+    sets a hold to roll back deliberately."""
+    if served and tag_version(served) and tag_rank(chosen) < tag_rank(served):
+        raise ValueError(f"following would move the site back from {served} to {chosen}; "
+                         "set a hold in install-site.json to roll back deliberately")
 
 
 def npm_latest_version() -> str:
@@ -130,13 +169,19 @@ def validate_config(config: dict, repository: str) -> str:
     raise ValueError('install-site.json is either {"follow": "npm-latest"} or exactly a tag and bootstrap_sha256 hold')
 
 
-def resolve(config: dict, repository: str, state=None, npm_version=None, fetch=_get) -> tuple[dict, dict]:
-    """A hold config as given, or the follow config resolved to a pinned tag and digest."""
+def resolve(config: dict, repository: str, state=None, npm_version=None, fetch=_get,
+            served: str | None | bool = False) -> tuple[dict, dict]:
+    """A hold config as given, or the follow config resolved to a pinned tag and digest.
+    `served` is the tag the site serves now; False reads it from the site."""
     if validate_config(config, repository) == "hold":
         return dict(config), {"mode": "hold"}
     npm_version = npm_version or npm_latest_version()
     releases, qualified = state or release_state(repository)
     tag, reason = choose_release(npm_version, releases, qualified)
+    if served is False:
+        owner, name = repository_slug(repository).split("/")
+        served = served_release(f"https://{owner.lower()}.github.io/{name}", fetch)
+    refuse_moving_back(tag, served)
     base = repository.removeprefix("git+").removesuffix(".git") + "/releases/download/" + tag + "/"
     checksums = json.loads(fetch(base + "checksums.json"))
     manifest = json.loads(fetch(base + "release.json"))

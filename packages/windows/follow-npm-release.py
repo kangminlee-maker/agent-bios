@@ -10,8 +10,10 @@ steps, from `.github/workflows/windows-follow.yml` on a schedule:
   wait       a release run for npm latest is still running
   release    npm latest has no Windows tag yet: tag the commit the npm package names in its
              provenance.json, run the release workflow on that tag, then redeploy
-  attention  npm latest has a Windows tag but no successful run and none running. Nothing is
-             retried: a deterministic build failure would otherwise mint a tag per tick.
+  attention  npm latest has a Windows tag but no successful run and none running (nothing is
+             retried: a deterministic build failure would otherwise mint a tag per tick), or
+             serving it would move the site back to an older release than it serves
+  held       install-site.json holds one release, so nothing is followed
 
 Only the first tag of a version is minted here. A later preview (a Python pin move, a builder
 fix) is pushed by a person, and the next tick serves it once its run succeeds.
@@ -48,7 +50,13 @@ def decide(npm_version: str, releases: list[dict], qualified: set[str], version_
     except ValueError:
         desired = None
     if desired and site.tag_version(desired) == tuple(map(int, npm_version.split("."))):
-        return ("current", desired) if served == desired else ("serve", desired)
+        if served == desired:
+            return "current", desired
+        try:
+            site.refuse_moving_back(desired, served)
+        except ValueError as refusal:
+            return "attention", str(refusal)
+        return "serve", desired
     in_flight = sorted(tag for tag in version_tags if tag in running)
     if in_flight:
         return "wait", in_flight[-1]
@@ -79,13 +87,6 @@ def _gh(*args: str, capture: bool = True) -> str:
     return done.stdout if capture else ""
 
 
-def served_tag(site_url: str) -> str | None:
-    try:
-        return json.loads(site._get(site_url.rstrip("/") + "/bootstrap.json")).get("tag")
-    except Exception:
-        return None
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dry-run", action="store_true", help="print the decision without acting")
@@ -94,6 +95,10 @@ def main() -> int:
     slug = site.repository_slug(repository)
     owner, name = slug.split("/")
     site_url = f"https://{owner.lower()}.github.io/{name}"
+    config = json.loads((ROOT / "packages/windows/install-site.json").read_text(encoding="utf-8"))
+    if site.validate_config(config, repository) == "hold":
+        print(f"install-site.json holds {config['tag']}; following is off until it is {site.FOLLOW}")
+        return 0
     document = json.loads(site._get(site.NPM_LATEST))
     version = str(document["version"])
 
@@ -108,7 +113,7 @@ def main() -> int:
         return releases, qualified, tags, running
 
     releases, qualified, tags, running = read_state()
-    served = served_tag(site_url)
+    served = site.served_release(site_url)
     action, subject = decide(version, releases, qualified, tags, running, served)
     print(f"npm latest {version}; the site serves {served}; decision: {action} {subject}")
     if args.dry_run or action in ("current", "wait"):

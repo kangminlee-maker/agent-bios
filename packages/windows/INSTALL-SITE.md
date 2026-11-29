@@ -17,7 +17,12 @@ behind `powershell -c` for the Command Prompt and the Run box.
 `install-site.json` is `{"follow": "npm-latest"}`: the site serves the newest Windows
 script release of the npm registry's latest version whose release run succeeded, a
 stable release above every preview. Until that version has one, it keeps serving the
-newest older one; it never serves a version newer than npm's. The bootstrap digest is
+newest older one; it never serves a version newer than npm's. A run counts for a tag only
+when its ref name is the tag, it was a tag push or a manual run, and it ran the commit the
+tag names now, because a branch can carry a tag's name. Following never moves the site
+back to an older release than the public `bootstrap.json` names: npm's latest moving
+backwards, or a newer release losing its qualification, fails the deployment instead,
+and rolling back is a hold set on purpose. The bootstrap digest is
 that release's `checksums.json` value, and the builder downloads the asset again and
 refuses a mismatch. The deployment's `build` job resolves this once and hands the
 resulting tag and digest to every later job, so the jobs that qualify, serve and verify
@@ -37,7 +42,9 @@ runs every 30 minutes (and by hand, with a dry-run option) through
    another, it starts the installation address workflow on `main`.
 3. When a tag of npm latest exists without a successful run and none is running, it
    fails and names the tag. It never mints a second tag: a build that fails the same way
-   every time would otherwise leave a tag behind every half hour.
+   every time would otherwise leave a tag behind every half hour. It fails the same way
+   when serving npm latest would move the site back to an older release.
+4. When `install-site.json` is a hold, it does nothing.
 
 A later preview of the same version (a Python pin move, a builder fix) is still pushed by
 a person, as `windows-script-v<version>-preview.<n+1>` on a commit with the npm release's
