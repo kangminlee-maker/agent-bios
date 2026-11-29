@@ -218,6 +218,14 @@ def claude_catalogue(home: pathlib.Path) -> dict | None:
         if problem:
             unread.append(f"{shown} ({problem})")
             continue
+        # The CLI writes a `<id>.badges.json` beside each catalogue with the SAME fetchedAt
+        # and rows holding only id and section. Read as a catalogue it won the tie by name
+        # order and made every Claude model "take no effort setting" (2026-11-29), which
+        # blocked a publish over bindings that were current. A catalogue row names its
+        # model; a file whose rows name none is an overlay, skipped and reported as such.
+        if not any(isinstance(m, dict) and m.get("name") for m in models):
+            unread.append(f"{shown} (model rows carry no name: an overlay, not a catalogue)")
+            continue
         at = data.get("fetchedAt") or 0
         if best is None or at > best[0]:
             best = (at, models)
@@ -659,6 +667,25 @@ def self_test() -> int:
                       {"where": "b", "model": "gpt-6.1-sol", "effort": "max"}], {}, home)
         control("a correct tree produces no non-current verdict and judges every site",
                 len(v) == 2 and all(x["verdict"] == CURRENT for x in v))
+
+        # The overlay the CLI writes beside a catalogue: same directory, a LATER fetchedAt
+        # here (the real one ties), rows with id and section only. It must not be read as the
+        # catalogue, or every effort binding reads as unsupported.
+        overlay_home = _fixture_home(root / "overlay", MAIN, None)
+        (overlay_home / ".claude" / "cache" / "model-catalog" / "cat.badges.json").write_text(json.dumps(
+            {"fetchedAt": 3, "catalog": {"config": {"models": [{"id": m["id"], "section": m["section"]}
+                                                               for m in MAIN]}}}))
+        v, cats = judge([{"where": "t.helm", "model": "claude-opus-5-5", "effort": "max"}], {}, overlay_home)
+        control("a badges overlay beside the catalogue is not read as the catalogue",
+                v[0]["verdict"] == CURRENT and cats["claude"].get("fetched_ms") == 2)
+        lone_home = root / "lone" / "home"
+        (lone_home / ".claude" / "cache" / "model-catalog").mkdir(parents=True)
+        (lone_home / ".claude" / "cache" / "model-catalog" / "cat.badges.json").write_text(json.dumps(
+            {"fetchedAt": 3, "catalog": {"config": {"models": [{"id": "claude-opus-5-5", "section": "main"}]}}}))
+        v, cats = judge([{"where": "t.helm", "model": "claude-opus-5-5", "effort": "max"}], {}, lone_home)
+        control("an overlay alone is named unreadable, so publish refuses rather than judging from it",
+                v[0]["verdict"] == UNJUDGED and "an overlay, not a catalogue" in v[0]["note"]
+                and any("in a shape this does not read" in p for p in publish_problems({"verdicts": v, "catalogues": cats})))
 
         bad_home = _fixture_home(root / "empty", None, None)
         v, cats = judge([{"where": "t.helm", "model": "claude-opus-5", "effort": "max"}], {}, bad_home)
