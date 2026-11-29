@@ -74,12 +74,22 @@ See [setup and prerequisites](docs/setup.md).
 One line per platform. Each downloads from the project's installation page, which
 serves an explicitly promoted release rather than a moving latest.
 
-On **Windows** — from PowerShell, the Command Prompt or the Run box. The current
-release is an unsigned preview, which is what the trailing flag accepts:
+On **Windows**, in PowerShell. The current release is an unsigned preview, and
+the script says so before it installs:
 
 ```text
-powershell -NoProfile -ExecutionPolicy Bypass -Command "iwr 'https://kangminlee-maker.github.io/agent-bios/install.ps1' -UseBasicParsing -OutFile (Join-Path ([IO.Path]::GetTempPath()) 'agent-bios-install.ps1') -ErrorAction Stop; & (Join-Path ([IO.Path]::GetTempPath()) 'agent-bios-install.ps1') -AcceptUnsignedPreview"
+irm https://kangminlee-maker.github.io/agent-bios/install.ps1 | iex
 ```
+
+From the Command Prompt or the Run box:
+
+```text
+powershell -c "irm https://kangminlee-maker.github.io/agent-bios/install.ps1 | iex"
+```
+
+If a managed machine's security software refuses a downloaded script run this
+way, use the version-specific command on the release page, which saves the
+script and checks its SHA-256 first ([Windows installation](docs/windows.md)).
 
 On **macOS or Linux**, where **Python 3.12+** and **Node.js 18+ with npm** must
 already be present:

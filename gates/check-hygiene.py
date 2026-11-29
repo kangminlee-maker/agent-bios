@@ -138,8 +138,8 @@ def _install_site_commands(root: pathlib.Path) -> tuple:
     owner, name = repository.split("/")[-2:]
     site = f"https://{owner.lower()}.github.io/{name}"
     config = json.loads((root / "packages/windows/install-site.json").read_text(encoding="utf-8"))
-    _, _, channel = module.release_identity(config, repository)
-    return module.install_command(site, channel), module.posix_install_command(site)
+    module.release_identity(config, repository)
+    return module.install_command(site), module.cmd_install_command(site), module.posix_install_command(site)
 
 
 def public_install_command_lines(root: pathlib.Path, subjects: list) -> tuple:
@@ -539,9 +539,10 @@ def self_test() -> int:
             readme = scratch / name
             kept = readme.read_text(encoding="utf-8")
             for label, damaged in (
-                    ("a dropped command flag", kept.replace(" -AcceptUnsignedPreview", "")),
+                    ("a dropped pipeline stage", kept.replace(" | iex", "")),
                     ("a redirected command host", kept.replace(".github.io/", ".github.io.example/")),
-                    ("an unfenced command", kept.replace("```text\npowershell ", "```\npowershell "))):
+                    ("an unfenced command", kept.replace("```text\npowershell ", "```\npowershell ")),
+                    ("an unfenced PowerShell command", kept.replace("```text\nirm ", "```\nirm "))):
                 if damaged == kept:
                     fail(f"self-test: {label} changed nothing in {name}")
                 readme.write_text(damaged, encoding="utf-8")

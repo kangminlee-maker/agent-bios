@@ -62,12 +62,22 @@ agent-bios는 일하는 기준과 방법을 담은 규칙·가이드·절차, **
 운영체제마다 한 줄입니다. 두 명령 모두 프로젝트 설치 페이지에서 내려받으며,
 이 페이지는 최신판을 따라가지 않고 명시적으로 승격된 릴리즈를 제공합니다.
 
-**Windows** — PowerShell, 명령 프롬프트, 실행 창 어디서나 됩니다. 현재 릴리즈는
-서명되지 않은 미리보기이며, 끝의 플래그가 그것을 수락한다는 뜻입니다.
+**Windows** — PowerShell에서 실행합니다. 현재 릴리즈는 서명되지 않은 미리보기이며,
+설치하기 전에 스크립트가 그 사실을 알립니다.
 
 ```text
-powershell -NoProfile -ExecutionPolicy Bypass -Command "iwr 'https://kangminlee-maker.github.io/agent-bios/install.ps1' -UseBasicParsing -OutFile (Join-Path ([IO.Path]::GetTempPath()) 'agent-bios-install.ps1') -ErrorAction Stop; & (Join-Path ([IO.Path]::GetTempPath()) 'agent-bios-install.ps1') -AcceptUnsignedPreview"
+irm https://kangminlee-maker.github.io/agent-bios/install.ps1 | iex
 ```
+
+명령 프롬프트나 실행 창에서는 다음을 실행합니다.
+
+```text
+powershell -c "irm https://kangminlee-maker.github.io/agent-bios/install.ps1 | iex"
+```
+
+회사 보안 프로그램이 이렇게 내려받은 스크립트의 실행을 막으면, 릴리즈 페이지의
+버전별 명령을 쓰세요. 이 명령은 스크립트를 파일로 저장하고 SHA-256을 먼저
+확인합니다([Windows 설치](../docs/windows.md)).
 
 **macOS 또는 Linux** — **Python 3.12 이상**과 **Node.js 18 이상·npm**이 이미
 설치되어 있어야 합니다.

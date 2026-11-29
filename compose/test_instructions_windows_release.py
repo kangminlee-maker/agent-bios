@@ -141,55 +141,59 @@ class WindowsInstallSiteTests(unittest.TestCase):
                 site.build(self.config(), self.repository, self.site_url, b"replacement", output)
             self.assertFalse(output.exists())
 
-    def test_promotion_preserves_exact_script_bytes_and_explicit_channel(self):
+    def test_fixed_address_serves_a_first_stage_that_checks_the_promoted_bootstrap(self):
         for preview in (True, False):
             with self.subTest(preview=preview), tempfile.TemporaryDirectory() as directory:
                 output = Path(directory)
                 config = self.config(preview)
                 metadata = site.build(config, self.repository, self.site_url, self.bootstrap, output)
-                self.assertEqual((output / "install.ps1").read_bytes(), self.bootstrap)
+                served = (output / "install.ps1").read_bytes()
+                self.assertEqual(served, site.first_stage(config, self.repository, self.site_url))
+                self.assertEqual(metadata["first_stage_sha256"], hashlib.sha256(served).hexdigest())
                 self.assertEqual(metadata["bootstrap_sha256"], config["bootstrap_sha256"])
                 self.assertIn("/releases/download/" + config["tag"] + "/", metadata["asset_url"])
-                command = site.install_command(self.site_url, metadata["channel"])
-                self.assertEqual("-AcceptUnsignedPreview" in command, preview)
-                # Saved to a file, then invoked from it: a transfer that failed
-                # halfway must not reach the invocation, and the file is what the
-                # bootstrap authenticates itself from.
-                self.assertIn("-ErrorAction Stop; & ", command)
-                self.assertIn("[IO.Path]::GetTempPath()", command)
-                self.assertNotIn("Invoke-Expression", command)
+                # Pages sends no charset, so non-ASCII text or a BOM would reach iex
+                # differently in Windows PowerShell 5.1 and PowerShell 7.
+                served.decode("ascii")
+                self.assertFalse(served.startswith(b"\xef\xbb\xbf"))
+                text = served.decode("ascii")
+                # The bootstrap comes from its immutable release asset and runs only
+                # after its digest matched; a transfer or hash failure stops first.
+                steps = ("$source = '" + metadata["asset_url"] + "'", "$expected = '" + config["bootstrap_sha256"] + "'",
+                         "Invoke-WebRequest -Uri $source", "Get-FileHash -LiteralPath $installer -Algorithm SHA256",
+                         "if ($actual -ine $expected)", "throw ", "& $installer @arguments")
+                positions = [text.index(step) for step in steps]
+                self.assertEqual(positions, sorted(positions))
+                self.assertIn("$ErrorActionPreference = 'Stop'", text)
+                self.assertEqual("$preview = $true" in text, preview)
+                self.assertIn("$arguments['AcceptUnsignedPreview'] = $true", text)
+                # Evaluated inside the caller's window: an `exit` would close it, and
+                # top-level variables would leak into it.
+                self.assertTrue(text.split("\n& {", 1)[0].lstrip().startswith("#"))
+                self.assertTrue(text.rstrip().endswith("}"))
+                self.assertIsNone(re.search(r"(?m)^\s*exit\b", text))
+                for name, parameter, _ in site.FIRST_STAGE_OPTIONS:
+                    self.assertIn("$env:" + name, text)
+                    self.assertIn("$arguments['" + parameter + "']", text)
+                # Relaxed for this process only, never for the machine or the user.
+                self.assertIn("Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass", text)
+                for scope in ("CurrentUser", "LocalMachine", "MachinePolicy", "UserPolicy"):
+                    self.assertNotIn("-Scope " + scope, text)
                 self.assertEqual({p.name for p in output.iterdir()},
                                  {"install.ps1", "install.sh", "bootstrap.json", "index.html", ".nojekyll"})
 
-    def test_fixed_address_command_starts_outside_powershell_under_the_default_policy(self):
-        # A machine nobody configured refuses `& $p` under Restricted, and cmd.exe
-        # or Win+R cannot enter a bare PowerShell program at all. Both are why the
-        # command names the interpreter and relaxes the policy for that process.
-        for channel in ("preview", "stable"):
-            with self.subTest(channel=channel):
-                command = site.install_command(self.site_url, channel)
-                prefix = 'powershell -NoProfile -ExecutionPolicy Bypass -Command "'
-                self.assertTrue(command.startswith(prefix), command)
-                self.assertTrue(command.endswith('"'), command)
-                program = command[len(prefix):-1]
-                # cmd.exe ends the argument at the first inner double quote, so the
-                # quoted program must carry none; the URL regex alone does not say so.
-                self.assertNotIn('"', program)
-                # Pasted into PowerShell -- the commonest case -- the program sits
-                # inside that shell's quotes and is expanded before the child starts.
-                # A reported failure showed `$p = Join-Path $env:TEMP ...` arriving
-                # as `= Join-Path C:\Users\...\Temp ...`: the variable was consumed
-                # by the pasting shell, and nothing downstream could see it.
-                self.assertNotIn("$", program)
-                # The bootstrap authenticates itself through $PSCommandPath, which a
-                # scriptblock built from downloaded text does not have, so the script
-                # is saved and invoked as a file rather than evaluated.
-                self.assertIn("-OutFile", program)
-                self.assertNotIn("iex", program)
-                self.assertNotIn("Invoke-Expression", program)
-                self.assertEqual(len(command.splitlines()), 1)
-                # Relaxing this process is not editing the machine's policy.
-                self.assertNotIn("Set-ExecutionPolicy", command)
+    def test_fixed_address_commands_are_irm_iex_in_powershell_and_from_cmd(self):
+        url = self.site_url + "/install.ps1"
+        self.assertEqual(site.install_command(self.site_url), "irm " + url + " | iex")
+        command = site.cmd_install_command(self.site_url)
+        self.assertEqual(command, 'powershell -c "irm ' + url + ' | iex"')
+        program = command[len('powershell -c "'):-1]
+        # cmd.exe ends the argument at an inner double quote; a `$` would be expanded
+        # by a PowerShell this line is pasted into before the child ever saw it.
+        self.assertNotIn('"', program)
+        self.assertNotIn("$", program)
+        for line in (site.install_command(self.site_url), command):
+            self.assertEqual(len(line.splitlines()), 1)
 
     def test_posix_bootstrap_installs_the_published_latest_and_reports_what_it_got(self):
         body = site.posix_bootstrap().decode("utf-8")
@@ -245,9 +249,11 @@ class WindowsInstallSiteTests(unittest.TestCase):
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 site.release_identity({**self.config(), "tag": tag}, self.repository)
         for url in ("http://example.test", "https://example.test/';exit", "https://u:p@example.test",
-                    "https://example.test/?q=1"):
-            with self.subTest(url=url), self.assertRaises(ValueError):
-                site.install_command(url, "preview")
+                    "https://example.test/?q=1", "https://example.test/$x"):
+            for build in (site.install_command, site.cmd_install_command,
+                          lambda u: site.first_stage(self.config(), self.repository, u)):
+                with self.subTest(url=url, build=build), self.assertRaises(ValueError):
+                    build(url)
 
 
 if __name__ == "__main__":
