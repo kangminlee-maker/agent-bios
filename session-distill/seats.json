@@ -1,5 +1,5 @@
 {
-  "$comment": "The hosts distill dispatches to, pinned per host version: the versioned binary (plan P2: the file itself, never a symlink an update moves), the flag set of each runner profile (its sha256 is what a receipt and a capture must carry; `wrappers/claude-run.sh` sends `hermetic` for `--use judge|authoring` and `hermetic-producing` for `--use producing`, whose manifest directory is hashed as `<manifest>`), and `context`, what the host loads by itself under a profile, which dispatch.py declares in every call's manifest (codex-cli's built-in skills, as codex-run's capture records them by name: wrappers/codex_frame_filter.py, WP-04), and the auxiliary roles a host runs beside the declared seat (design §3.2 step 2, plan S-7). Read by runlib/gate.py (flag-set hash, auxiliary roles) and runlib/dispatch.py (pinned paths). An auxiliary role is accepted only in a call's closing aggregate, never as a main or child response, and for a live call only once `measured` is true (gate.auxiliary_models); a provisional entry serves replayed and golden captures. The request kind an auxiliary role serves is added by preflight (WP-23) together with the check that reads it. `stage_seats` pins each model stage's seats from design §4's stage table (the defaults a run may use without declaring them; run.json seats add to them), read by dispatch.py, which refuses a seat neither names for the call's stage. `host_allowance` is the host's own share of a view-window request, per host version and runner profile (the input-bound amendment of 2026-10-21): preflight (WP-23) measures it; a slot preflight has not measured is unmeasured, and dispatch.py refuses a view-window call that needs it; the Claude hermetic slot was measured live in WP-03v. Everything measured or observed for a host is valid at the version it was established at, and says which: a measured host allowance its `measured_version`, a profile's `context` its `observed_version` (or `carried`, with the basis for carrying it to the pinned version until a capture observes it), a seat capacity its `host_version`. A version move takes each of them with it: re-measure it, mark it unmeasured, or declare it carried. gate.seats_problems holds the file to that, and to a pinned path that names its version.",
+  "$comment": "The hosts distill dispatches to, pinned per host version: the versioned binary (plan P2: the file itself, never a symlink an update moves), the flag set of each runner profile (its sha256 is what a receipt and a capture must carry; `wrappers/claude-run.sh` sends `hermetic` for `--use judge|authoring` and `hermetic-producing` for `--use producing`, whose manifest directory is hashed as `<manifest>`), and `context`, what the host loads by itself under a profile, which dispatch.py declares in every call's manifest (codex-cli's built-in skills, as codex-run's capture records them by name: wrappers/codex_frame_filter.py, WP-04), and the auxiliary roles a host runs beside the declared seat (design §3.2 step 2, plan S-7). Read by runlib/gate.py (flag-set hash, auxiliary roles) and runlib/dispatch.py (pinned paths). An auxiliary role is accepted only in a call's closing aggregate, never as a main or child response, and for a live call only once `measured` is true (gate.auxiliary_models); a provisional entry serves replayed and golden captures. The request kind an auxiliary role serves is added by preflight (WP-23) together with the check that reads it. `seat_tiers` names, per run.json seat key, the launch-profile tier that seats it (`host:tier`; owner, 2026-11-29): gate.stage_seats resolves each through the checkout's launch/agent-launch.toml to `host:model/effort`, so a model change in the launch profile moves distill's seats with it. Those are the defaults a run may use without declaring them (run.json seats add to them, and `distill.py declare --from` writes them into run.json for every key the declaration leaves out, recording the tier and the profile's sha256 under `seat_resolution`); dispatch.py refuses a seat neither names for the call's stage. `cross_review` names, per reviewing key, the key whose work it reviews; the two must resolve to different hosts (gate.seats_problems, CROSS_REVIEW_SAME_PROVIDER). `host_allowance` is the host's own share of a view-window request, per host version and runner profile (the input-bound amendment of 2026-10-21): preflight (WP-23) measures it; a slot preflight has not measured is unmeasured, and dispatch.py refuses a view-window call that needs it; the Claude hermetic slot was measured live in WP-03v. Everything measured or observed for a host is valid at the version it was established at, and says which: a measured host allowance its `measured_version`, a profile's `context` its `observed_version` (or `carried`, with the basis for carrying it to the pinned version until a capture observes it), a seat capacity its `host_version`. A version move takes each of them with it: re-measure it, mark it unmeasured, or declare it carried. gate.seats_problems holds the file to that, and to a pinned path that names its version.",
   "schema": "DistillSeats/v1",
   "hosts": {
     "claude": {
@@ -79,32 +79,27 @@
       }
     }
   },
-  "stage_seats": {
-    "$comment": "design §4: S3 claude-sonnet-5-5/high (plan amendment row 13, D-20261103-4b967e); S4 claude-opus-5-5/high; S6 A claude-opus-5-5/high, B gpt-6.2-sol/xhigh (owner, 2026-11-12, gpt-6.1-sol for the C3 run, moved to gpt-6.2-sol 2026-11-24; the design named gpt-6-astra/xhigh), sweeps claude-sonnet-5-5/medium and gpt-6-luna/medium; S7 claude-opus-5-5/high; S7b gpt-6.2-sol/xhigh and S9b gpt-6.2-sol/high (owner, 2026-11-13, the same model as Judge B, moved with it 2026-11-24; the design named gpt-6-astra for both). S8 and S10b seat their actors from run.json actor_seats (design §8.4).",
-    "S3": [
-      "claude:claude-sonnet-5-5/high"
-    ],
-    "S4": [
-      "claude:claude-opus-5-5/high"
-    ],
-    "S6": [
-      "claude:claude-opus-5-5/high",
-      "codex:gpt-6.2-sol/xhigh",
-      "claude:claude-sonnet-5-5/medium",
-      "codex:gpt-6-luna/medium"
-    ],
-    "S7": [
-      "claude:claude-opus-5-5/high"
-    ],
-    "S7b": [
-      "codex:gpt-6.2-sol/xhigh"
-    ],
-    "S9b": [
-      "codex:gpt-6.2-sol/high"
-    ]
+  "seat_tiers": {
+    "$comment": "Launch-profile tiers, per run.json seat key (owner, 2026-11-29, D-20261129-946698): a stage takes the tier of the launch profile its work matches, and SWEEP is not a distill tier (gate.SEAT_TIERS; SEAT_TIER_EXCLUDED), so the absence sweeps sit on WORKHORSE. A cross review sits on the tier of the work it reviews, on the other host: Judge B on HELM beside Judge A, the OpenAI-side sweep on WORKHORSE beside the Claude-side one, S7b on HELM beside S7. S9b checks each row's Korean against its English payload, per-item work, so it sits on WORKHORSE. Before 2026-11-29 the seats were model names (design §4 and the owner's departures from it); resolved today they are the same seats except the two sweeps, which were claude-sonnet-5-5/medium and gpt-6-luna/medium.",
+    "S3": "claude:workhorse",
+    "S4": "claude:helm",
+    "S6.A": "claude:helm",
+    "S6.B": "codex:helm",
+    "S6.sweep_a": "claude:workhorse",
+    "S6.sweep_b": "codex:workhorse",
+    "S7": "claude:helm",
+    "S7b": "codex:helm",
+    "S9b": "codex:workhorse"
+  },
+  "cross_review": {
+    "$comment": "The reviewing seat key -> the seat key whose work it reviews. The pair must resolve to different hosts: independent judgment is the other provider's (design §3.1). Sitting on the same tier is the convention seat_tiers states, not a check: S9b reviews S7's Korean on WORKHORSE.",
+    "S6.B": "S6.A",
+    "S6.sweep_b": "S6.sweep_a",
+    "S7b": "S7",
+    "S9b": "S7"
   },
   "seat_capacity": {
-    "$comment": "The seat's context window, as the host states it: host-reported where the host reports one, else the host's own model catalogue at the pinned version, the basis saying which. A view-window call on a seat with no entry here is refused (CAPACITY_UNDECLARED): check (d) is about the context, and an invented capacity is a check about nothing. Every seat stage_seats names has an entry (gate.seats_problems, CAPACITY_UNDECLARED).",
+    "$comment": "The seat's context window, as the host states it: host-reported where the host reports one, else the host's own model catalogue at the pinned version, the basis saying which. A view-window call on a seat with no entry here is refused (CAPACITY_UNDECLARED): check (d) is about the context, and an invented capacity is a check about nothing. Every seat seat_tiers resolves to has an entry (gate.seats_problems, CAPACITY_UNDECLARED).",
     "claude:claude-sonnet-5-5/high": {
       "context_capacity": 1000000,
       "host_version": "2.1.317",
@@ -114,26 +109,6 @@
       "context_capacity": 1000000,
       "host_version": "2.1.317",
       "basis": "host catalogue, read 2026-11-06 for S4's bound (W review of WP-09 r1, F5): the model catalogue the installed claude caches under ~/.claude/cache/model-catalog gives claude-opus-5-5 runtime.max_input_tokens 1000000 (max_output_tokens 128000) in each of the three catalogue files that carry runtime, the freshest fetched 2026-11-06T01:08+09:00. The same catalogue gives claude-sonnet-5-5 1000000, which is that seat's measured modelUsage.contextWindow above. Not yet compared with a host-reported contextWindow of an opus call: the first live S4 call's result carries one. Compared 2026-11-12: D7's two live S6 judge calls (claude 2.1.317, claude-opus-5-5/high, commit 6670341) reported modelUsage.contextWindow 1000000, the catalogue's figure."
-    },
-    "claude:claude-sonnet-5-5/medium": {
-      "context_capacity": 1000000,
-      "host_version": "2.1.317",
-      "basis": "host-reported modelUsage.contextWindow, D13 re-pin 2026-11-12: D7's live S6 sweep call (claude 2.1.317, claude-sonnet-5-5/medium, commit 6670341) reported 1000000"
-    },
-    "codex:gpt-6-astra/xhigh": {
-      "context_capacity": 272000,
-      "host_version": "0.171.0",
-      "basis": "host catalogue, read 2026-11-24 (re-pin D-20261124-ebb701): the model catalogue the pinned codex-cli 0.171.0 binary bundles (the versioned file at hosts.codex.path, read as bytes for its models list; no owner data, no network, ~/.codex not read) gives gpt-6-astra context_window 272000. The same entry carries max_context_window 872000, which is the entry's ceiling and is not what is declared. Codex captures report no context size (D7, codex-cli 0.167.0), so this is the host's catalogue, not a host-reported window; bound to 0.171.0 and re-read from the binary on a re-pin"
-    },
-    "codex:gpt-6-astra/high": {
-      "context_capacity": 272000,
-      "host_version": "0.171.0",
-      "basis": "host catalogue, read 2026-11-24 (re-pin D-20261124-ebb701): the model catalogue the pinned codex-cli 0.171.0 binary bundles (the versioned file at hosts.codex.path, read as bytes for its models list; no owner data, no network, ~/.codex not read) gives gpt-6-astra context_window 272000. The same entry carries max_context_window 872000, which is the entry's ceiling and is not what is declared. Codex captures report no context size (D7, codex-cli 0.167.0), so this is the host's catalogue, not a host-reported window; bound to 0.171.0 and re-read from the binary on a re-pin"
-    },
-    "codex:gpt-6-luna/medium": {
-      "context_capacity": 272000,
-      "host_version": "0.171.0",
-      "basis": "host catalogue, read 2026-11-24 (re-pin D-20261124-ebb701): the model catalogue the pinned codex-cli 0.171.0 binary bundles (the versioned file at hosts.codex.path, read as bytes for its models list; no owner data, no network, ~/.codex not read) gives gpt-6-luna context_window 272000. The window is the model's, so it holds for the medium seat. The same entry carries max_context_window 872000, which is the entry's ceiling and is not what is declared. Codex captures report no context size (D7, codex-cli 0.167.0), so this is the host's catalogue, not a host-reported window; bound to 0.171.0 and re-read from the binary on a re-pin"
     },
     "codex:gpt-6.2-sol/xhigh": {
       "context_capacity": 500000,

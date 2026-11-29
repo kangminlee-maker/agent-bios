@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$comment": "design §4.1; posture: design/session-distill/2026-10-21T0318--2d4fbd4--plan-addendum-wp01.md; output_caps: design/session-distill/2026-11-03T2155--6779ed7--the-output-cap-is-declared-and-a-reading-cites-its-own-quotes.md; density (optional): design/session-distill/2026-11-11T0410--c4a9a24--a-run-may-declare-an-earlier-runs-measured-density-and-an-unmeasured-class-is-reserved-at-its-estimate.md; retry (optional): design/session-distill/2026-11-11T0535--c4a9a24--a-call-past-its-claim-stops-the-run-and-a-density-belongs-to-its-class.md; retrieval (optional) and judge (optional): design/session-distill/2026-11-11T1545--58ad0cf--a-run-declares-what-s5-retrieves-and-which-candidates-s6-judges.md; sweeps (optional): plan WP-11 J3a, lead decision E2 (2026-11-11); environment (optional): what the run HANDS its writers rather than where they may write, WP-21",
+  "$comment": "design §4.1; posture: design/session-distill/2026-10-21T0318--2d4fbd4--plan-addendum-wp01.md; output_caps: design/session-distill/2026-11-03T2155--6779ed7--the-output-cap-is-declared-and-a-reading-cites-its-own-quotes.md; density (optional): design/session-distill/2026-11-11T0410--c4a9a24--a-run-may-declare-an-earlier-runs-measured-density-and-an-unmeasured-class-is-reserved-at-its-estimate.md; retry (optional): design/session-distill/2026-11-11T0535--c4a9a24--a-call-past-its-claim-stops-the-run-and-a-density-belongs-to-its-class.md; retrieval (optional) and judge (optional): design/session-distill/2026-11-11T1545--58ad0cf--a-run-declares-what-s5-retrieves-and-which-candidates-s6-judges.md; sweeps (optional): plan WP-11 J3a, lead decision E2 (2026-11-11); environment (optional): what the run HANDS its writers rather than where they may write, WP-21; seat_resolution (optional): written by declare.fill_seats when it fills a seat from seats.json's launch-profile tiers, never declared, design/session-distill/2026-11-29T0047--2245338--distill-seats-take-their-launch-profile-tier-and-no-stage-sits-on-sweep.md",
   "title": "Run declaration",
   "type": "object",
   "additionalProperties": false,
@@ -58,6 +58,15 @@
     "seats": {
       "type": "object", "additionalProperties": false, "required": ["S3"],
       "patternProperties": {"^S[0-9]+b?(\\.[A-Za-z0-9_-]+)?$": {"$ref": "#/$defs/text"}}
+    },
+    "seat_resolution": {
+      "$comment": "written by declare.fill_seats at declaration_seq 0, never declared: the seat keys it filled from seats.json's launch-profile tiers, the tier each came from (host:tier), and the sha256 of the launch profile resolved against",
+      "type": "object", "additionalProperties": false, "required": ["profile", "profile_sha256", "filled"],
+      "properties": {
+        "profile": {"$ref": "#/$defs/text"},
+        "profile_sha256": {"$ref": "#/$defs/sha256"},
+        "filled": {"type": "object", "additionalProperties": false, "minProperties": 1,
+                   "patternProperties": {"^S[0-9]+b?(\\.[A-Za-z0-9_-]+)?$": {"type": "string", "pattern": "^[a-z]+:[a-z]+$"}}}}
     },
     "actor_seats": {
       "type": "array", "minItems": 4, "maxItems": 4,

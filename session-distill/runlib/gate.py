@@ -49,7 +49,9 @@ import importlib.util
 import itertools
 import json
 import pathlib
+import re
 import sys
+import tomllib
 
 if __package__ in (None, ""):  # run as a script: put session-distill/ on the import path
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -198,6 +200,96 @@ def seats(path=SEATS):
     return _seats[path]
 
 
+# The launch profile whose tiers seat distill's stages (owner, 2026-11-29): seats.json names a tier per run.json seat
+# key (`seat_tiers`) and the model and effort come from here, so a model change in the profile moves distill's seats
+# with it. The checkout's own file, never a user's saved preset: a run's seats do not depend on whose machine declared
+# it. SWEEP is not a distill tier (same decision): the stages that swept on cheap seats sit on WORKHORSE.
+LAUNCH_PROFILE = pathlib.Path(__file__).resolve().parents[2] / "launch" / "agent-launch.toml"
+SEAT_TIERS = ("frontier", "helm", "workhorse")
+SEAT_KEY = re.compile(r"^S[0-9]+b?(\.[A-Za-z0-9_-]+)?$")  # run.schema.json's seat keys
+_tiers = {}
+
+
+def launch_tiers(path=LAUNCH_PROFILE):
+    """`{host: {tier: {"model": ..., "effort": ...}}}` as the launch profile binds them (`[hosts.<host>.tiers.<tier>]`)."""
+    path = pathlib.Path(path)
+    if path not in _tiers:
+        profile = tomllib.loads(path.read_text(encoding="utf-8"))
+        _tiers[path] = {host: dict(entry.get("tiers") or {}) for host, entry in (profile.get("hosts") or {}).items()
+                        if isinstance(entry, dict)}
+    return _tiers[path]
+
+
+def launch_profile_sha256(path=LAUNCH_PROFILE):
+    """The sha256 of the launch profile's bytes: what a run records beside the seats its tiers resolved to."""
+    return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+
+
+def resolved_seats(doc, tiers=None):
+    """`(seats, problems)`: every run.json seat key seats.json's `seat_tiers` names, resolved to `host:model/effort`
+    through the launch profile's tiers, and by name what keeps a key from resolving or a cross review from being one:
+    SEAT_TIER_UNKNOWN (not a seat key, not `host:tier`, or a tier the profile does not bind with a model and an
+    effort), SEAT_TIER_EXCLUDED (the SWEEP tier), CROSS_REVIEW_UNSEATED (a pair seat_tiers does not seat) and
+    CROSS_REVIEW_SAME_PROVIDER (a reviewer on the host of the work it reviews)."""
+    tiers = launch_tiers() if tiers is None else tiers
+    found, problems = {}, []
+    for key, ref in ((doc or {}).get("seat_tiers") or {}).items():
+        if str(key).startswith("$"):
+            continue
+        where, (host, colon, tier) = f"seat_tiers.{key}", str(ref).partition(":")
+        if not SEAT_KEY.match(str(key)):
+            problems.append(f"SEAT_TIER_UNKNOWN {where}: {key!r} is not a run.json seat key")
+        elif not (host and colon and tier):
+            problems.append(f"SEAT_TIER_UNKNOWN {where}: {ref!r} is not host:tier")
+        elif tier not in SEAT_TIERS:
+            problems.append(f"SEAT_TIER_EXCLUDED {where}: {ref!r} names the sweep tier, which seats no distill stage "
+                            f"(owner, 2026-11-29); a distill tier is one of {list(SEAT_TIERS)}" if tier == "sweep" else
+                            f"SEAT_TIER_UNKNOWN {where}: {ref!r} names no distill tier, one of {list(SEAT_TIERS)}")
+        else:
+            bound = (tiers.get(host) or {}).get(tier) or {}
+            model, effort = bound.get("model"), bound.get("effort")
+            if isinstance(model, str) and model and isinstance(effort, str) and effort:
+                found[key] = f"{host}:{model}/{effort}"
+            else:
+                problems.append(f"SEAT_TIER_UNKNOWN {where}: the launch profile binds no model and effort for {host} "
+                                f"{tier} ([hosts.{host}.tiers.{tier}] in {LAUNCH_PROFILE.name})")
+    for key, producer in ((doc or {}).get("cross_review") or {}).items():
+        if str(key).startswith("$"):
+            continue
+        where = f"cross_review.{key}"
+        if key not in found or producer not in found:
+            problems.append(f"CROSS_REVIEW_UNSEATED {where}: {key} reviews {producer}, and seat_tiers seats "
+                            f"{[k for k in (key, producer) if k in found] or 'neither'}")
+        elif found[key].partition(":")[0] == found[producer].partition(":")[0]:
+            problems.append(f"CROSS_REVIEW_SAME_PROVIDER {where}: {key} ({found[key]}) reviews {producer} "
+                            f"({found[producer]}) on the same host; a cross review is the other provider's")
+    return found, problems
+
+
+def seat_defaults(doc=None, tiers=None):
+    """`{seat key: host:model/effort}`: the seat each run.json seat key takes when a declaration names none, seats.json's
+    tier resolved through the launch profile. Refused by name while any of seats.json's tiers does not resolve."""
+    found, problems = resolved_seats(seats() if doc is None else doc, tiers)
+    if problems:
+        raise Refused("\n".join(problems))
+    return found
+
+
+def seat_default_tiers(doc=None):
+    """`{seat key: host:tier}` as seats.json names them: what a run records for each seat it took by default."""
+    held = seats() if doc is None else doc
+    return {k: v for k, v in (held.get("seat_tiers") or {}).items() if not str(k).startswith("$")}
+
+
+def stage_seats(doc=None, tiers=None):
+    """`{stage: [host:model/effort, ...]}`: the seats pinned for each stage, in seat_tiers order (design §4's shape:
+    a stage's keys are `S6`, `S6.A`, ...)."""
+    out = {}
+    for key, seat in seat_defaults(doc, tiers).items():
+        out.setdefault(key.split(".")[0], []).append(seat)
+    return out
+
+
 def seat_capacity(seat, host_version, path=SEATS):
     """`(context_capacity, basis)` seats.json declares for `seat` at `host_version`, or `(None, reason)`.
 
@@ -275,7 +367,7 @@ def host_schema_problems(c):
     return out
 
 
-def seats_problems(doc):
+def seats_problems(doc, tiers=None):
     """What makes seats.json's pins disagree with the version each was established at, by name (`PIN_PATH_VERSION`,
     `PIN_STALE`); empty when none does. A host's pinned binary is the versioned file (plan P2), so its path names the
     pinned version as one of its parts. Everything measured or observed for a host is valid at the version it was
@@ -285,7 +377,10 @@ def seats_problems(doc):
     version is named here, and the re-pin takes each with it: re-measured, marked unmeasured, or declared carried.
 
     And every seat a stage is seated with has a capacity (`CAPACITY_UNDECLARED`): a seat with none was the one
-    exception check (d) could not hold, and a re-pin that drops a capacity leaves that seat unbounded by name."""
+    exception check (d) could not hold, and a re-pin that drops a capacity leaves that seat unbounded by name. A stage
+    is seated through its launch-profile tier (`resolved_seats`), so what keeps a tier from resolving, or a cross
+    review from being one, is named here too, and a tier the profile moves to a model with no capacity is named
+    CAPACITY_UNDECLARED before any call."""
     out = []
     hosts = (doc or {}).get("hosts") or {}
     for host, entry in sorted(hosts.items()):
@@ -315,11 +410,11 @@ def seats_problems(doc):
             out.append(f"PIN_STALE seat_capacity.{seat}: reported at host {held.get('host_version')!r}, and the pin is "
                        f"{pinned!r}; report it again at the pinned version, or remove it")
     declared = (doc or {}).get("seat_capacity") or {}
+    found, tier_problems = resolved_seats(doc, tiers)
+    out.extend(tier_problems)
     seated = {}
-    for stage, rows in sorted(((doc or {}).get("stage_seats") or {}).items()):
-        if not stage.startswith("$") and isinstance(rows, list):
-            for seat in rows:
-                seated.setdefault(seat, stage)
+    for key, seat in found.items():
+        seated.setdefault(seat, key.split(".")[0])
     for seat, stage in sorted(seated.items()):
         if not isinstance(declared.get(seat), dict):
             out.append(f"CAPACITY_UNDECLARED seat_capacity.{seat}: {stage} is seated with it and seats.json declares no "
@@ -2666,17 +2761,60 @@ def self_test():
             ("a-seat-capacity-at-another-version",
              lambda d: d.setdefault("seat_capacity", {}).update(
                  {"claude:planted/high": {"context_capacity": 1, "host_version": "0.0.1", "basis": "b"}}),
-             "PIN_STALE seat_capacity.claude:planted/high"),
-            # a seat of its own, so the control keeps testing whichever seats the real file holds
-            ("a-seated-seat-with-no-capacity",
-             lambda d: d.setdefault("stage_seats", {}).update(Splanted=["codex:planted/xhigh"]),
-             "CAPACITY_UNDECLARED seat_capacity.codex:planted/xhigh")):
+             "PIN_STALE seat_capacity.claude:planted/high")):
         ran.append(name)
         bent = copy.deepcopy(held_seats)
         bend(bent)
         got = seats_problems(bent)
         if not any(line.startswith(want) for line in got):
             failures.append(f"{name}: expected a line starting {want!r}, got {got}")
+    # a stage is seated through its launch-profile tier: the real profile's tiers resolve every real key, and each break
+    # is planted on keys and tiers of its own, so the controls keep testing whichever tiers the real files bind
+    real_tiers = launch_tiers()
+    planted_tiers = {**real_tiers, "codex": {**real_tiers.get("codex", {}), "frontier": {"model": "planted", "effort": "xhigh"}},
+                     "claude": {**real_tiers.get("claude", {}), "frontier": {"model": "planted", "effort": "high"}}}
+    real_found, real_tier_problems = resolved_seats(held_seats)
+    ran.append("seat-tiers-resolve-through-the-launch-profile")
+    if real_tier_problems or not real_found or set(real_found) != set(seat_default_tiers(held_seats)):
+        failures.append(f"seat-tiers-resolve-through-the-launch-profile: {real_tier_problems} {real_found}")
+    ran.append("a-moved-tier-moves-the-seat")
+    moved = resolved_seats({"seat_tiers": {"S99": "codex:frontier"}}, planted_tiers)[0]
+    if moved != {"S99": "codex:planted/xhigh"}:
+        failures.append(f"a-moved-tier-moves-the-seat: {moved}")
+
+    def seat(key, ref):
+        return lambda d: d.setdefault("seat_tiers", {}).update({key: ref})
+
+    def reviewed(key, producer, key_ref, producer_ref):
+        return lambda d: (d.setdefault("seat_tiers", {}).update({key: key_ref, producer: producer_ref}),
+                          d.setdefault("cross_review", {}).update({key: producer}))
+    for name, bend, want in (
+            # a seat of its own, so the control keeps testing whichever seats the real file holds
+            ("a-seated-seat-with-no-capacity", seat("S99", "codex:frontier"),
+             "CAPACITY_UNDECLARED seat_capacity.codex:planted/xhigh"),
+            ("a-seat-on-the-sweep-tier", seat("S99", "codex:sweep"), "SEAT_TIER_EXCLUDED seat_tiers.S99"),
+            ("a-seat-on-a-tier-distill-does-not-know", seat("S99", "codex:planted"),
+             "SEAT_TIER_UNKNOWN seat_tiers.S99"),
+            ("a-seat-on-a-host-the-profile-does-not-bind", seat("S99", "planted:helm"),
+             "SEAT_TIER_UNKNOWN seat_tiers.S99"),
+            ("a-seat-that-is-not-host-tier", seat("S99", "helm"), "SEAT_TIER_UNKNOWN seat_tiers.S99"),
+            ("a-seat-key-that-is-no-stage", seat("planted", "codex:helm"), "SEAT_TIER_UNKNOWN seat_tiers.planted"),
+            ("a-cross-review-on-the-host-it-reviews", reviewed("S99.b", "S99.a", "claude:frontier", "claude:frontier"),
+             "CROSS_REVIEW_SAME_PROVIDER cross_review.S99.b"),
+            ("a-cross-review-of-an-unseated-key",
+             lambda d: d.setdefault("cross_review", {}).update({"S99.b": "S99.none"}),
+             "CROSS_REVIEW_UNSEATED cross_review.S99.b")):
+        ran.append(name)
+        bent = copy.deepcopy(held_seats)
+        bend(bent)
+        got = seats_problems(bent, planted_tiers)
+        if not any(line.startswith(want) for line in got):
+            failures.append(f"{name}: expected a line starting {want!r}, got {got}")
+    ran.append("a-cross-review-on-the-other-host-is-one")
+    crossed = copy.deepcopy(held_seats)
+    reviewed("S99.b", "S99.a", "codex:frontier", "claude:frontier")(crossed)
+    if any(line.startswith(("CROSS_REVIEW", "SEAT_TIER")) for line in seats_problems(crossed, planted_tiers)):
+        failures.append(f"a-cross-review-on-the-other-host-is-one: {seats_problems(crossed, planted_tiers)}")
     # a call's manifest declares the built-in context without the declaration's provenance, and none at another version
     ran.append("builtin-context-is-the-declaration-without-its-provenance")
     codex_entry = held_seats["hosts"]["codex"]

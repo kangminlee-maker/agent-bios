@@ -3658,14 +3658,18 @@ def self_test():
                                 and any(x.startswith("CROSS_OVER_CAPACITY B") for x in kw.get("packet_check", lambda m: [])(huge))
                                 for _i, _s, kw in asked_c), f"{said_c[:200]} {len(asked_c)}")
                 # C3 (lead's (가)): before the first sweep, the whole plan's claims are held against what S6 has left, all
-                # or none; driven over the same copy with both sweep seats measured, so each call's claim is computable
+                # or none; driven over the same copy with both sweep seats measured, so each call's claim is computable.
+                # Both capacities are planted, for the seats the stage's own declaration names: seats.json keeps a row only
+                # for a seat some tier resolves to (D-20261129-946698), so a live row is nothing a fixture's seat can lean on
                 summary_pre = guarded(lambda: records.read_json(capped / SUMMARY), {})
 
                 def preflight(left):
-                    sup = Asked(fx_seats(root, name=f"sweep-preflight-{left}.json",
-                                         capacities={"codex:gpt-6-luna/medium": 272_000}, codex_allowance=19_167))
-                    sup.remaining = lambda stage_: left
                     with records.run_stage(capped, STAGE, INPUTS) as stg:
+                        swept = sweep_seats(stg.declaration)
+                        sup = Asked(fx_seats(root, name=f"sweep-preflight-{left}.json",
+                                             capacities={swept["a"]: 1_000_000, swept["b"]: 272_000},
+                                             codex_allowance=19_167))
+                        sup.remaining = lambda stage_: left
                         try:
                             section, _receipts = sweep_stage(capped, stg, sup, stg.declaration, judged_w, judgments_w,
                                                              sources_w, {}, "calibration")
