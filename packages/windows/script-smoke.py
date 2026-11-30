@@ -155,11 +155,10 @@ class Driver:
         return command + (f" -PythonPath {quote(python)} -NoRuntimeDownload" if python else " -PrivateRuntime")
 
     def install(self, shell: Path, root: Path, env: dict[str, str], *, python: Path | None = None,
-                shadow: bool = False) -> dict[str, object]:
-        setup = ""
+                shadow: bool = False, setup: str = "") -> dict[str, object]:
         if shadow:
-            setup = ("function global:Invoke-UserAgentBios { 'user-alias-preserved' }; "
-                     "Set-Alias -Name agent-bios -Value Invoke-UserAgentBios -Scope Global; ")
+            setup += ("function global:Invoke-UserAgentBios { 'user-alias-preserved' }; "
+                      "Set-Alias -Name agent-bios -Value Invoke-UserAgentBios -Scope Global; ")
         source = setup + "$beforePath = $env:PATH; $beforePreference = $ErrorActionPreference; "
         source += self.install_command(root, python=python) + "; "
         source += ("if ($ErrorActionPreference -cne $beforePreference) { throw 'bootstrap changed caller preferences' }; "
@@ -495,6 +494,45 @@ class Driver:
         assert (inventory(site) if site.is_dir() else {}) == site_before
         self.checked("preinstalled approved Python is reused without runtime download or global package mutation")
 
+    def catalog(self, shell: Path) -> None:
+        """A machine whose installed catalog lists the runtime's Visual C++ DLLs.
+
+        Get-AuthenticodeSignature asks installed catalogs before a file's own signature, so
+        where a catalog lists the same bytes it names that catalog's signer. A real PC did
+        (2026-11-30): "Signature approval failed for ...\\python\\vcruntime140.dll (Valid)",
+        while the DLL's own signer is in the approved list. This runner has no such catalog,
+        so a function shadowing the cmdlet answers for those DLLs as that PC did: the file's
+        own status, with the signer of a catalog-signed Windows file.
+        """
+        scope = self.scratch / "catalog-signed runtime case"
+        scope.mkdir()
+        env = self.env(scope)
+        sample = scope / "vcruntime140.dll"
+        with zipfile.ZipFile(self.assets / "runtime.zip") as bundle:
+            sample.write_bytes(bundle.read("vcruntime140.dll"))
+        catalog = (
+            "function global:Get-AuthenticodeSignature { [CmdletBinding()] param("
+            "[Parameter(Position = 0)][string]$FilePath, [string]$LiteralPath) "
+            "$path = if ($LiteralPath) { $LiteralPath } else { $FilePath }; "
+            "$own = Microsoft.PowerShell.Security\\Get-AuthenticodeSignature -LiteralPath $path; "
+            "if ((Split-Path -Leaf $path) -notlike 'vcruntime140*.dll') { return $own }; "
+            "$windows = Microsoft.PowerShell.Security\\Get-AuthenticodeSignature -LiteralPath "
+            "(Join-Path $env:WINDIR 'System32\\kernel32.dll'); "
+            "[pscustomobject]@{ Status = $own.Status; StatusMessage = 'answered from a catalog'; "
+            "SignerCertificate = $windows.SignerCertificate; SignatureType = 'Catalog'; Path = $path } }; "
+            # The shadow must be in effect and must name another signer, or this proves nothing.
+            f"$answered = Get-AuthenticodeSignature -LiteralPath {quote(sample)}; "
+            f"$own = Microsoft.PowerShell.Security\\Get-AuthenticodeSignature -LiteralPath {quote(sample)}; "
+            "if ($answered.Status -ne 'Valid' -or $own.Status -ne 'Valid' -or "
+            "$answered.SignerCertificate.Thumbprint -eq $own.SignerCertificate.Thumbprint) "
+            "{ throw 'the catalog answer is not in effect' }; ")
+        root = scope / "install"
+        binding = self.install(shell, root, env, setup=catalog)
+        assert binding["python"]["managed_root"], binding
+        self.cli(shell, root, env, "uninstall")
+        self.checked("a catalog naming another signer for the runtime's Visual C++ DLLs does not refuse them",
+                     shell=shell.name)
+
     def https_runtime(self, shell: Path) -> None:
         folder, manifest = self.fixture("https-runtime")
         url = manifest["runtime"]["source_url"]
@@ -628,6 +666,8 @@ class Driver:
             actual = self.ps_json(shell, self.emit("$PSVersionTable.PSVersion.Major"),
                                   {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"})
             assert actual == (5 if index == 0 else 7), actual
+            if index == 0:
+                self.catalog(shell)
             self.caller_guards(shell, index)
             self.lifecycle(shell, index)
         self.existing(self.shells[1])
