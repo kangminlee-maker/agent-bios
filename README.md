@@ -60,7 +60,10 @@ workflow. It provides `agent-bios.exe` and `agent-launch.exe` without npm or WSL
 The same workflow also qualifies a script distribution that uses an approved or
 provisioned CPython 3.14 with signed PowerShell commands and no custom EXE.
 Each Windows script release page carries the one-line PowerShell command for
-that release, and the fixed address below follows the npm registry's latest version.
+that release. The fixed address below follows the npm registry's latest version:
+once a new release's Windows build has passed its checks, the address installs it,
+and until then the previous one. An approved CPython of another series is not
+reused, because the bundled dependencies are built for one.
 See [Windows installation and validation limits](docs/windows.md).
 
 ## Quick start
@@ -86,9 +89,11 @@ From the Command Prompt or the Run box:
 powershell -c "irm https://kangminlee-maker.github.io/agent-bios/install.ps1 | iex"
 ```
 
-If a managed machine's security software refuses a downloaded script run this
-way, use the version-specific command on the release page, which saves the
-script and checks its SHA-256 first ([Windows installation](docs/windows.md)).
+It installs the Windows build of the npm registry's latest release and reuses an
+approved CPython 3.14 x64 or downloads the pinned one into its own folder. If a
+managed machine's security software refuses a downloaded script run this way, use
+the version-specific command on the release page, which saves the script and checks
+its SHA-256 first ([Windows installation](docs/windows.md)).
 
 On **macOS or Linux**:
 
@@ -96,12 +101,15 @@ On **macOS or Linux**:
 curl -fsSL https://kangminlee-maker.github.io/agent-bios/install.sh | bash
 ```
 
-It needs no npm, Node.js or preinstalled Python. It installs the latest release
-after checking it against the npm registry's SHA-512, uses an existing Python 3.12+
-or downloads a pinned one into its own folder, adds `~/.local/bin` to your shell's
-PATH when it is missing, and opens setup. Releases up to 0.20.1 predate this and
-still install through npm, which needs Python 3.12+ and Node.js 18+ with npm.
-Options and removal: [macOS and Linux installation](docs/macos-linux.md).
+It needs no npm, Node.js or preinstalled Python. It installs the npm registry's
+latest release after checking it against the registry's SHA-512, uses an existing
+Python 3.12+ or downloads a pinned CPython 3.14 into its own folder, adds
+`~/.local/bin` to your shell's PATH for new terminals when it is missing
+(`AGENT_BIOS_NO_MODIFY_PATH=1` prints the line instead), and opens setup. Run the
+same command again to update; `agent-bios update` prints it. If an npm-installed
+agent-bios is also present, the command says which one a terminal runs; keep one,
+for example with `npm uninstall -g agent-bios`. Options, older releases and removal:
+[macOS and Linux installation](docs/macos-linux.md).
 
 When setup did not open (an npm-installed release, or a run without a terminal),
 deploy the work environment with:
@@ -123,11 +131,13 @@ your project:
 
 Use `codex` instead of `claude` for a Codex CLI session.
 
-The full path is deliberate: `agent-bios install` deploys the launcher to
-`~/.local/bin`, which your shell may not search. Add that directory to `PATH` to
-type `agent-launch` directly, and run `agent-bios shell restore` to make a bare
-`claude` or `codex` open the launcher (`agent-bios shell remove` undoes it).
-Installation reports both when they are not in place.
+The full path works in every terminal. `agent-bios install` deploys the launcher
+to `~/.local/bin`; the macOS and Linux command adds that directory to `PATH` for
+terminals opened afterwards, but the terminal you installed from, and npm or
+source installations, may not search it. With it on `PATH` you can type
+`agent-launch` directly, and `agent-bios shell restore` makes a bare `claude` or
+`codex` open the launcher (`agent-bios shell remove` undoes it). Installation
+reports both when they are not in place.
 
 1. Choose a Builder preset or **Custom**.
 2. Review the model, review setup, and permissions. **Some presets request
@@ -275,6 +285,8 @@ requires your confirmation.
 | When you need more detail | Read |
 | --- | --- |
 | Install, connect the app, or import existing instructions | [Setup](docs/setup.md) |
+| Install on macOS or Linux without npm: options, updates, removal | [macOS and Linux](docs/macos-linux.md) |
+| Install on Windows and what the fixed address serves | [Windows](docs/windows.md) |
 | Author, enable, restore, or inspect instructions items | [Instructions](docs/instructions.md) |
 | Understand snapshots, storage, and session evidence | [Session model](docs/session-model.md) |
 | Migrate, reset, or resolve installation conflicts | [Recovery](docs/recovery.md) |

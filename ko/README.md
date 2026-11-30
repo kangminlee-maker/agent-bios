@@ -74,9 +74,10 @@ irm https://kangminlee-maker.github.io/agent-bios/install.ps1 | iex
 powershell -c "irm https://kangminlee-maker.github.io/agent-bios/install.ps1 | iex"
 ```
 
-회사 보안 프로그램이 이렇게 내려받은 스크립트의 실행을 막으면, 릴리즈 페이지의
-버전별 명령을 쓰세요. 이 명령은 스크립트를 파일로 저장하고 SHA-256을 먼저
-확인합니다([Windows 설치](../docs/windows.md)).
+npm 저장소 최신 릴리즈의 Windows 빌드를 설치합니다. 승인된 CPython 3.14 x64가 있으면
+그것을 쓰고, 없으면 고정된 Python을 전용 폴더에 받습니다. 회사 보안 프로그램이 이렇게
+내려받은 스크립트의 실행을 막으면, 릴리즈 페이지의 버전별 명령을 쓰세요. 이 명령은
+스크립트를 파일로 저장하고 SHA-256을 먼저 확인합니다([Windows 설치](../docs/windows.md)).
 
 **macOS 또는 Linux**
 
@@ -84,12 +85,15 @@ powershell -c "irm https://kangminlee-maker.github.io/agent-bios/install.ps1 | i
 curl -fsSL https://kangminlee-maker.github.io/agent-bios/install.sh | bash
 ```
 
-npm, Node.js, 미리 설치된 Python이 필요 없습니다. 최신 릴리즈를 받아 npm 저장소의
-SHA-512 값과 맞는지 확인하고, Python 3.12 이상이 있으면 그것을 쓰고 없으면 고정된
-Python을 전용 폴더에 받습니다. `~/.local/bin`이 PATH에 없으면 셸 시작 파일에 추가한 뒤
-설정 화면을 엽니다. 0.20.1까지의 릴리즈는 이 방식 이전에 나와서 지금처럼 npm으로
-설치되며, Python 3.12 이상과 Node.js 18 이상·npm이 필요합니다. 옵션과 제거 방법은
-[macOS·Linux 설치](../docs/macos-linux.md)를 보세요.
+npm, Node.js, 미리 설치된 Python이 필요 없습니다. npm 저장소의 최신 릴리즈를 받아
+저장소의 SHA-512 값과 맞는지 확인하고, Python 3.12 이상이 있으면 그것을 쓰고 없으면
+고정된 CPython 3.14를 전용 폴더에 받습니다. `~/.local/bin`이 PATH에 없으면 새 터미널에서
+찾을 수 있도록 셸 시작 파일에 추가하고(`AGENT_BIOS_NO_MODIFY_PATH=1`을 주면 추가할 줄만
+보여 줍니다) 설정 화면을 엽니다. 업데이트는 같은 명령을 다시 실행하면 되고,
+`agent-bios update`가 그 명령을 알려 줍니다. npm으로 설치한 agent-bios가 함께 있으면
+터미널에서 어느 쪽이 실행되는지 알려 주니, `npm uninstall -g agent-bios` 등으로 하나만
+남기세요. 옵션, 이전 릴리즈 설치, 제거 방법은 [macOS·Linux 설치](../docs/macos-linux.md)를
+보세요.
 
 설정 화면이 열리지 않았다면(npm으로 설치된 릴리즈이거나 터미널 없이 실행한 경우)
 다음 명령으로 작업 환경을 배치합니다.
@@ -110,9 +114,10 @@ CLI 세션을 실행하려면 해당 호스트 CLI를 설치·인증한 뒤, 작
 
 Codex CLI 세션은 마지막 인자를 `codex`로 바꾸면 됩니다.
 
-전체 경로를 쓰는 데에는 이유가 있습니다. `agent-bios install`은 런처를
-`~/.local/bin`에 설치하는데, 셸이 그 디렉터리를 찾지 않을 수 있습니다. 해당
-디렉터리를 `PATH`에 추가하면 `agent-launch`를 그대로 입력할 수 있고,
+전체 경로는 어느 터미널에서나 동작합니다. `agent-bios install`은 런처를
+`~/.local/bin`에 설치합니다. macOS·Linux 설치 명령은 이후에 여는 터미널을 위해 이
+디렉터리를 `PATH`에 추가하지만, 설치를 실행한 그 터미널과 npm·소스 설치에서는 셸이 찾지
+않을 수 있습니다. `PATH`에 들어 있으면 `agent-launch`를 그대로 입력할 수 있고,
 `agent-bios shell restore`를 실행하면 `claude`나 `codex`만 입력해도 런처가
 열립니다(`agent-bios shell remove`로 되돌립니다). 설치는 두 가지가 갖춰지지
 않았을 때 그 사실을 알려줍니다.
@@ -253,6 +258,8 @@ agent-bios app desktop
 | 필요한 내용 | 문서 |
 | --- | --- |
 | 설치·앱 연결·기존 지침 가져오기 | [설정](../docs/setup.md) |
+| npm 없이 macOS·Linux에 설치: 옵션·업데이트·제거 | [macOS·Linux](../docs/macos-linux.md) |
+| Windows 설치와 고정 주소가 설치하는 릴리즈 | [Windows](../docs/windows.md) |
 | 지침 편집·선택·복원 | [Instructions](../docs/instructions.md) |
 | 고정본·저장·검증 범위 | [세션 모델](../docs/session-model.md) |
 | 설치 충돌·마이그레이션·초기화 | [복구](../docs/recovery.md) |
@@ -286,4 +293,7 @@ Windows 워크플로에서 Python을 포함한 x64 설치 파일을 만듭니다
 같은 워크플로에서 자체 EXE 없이 승인된 CPython 3.14 또는 자동 준비한 런타임과
 서명된 PowerShell 명령으로 설치하는 스크립트 배포 경로도 검증합니다.
 Windows 스크립트 릴리즈 페이지마다 해당 릴리즈의 PowerShell 한 줄 설치 명령이 있습니다.
+위의 고정 주소는 npm 저장소의 최신 릴리즈를 따라갑니다. 새 릴리즈의 Windows 빌드가 검사를
+통과하면 그 릴리즈를, 그 전까지는 이전 릴리즈를 설치합니다. 동봉된 의존성이 한 Python 판에
+맞춰 만들어지므로, 다른 판의 승인된 CPython은 쓰지 않습니다.
 [설치 방법과 검증 범위](../docs/windows.md)를 확인하세요.
