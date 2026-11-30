@@ -386,6 +386,20 @@ class Driver:
         assert not (root / "unapproved runtime/deployment.json").exists()
         self.checked("explicit unapproved Python is rejected without automatic fallback")
 
+        # The identity is both halves: the publisher's own usage and the root it descends from.
+        for name, change in (("identity usage", {"eku": "1.3.6.1.4.1.311.97.1.2.3.4"}),
+                             ("identity root", {"root": "0" * 40})):
+            folder, manifest = self.fixture("wrong " + name)
+            manifest["runtime"]["publisher_identities"] = [
+                {**identity, **change} for identity in manifest["runtime"]["publisher_identities"]]
+            path = self.write_manifest(folder, manifest)
+            target = root / ("wrong " + name)
+            result = self.ps(shell, self.install_command(target, manifest=path), env, expect_failure=True)
+            output = result.stdout + result.stderr
+            assert "Signature approval failed" in output and "Python Software Foundation" in output, output[-3000:]
+            assert not (target / "deployment.json").exists()
+        self.checked("a Python Software Foundation runtime file is refused under another identity usage or root")
+
         folder, manifest = self.fixture("tampered-wrapper")
         archive = folder / "application.zip"
         rewritten = folder / "rewritten.zip"
@@ -482,6 +496,12 @@ class Driver:
         env = self.env(scope)
         root = scope / "install"
         python_before = digest(self.existing_python)
+        # The release pins no certificate of this Python, so reusing it is the identity's work.
+        own = self.ps_json(shell, self.emit(
+            "[Security.Cryptography.X509Certificates.X509Certificate]::CreateFromSignedFile("
+            f"{quote(self.existing_python)}).GetCertHashString()"), env)
+        pinned = {str(value).upper() for value in self.release["runtime"]["publisher_thumbprints"]}
+        assert str(own).upper() not in pinned, (own, sorted(pinned))
         site = self.existing_python.parent / "Lib/site-packages"
         site_before = inventory(site) if site.is_dir() else {}
         binding = self.install(shell, root, env, python=self.existing_python)
@@ -493,6 +513,8 @@ class Driver:
         assert digest(self.existing_python) == python_before
         assert (inventory(site) if site.is_dir() else {}) == site_before
         self.checked("preinstalled approved Python is reused without runtime download or global package mutation")
+        self.checked("an installed CPython whose certificate no release pins is approved by its publisher identity",
+                     signer=own)
 
     def catalog(self, shell: Path) -> None:
         """A machine whose installed catalog lists the runtime's Visual C++ DLLs.

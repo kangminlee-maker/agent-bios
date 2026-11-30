@@ -122,7 +122,15 @@ Both routes download a pinned CPython where no usable one exists:
 `packages/posix/python-runtime.json` (python-build-standalone) and
 `packages/windows/python-runtime.json` (python.org's embeddable zip), on one series. The
 Windows series also fixes which approved Python a machine may reuse, because the bundled
-dependencies are built for it. `packages/check-python-pins.py` holds the pins' structure
+dependencies are built for it. The Windows pin also names `publisher_identities`, which the
+bootstrap approves Python files by. Each identity pairs a root thumbprint with the
+publisher's own identity-validation usage: four numbers under `1.3.6.1.4.1.311.97` that
+Microsoft's identity-verified signing service writes into every certificate it issues to
+that publisher. The Python Software Foundation's certificates last three days, so pinning a
+certificate would approve one release only. The builder fails when an identity signs no
+file of the pinned runtime, or when it does not sign `python.exe`. Files outside an identity
+are approved by the certificates the builder reads from them.
+`packages/check-python-pins.py` holds the pins' structure
 in the commit hook, and `.github/workflows/python-pins.yml` runs it daily with `--online`:
 it fails when upstream has a newer fix of the series or the series has reached end of
 life, and discloses a security-only series and a fix without a Windows binary. To move a

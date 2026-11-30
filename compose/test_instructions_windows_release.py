@@ -115,6 +115,50 @@ class WindowsReleaseCommandTests(unittest.TestCase):
         self.assertIn(self.signer, command)
         self.assertNotIn("before executing anything", notes)
 
+    def test_runtime_files_are_approved_by_their_own_signer(self):
+        # A catalog on the user's machine can name another signer for the same bytes
+        # (2026-11-30, vcruntime140.dll); the bootstrap and the builder both read the file's
+        # own signature, through one function, so they cannot disagree about it.
+        root = BUILDER_PATH.parents[2]
+        template = (root / "packages/windows/script-install.ps1").read_text(encoding="utf-8-sig")
+        reader = builder.installer_function("Get-FileSigner")
+        self.assertTrue(reader.startswith("function Get-FileSigner(") and reader.endswith("\n}\n"))
+        self.assertIn("CreateFromSignedFile($Path)", reader)
+        self.assertNotIn("Get-AuthenticodeSignature", reader)
+        self.assertIn("Get-FileSigner $Path", builder.installer_function("Assert-Publisher"))
+        # Every runtime approval goes through Assert-Publisher; Assert-Signature, which trusts
+        # the cmdlet's signer, keeps only this release's own script signers.
+        for call in re.findall(r"Assert-Signature [^\n]+", template):
+            self.assertNotIn("runtime", call)
+        self.assertEqual(len(re.findall(r"Assert-Publisher \$\w+(?:\.FullName)? \$(?:manifest\.runtime|Runtime)\b",
+                                        template)), 2)
+
+    def test_runtime_publishers_pin_certificates_and_prove_identities(self):
+        eku = "1.3.6.1.4.1.311.97.1.2.3.4"
+        runtime = {"publisher_identities": [{"publisher": "PSF", "root": "R" * 40, "eku": eku}]}
+
+        def psf(name, usage=eku):
+            return (Path(name), {"status": "Valid", "thumbprint": "a" * 40, "subject": "CN=Python Software Foundation",
+                                 "root": "r" * 40, "usages": ["1.3.6.1.5.5.7.3.3", usage]})
+        microsoft = (Path("vcruntime140.dll"), {"status": "Valid", "thumbprint": "b" * 40,
+                                                "subject": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation",
+                                                "root": "c" * 40, "usages": []})
+        self.assertEqual(builder.runtime_publishers(runtime, [psf("python.exe"), psf("libssl-3.dll"), microsoft]),
+                         ["B" * 40], "an identity's files pin no certificate; others pin theirs")
+        cases = {
+            "python.exe is not signed by a pinned publisher identity":
+                [psf("python.exe", "1.3.6.1.4.1.311.97.9.9.9.9"), psf("libssl-3.dll"), microsoft],
+            "signs no file of the pinned runtime": [microsoft],
+            "unapproved runtime signature": [psf("python.exe"), (Path("x.dll"), {"status": "NotSigned"})],
+        }
+        for message, files in cases.items():
+            with self.subTest(message=message), self.assertRaisesRegex(RuntimeError, message):
+                builder.runtime_publishers(runtime, files)
+        stranger = (Path("x.dll"), {"status": "Valid", "thumbprint": "d" * 40, "subject": "CN=Someone Else",
+                                    "root": "e" * 40, "usages": []})
+        with self.assertRaisesRegex(RuntimeError, "unapproved runtime signature"):
+            builder.runtime_publishers(runtime, [psf("python.exe"), stranger])
+
     def test_the_windows_python_series_has_one_home_the_pin(self):
         # The dependency ABI, the bootstrap's approved-Python check and the release notes all
         # follow packages/windows/python-runtime.json; a series written anywhere else would

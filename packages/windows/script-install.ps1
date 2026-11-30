@@ -44,6 +44,62 @@ function Assert-Signature([string]$Path, [object[]]$Signers) {
     }
 }
 
+# The signer of a file's own Authenticode signature, which every machine reads alike.
+# Get-AuthenticodeSignature asks installed catalogs first, so where a catalog lists the
+# same bytes (a Visual C++ runtime, for one) it names that catalog's signer; its Status
+# still says whether this machine trusts the file.
+function Get-FileSigner([string]$Path) {
+    try {
+        $leaf = [Security.Cryptography.X509Certificates.X509Certificate2]::new(
+            [Security.Cryptography.X509Certificates.X509Certificate]::CreateFromSignedFile($Path))
+    } catch { return $null }
+    $embedded = [Security.Cryptography.X509Certificates.X509Certificate2Collection]::new()
+    try { $embedded.Import($Path) } catch { Write-Verbose "No embedded certificates read from $Path" }
+    # Only which root the signer descends from is read here. Validity at signing time is the
+    # signature status's business: its timestamp outlives a certificate of a few days.
+    $chain = [Security.Cryptography.X509Certificates.X509Chain]::new()
+    $chain.ChainPolicy.RevocationMode = 'NoCheck'
+    $chain.ChainPolicy.VerificationFlags = 'IgnoreNotTimeValid'
+    [void]$chain.ChainPolicy.ExtraStore.AddRange($embedded)
+    [void]$chain.Build($leaf)
+    $elements = @($chain.ChainElements)
+    $root = $null
+    if ($elements.Count -gt 1) {
+        $top = $elements[$elements.Count - 1].Certificate
+        if ($top.Subject -ceq $top.Issuer) { $root = $top.Thumbprint }
+    }
+    $usages = [Collections.Generic.List[string]]::new()
+    foreach ($extension in $leaf.Extensions) {
+        if ($extension.Oid.Value -ceq '2.5.29.37') {
+            $parsed = [Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($extension, $false)
+            foreach ($usage in $parsed.EnhancedKeyUsages) { $usages.Add($usage.Value) }
+        }
+    }
+    [pscustomobject]@{ Thumbprint = $leaf.Thumbprint; Subject = $leaf.Subject; Root = $root; Usages = $usages.ToArray() }
+}
+
+# A Python file is approved by its own signer: a certificate the release pins, or a pinned
+# publisher identity, which is a root and the identity-validation usage Microsoft's
+# identity-verified signing service writes into every certificate it issues to that
+# publisher. The Python Software Foundation's certificates live three days, so a pinned
+# certificate approves one release and the identity approves every release it signs.
+function Assert-Publisher([string]$Path, [object]$Runtime) {
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    $signer = Get-FileSigner $Path
+    $approved = $false
+    if ($signature.Status -eq 'Valid' -and $null -ne $signer) {
+        $approved = @($Runtime.publisher_thumbprints) -icontains $signer.Thumbprint
+        foreach ($identity in @($Runtime.publisher_identities)) {
+            if ($signer.Root -and $signer.Root -ieq $identity.root -and @($signer.Usages) -ccontains $identity.eku) { $approved = $true }
+        }
+    }
+    if (-not $approved) {
+        $named = 'no signature of its own'
+        if ($null -ne $signer) { $named = "signed by $($signer.Subject), $($signer.Thumbprint)" }
+        throw "Signature approval failed for '$Path' ($($signature.Status); $named). Use the approved distribution or ask your administrator to approve its publisher."
+    }
+}
+
 function Assert-Asset([string]$Path, [string]$Sha256, [long]$Size = -1) {
     if ($Sha256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'The expected SHA256 is missing or malformed.' }
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Asset is missing: $Path" }
@@ -138,7 +194,7 @@ function Expand-ApprovedZip([string]$Archive, [string]$Destination) {
     } finally { $zip.Dispose() }
 }
 
-function Get-ApprovedPython([string]$Candidate, [object[]]$Signers, [switch]$Required) {
+function Get-ApprovedPython([string]$Candidate, [object]$Runtime, [switch]$Required) {
     if (-not $Candidate) { return $null }
     $executionFailure = $false
     try {
@@ -146,7 +202,7 @@ function Get-ApprovedPython([string]$Candidate, [object[]]$Signers, [switch]$Req
         if ($full -match '(?i)\\Microsoft\\WindowsApps\\' -or -not (Test-Path -LiteralPath $full -PathType Leaf)) {
             throw 'Microsoft Store aliases and missing interpreter paths are not usable Python installations.'
         }
-        Assert-Signature $full $Signers
+        Assert-Publisher $full $Runtime
         $executionFailure = $true
         $probe = & $full -I -X utf8 -c "import json,sys,struct,platform; print(json.dumps(dict(version=list(sys.version_info[:3]),bits=struct.calcsize('P')*8,machine=platform.machine(),executable=sys.executable,implementation=sys.implementation.name)))"
         if ($LASTEXITCODE -ne 0) { throw "Python execution was denied or failed (exit $LASTEXITCODE)." }
@@ -167,7 +223,7 @@ function Get-ApprovedPython([string]$Candidate, [object[]]$Signers, [switch]$Req
     }
 }
 
-function Find-ApprovedPython([object[]]$Signers) {
+function Find-ApprovedPython([object]$Runtime) {
     $candidates = [Collections.Generic.List[string]]::new()
     foreach ($name in @('python.exe', 'python3.exe')) {
         foreach ($command in @(Get-Command $name -CommandType Application -All -ErrorAction SilentlyContinue)) {
@@ -184,7 +240,7 @@ function Find-ApprovedPython([object[]]$Signers) {
         }
     }
     foreach ($candidate in @($candidates | Select-Object -Unique)) {
-        $selected = Get-ApprovedPython $candidate $Signers
+        $selected = Get-ApprovedPython $candidate $Runtime
         if ($selected) { return $selected }
     }
     return $null
@@ -233,8 +289,19 @@ try {
     if ($manifest.schema_version -ne 1 -or $manifest.platform -cne 'windows-x64' -or
         $manifest.version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$' -or
         $manifest.runtime.version -notmatch ('^' + [regex]::Escape($pythonSeries) + '\.\d+$') -or $manifest.runtime.architecture -cne 'x64' -or
-        @($manifest.runtime.publisher_thumbprints).Count -eq 0) {
+        $manifest.runtime.PSObject.Properties.Name -notcontains 'publisher_thumbprints' -or
+        $manifest.runtime.PSObject.Properties.Name -notcontains 'publisher_identities' -or
+        @($manifest.runtime.publisher_thumbprints).Count + @($manifest.runtime.publisher_identities).Count -eq 0) {
         throw 'Release metadata has an unsupported schema, version, platform or trust policy.'
+    }
+    # An identity is a root and a publisher's own identity-validation usage: four numbers
+    # under Microsoft's 1.3.6.1.4.1.311.97 arc. The arc's shorter values are shared by every
+    # customer of the service and would approve all of them.
+    foreach ($identity in @($manifest.runtime.publisher_identities)) {
+        if ([string]$identity.root -notmatch '^[A-Fa-f0-9]{40}$' -or
+            [string]$identity.eku -notmatch '^1\.3\.6\.1\.4\.1\.311\.97(?:\.\d+){4}$') {
+            throw 'Release metadata names a malformed publisher identity.'
+        }
     }
     if ((@($manifest.script_signer_thumbprints).Count -eq 0) -ne $unsignedPreview -or
         ($unsignedPreview -and $manifest.channel -cne 'preview')) {
@@ -271,9 +338,9 @@ try {
     }
     $stage = 'approved Python resolution'
     $managedRuntime = $null
-    if ($PythonPath) { $python = Get-ApprovedPython $PythonPath @($manifest.runtime.publisher_thumbprints) -Required }
+    if ($PythonPath) { $python = Get-ApprovedPython $PythonPath $manifest.runtime -Required }
     elseif ($PrivateRuntime) { $python = $null }
-    else { $python = Find-ApprovedPython @($manifest.runtime.publisher_thumbprints) }
+    else { $python = Find-ApprovedPython $manifest.runtime }
     if (-not $python) {
         if ($NoRuntimeDownload) { throw "No approved CPython $pythonSeries x64 is available. Use your approved Python deployment or specify -PythonPath." }
         Write-Host 'No compatible approved Python found. Preparing the pinned application-private Python runtime.'
@@ -287,8 +354,8 @@ try {
         Assert-Asset $python $manifest.runtime.python_sha256
         $nativeFiles = @(Get-ChildItem -LiteralPath $managedRuntime -Recurse -File | Where-Object { $_.Extension -in @('.exe', '.dll', '.pyd') })
         if ($nativeFiles.Count -eq 0) { throw 'The Python archive contains no native runtime files.' }
-        foreach ($file in $nativeFiles) { Assert-Signature $file.FullName @($manifest.runtime.publisher_thumbprints) }
-        $python = Get-ApprovedPython $python @($manifest.runtime.publisher_thumbprints) -Required
+        foreach ($file in $nativeFiles) { Assert-Publisher $file.FullName $manifest.runtime }
+        $python = Get-ApprovedPython $python $manifest.runtime -Required
     } else { Write-Host "Using approved Python: $python" }
     $stage = 'application deployment'
     $deployArguments = @('-I', '-X', 'utf8', (Join-Path $package 'compose/runtime_entry.py'), '--dependencies', $dependencies,
