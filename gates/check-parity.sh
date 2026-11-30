@@ -875,6 +875,17 @@ if [ -f gates/check-model-currency.py ]; then
     python3 gates/check-model-currency.py --self-test
 fi
 
+# The private Pythons the install commands download. STRUCTURE blocks here: both pins parse
+# and name one series. CURRENCY needs upstream, so it runs only from
+# .github/workflows/python-pins.yml on a schedule, where a newer fix of a pinned series fails
+# as a notification instead of a commit that could not have prevented it.
+if [ -f packages/check-python-pins.py ]; then
+  leg "FAIL: private Python pin structure (run packages/check-python-pins.py)" \
+    python3 packages/check-python-pins.py
+  leg -q "FAIL: python-pins self-test (packages/check-python-pins.py --self-test)" \
+    python3 packages/check-python-pins.py --self-test
+fi
+
 # The declared Python floor, judged by a real interpreter of that floor. Shipped
 # launch/agent-launch.py has needed 3.12 since 47ec804 while every document said 3.11+,
 # and ast.parse(feature_version=(3, 11)) accepts the PEP 701 f-strings that made the

@@ -1,0 +1,25 @@
+name: Private Python pins
+# The install commands download a pinned CPython onto machines without a usable one
+# (packages/posix/python-runtime.json, packages/windows/python-runtime.json), and those
+# copies never update themselves. This run fails when upstream has a newer fix of the
+# pinned series or the series has reached end of life, so the failure notice is the
+# reminder to move the pins. The structure half also runs in the commit hook.
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  currency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Controls
+        run: python packages/check-python-pins.py --self-test
+      - name: Pins against upstream releases
+        run: python packages/check-python-pins.py --online

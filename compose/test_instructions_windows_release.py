@@ -107,7 +107,7 @@ class WindowsReleaseCommandTests(unittest.TestCase):
         final_digest = hashlib.sha256(self.bootstrap + b"# signature fixture\r\n").hexdigest()
         notes = builder.release_notes(
             "stable", "1.2.3", "source-commit", self.base,
-            {"install.ps1": final_digest}, {"version": "3.13.15"}, (self.signer,),
+            {"install.ps1": final_digest}, {"version": "3.14.10"}, (self.signer,),
         )
         command = notes.split("```powershell\n", 1)[1].split("\n```", 1)[0]
         self.assertIn("-ine '" + final_digest + "'", command)
@@ -115,10 +115,34 @@ class WindowsReleaseCommandTests(unittest.TestCase):
         self.assertIn(self.signer, command)
         self.assertNotIn("before executing anything", notes)
 
+    def test_the_windows_python_series_has_one_home_the_pin(self):
+        # The dependency ABI, the bootstrap's approved-Python check and the release notes all
+        # follow packages/windows/python-runtime.json; a series written anywhere else would
+        # let a pin move while the bootstrap still demanded the old interpreter.
+        root = BUILDER_PATH.parents[2]
+        import json as _json
+        pin = _json.loads((root / "packages/windows/python-runtime.json").read_text())
+        series = builder.python_series(pin)
+        self.assertEqual(series, tuple(int(x) for x in pin["version"].split(".")[:2]))
+        template = (root / "packages/windows/script-install.ps1").read_text(encoding="utf-8-sig")
+        source = BUILDER_PATH.read_text(encoding="utf-8")
+        placeholders = set(re.findall(r"__AGENT_BIOS_[A-Z0-9_]+__", template))
+        self.assertIn("__AGENT_BIOS_PYTHON_SERIES__", placeholders)
+        for name in placeholders:
+            self.assertIn(".replace('" + name + "'", source, name + " is never filled by the builder")
+        self.assertIsNone(re.search(r"\b3\.1\d\b|-ne 1\d\b", template),
+                          "the bootstrap names a CPython series instead of reading the pinned one")
+        notes = builder.release_notes("preview", "1.2.3", "c", self.base, {"install.ps1": self.digest},
+                                      {"version": "3.99.1"})
+        self.assertIn("approved CPython 3.99 x64", notes)
+        for bad in ({"version": "3.14"}, {"version": "2.7.18"}, {}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                builder.python_series(bad)
+
     def test_preview_notes_disclose_the_source_of_initial_trust(self):
         notes = builder.release_notes(
             "preview", "1.2.3", "source-commit", self.base,
-            {"install.ps1": self.digest}, {"version": "3.13.15"},
+            {"install.ps1": self.digest}, {"version": "3.14.10"},
         )
         self.assertIn("Trust in this initial pin comes from the release page and command", notes)
         self.assertIn("**This preview is unsigned.**", notes)
@@ -356,6 +380,161 @@ class WindowsInstallSiteTests(unittest.TestCase):
                           lambda u: site.first_stage(self.config(), self.repository, u)):
                 with self.subTest(url=url, build=build), self.assertRaises(ValueError):
                     build(url)
+
+
+FOLLOW_SPEC = importlib.util.spec_from_file_location(
+    "windows_follow_npm", BUILDER_PATH.with_name("follow-npm-release.py"))
+follow = importlib.util.module_from_spec(FOLLOW_SPEC)
+FOLLOW_SPEC.loader.exec_module(follow)
+
+
+class WindowsFollowsNpmTests(unittest.TestCase):
+    """Which Windows release the fixed address serves once it follows npm, and what the
+    scheduled follower does about a version without one."""
+    repository = "https://github.com/example/agent-bios"
+    assets = ["install.ps1", "checksums.json", "release.json", "application.zip", "runtime.zip"]
+
+    def release(self, tag, assets=None, draft=False):
+        return {"tag_name": tag, "draft": draft, "assets": self.assets if assets is None else assets}
+
+    def test_the_checked_in_config_follows_npm(self):
+        config = __import__("json").loads((BUILDER_PATH.parent / "install-site.json").read_text())
+        self.assertEqual("follow", site.validate_config(config, self.repository))
+
+    def test_the_newest_qualified_release_of_npm_latest_is_chosen_stable_first(self):
+        releases = [self.release(t) for t in ("windows-script-v1.2.0-preview.1", "windows-script-v1.2.0-preview.3",
+                                              "windows-script-v1.2.0-preview.2", "windows-script-v1.1.9")]
+        qualified = {r["tag_name"] for r in releases}
+        self.assertEqual("windows-script-v1.2.0-preview.3", site.choose_release("1.2.0", releases, qualified)[0])
+        stable = releases + [self.release("windows-script-v1.2.0")]
+        self.assertEqual("windows-script-v1.2.0",
+                         site.choose_release("1.2.0", stable, qualified | {"windows-script-v1.2.0"})[0])
+
+    def test_a_release_without_a_successful_run_or_its_assets_is_not_served(self):
+        releases = [self.release("windows-script-v1.2.0-preview.2"),
+                    self.release("windows-script-v1.2.0-preview.3", assets=["install.ps1", "release.json"]),
+                    self.release("windows-script-v1.2.0-preview.4", draft=True),
+                    self.release("windows-script-v1.2.0-preview.1")]
+        qualified = {"windows-script-v1.2.0-preview.1", "windows-script-v1.2.0-preview.3",
+                     "windows-script-v1.2.0-preview.4"}
+        self.assertEqual("windows-script-v1.2.0-preview.1", site.choose_release("1.2.0", releases, qualified)[0])
+
+    def test_until_npm_latest_has_one_the_newest_older_release_is_served_and_a_newer_never(self):
+        releases = [self.release("windows-script-v1.1.0-preview.2"), self.release("windows-script-v1.3.0-preview.1")]
+        tag, reason = site.choose_release("1.2.0", releases, {r["tag_name"] for r in releases})
+        self.assertEqual("windows-script-v1.1.0-preview.2", tag)
+        self.assertIn("no qualified Windows release yet", reason)
+        with self.assertRaises(ValueError):
+            site.choose_release("1.0.0", releases, {r["tag_name"] for r in releases})
+        with self.assertRaises(ValueError):
+            site.choose_release("latest", releases, set())
+
+    def test_follow_resolves_to_the_release_checksum_and_refuses_a_mismatched_manifest(self):
+        import json as _json
+        tag = "windows-script-v1.2.0-preview.1"
+        state = ([self.release(tag)], {tag})
+        files = {"checksums.json": _json.dumps({"install.ps1": "b" * 64}).encode(),
+                 "release.json": _json.dumps({"version": "1.2.0"}).encode()}
+        fetch = lambda url: files[url.rsplit("/", 1)[1]]
+        resolved, why = site.resolve(site.FOLLOW, self.repository, state=state, npm_version="1.2.0", fetch=fetch, served=None)
+        self.assertEqual({"tag": tag, "bootstrap_sha256": "b" * 64}, resolved)
+        self.assertEqual(("follow", "1.2.0"), (why["mode"], why["npm_latest"]))
+        files["release.json"] = _json.dumps({"version": "1.2.1"}).encode()
+        with self.assertRaisesRegex(ValueError, "release.json"):
+            site.resolve(site.FOLLOW, self.repository, state=state, npm_version="1.2.0", fetch=fetch, served=None)
+        hold = {"tag": tag, "bootstrap_sha256": "c" * 64}
+        self.assertEqual((hold, {"mode": "hold"}), site.resolve(hold, self.repository))
+        for bad in ({"follow": "latest"}, {**hold, "follow": "npm-latest"}, {"tag": tag}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                site.validate_config(bad, self.repository)
+
+    def test_a_run_qualifies_only_the_tag_it_ran_on_at_that_tags_commit(self):
+        tag, sha = "windows-script-v1.2.0-preview.1", "a" * 40
+        commits = {tag: sha}
+        run = {"head_branch": tag, "head_sha": sha, "event": "push", "conclusion": "success"}
+        self.assertEqual({tag}, site.qualified_tags([run], commits))
+        self.assertEqual({tag}, site.qualified_tags([{**run, "event": "workflow_dispatch"}], commits))
+        for name, bad in (("a branch named like the tag, at another commit", {**run, "head_sha": "b" * 40,
+                                                                               "event": "workflow_dispatch"}),
+                          ("a run that failed", {**run, "conclusion": "failure"}),
+                          ("another trigger", {**run, "event": "schedule"}),
+                          ("a name no tag carries", {**run, "head_branch": "windows-script-v1.2.0-preview.9"})):
+            with self.subTest(name):
+                self.assertEqual(set(), site.qualified_tags([bad], commits))
+
+    def test_following_never_moves_the_site_back_without_a_hold(self):
+        new, old = "windows-script-v1.2.0-preview.1", "windows-script-v1.3.0-preview.1"
+        state = ([self.release(new)], {new})
+        files = {"checksums.json": b'{"install.ps1": "' + b"b" * 64 + b'"}', "release.json": b'{"version": "1.2.0"}'}
+        fetch = lambda url: files[url.rsplit("/", 1)[1]]
+        with self.assertRaisesRegex(ValueError, "move the site back from " + old):
+            site.resolve(site.FOLLOW, self.repository, state=state, npm_version="1.2.0", fetch=fetch, served=old)
+        self.assertEqual(new, site.resolve(site.FOLLOW, self.repository, state=state, npm_version="1.2.0",
+                                           fetch=fetch, served="windows-script-v1.1.0-preview.4")[0]["tag"])
+        action, subject = follow.decide("1.2.0", [self.release(new)], {new}, [new], set(), old)
+        self.assertEqual("attention", action)
+        self.assertIn("hold", subject)
+        stable, preview = "windows-script-v1.2.0", "windows-script-v1.2.0-preview.3"
+        with self.assertRaises(ValueError):
+            site.refuse_moving_back(preview, stable)
+
+    def test_published_commands_need_no_github_access_only_the_first_stage_digest_does(self):
+        # The qualification harnesses ask for the commands and the site from a job with no
+        # GitHub token; only the first-stage digest depends on which release is served.
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "python3").symlink_to(sys.executable)
+            env = {"PATH": tmp, "HOME": tmp}
+            tool = BUILDER_PATH.with_name("publish-install-command.py")
+            for platform in ("windows", "windows-cmd", "posix", "site", "posix-bootstrap-sha256"):
+                with self.subTest(platform=platform):
+                    done = subprocess.run([sys.executable, str(tool), "--platform", platform],
+                                          capture_output=True, text=True, env=env, timeout=60)
+                    self.assertEqual(0, done.returncode, done.stderr)
+                    self.assertTrue(done.stdout.strip())
+            done = subprocess.run([sys.executable, str(tool), "--platform", "first-stage-sha256"],
+                                  capture_output=True, text=True, env=env, timeout=60)
+            self.assertNotEqual(0, done.returncode, "a follow config resolved without GitHub")
+
+    def test_the_follower_serves_waits_reports_or_releases_and_never_retries(self):
+        v = "1.2.0"
+        p1, p2 = f"windows-script-v{v}-preview.1", f"windows-script-v{v}-preview.2"
+        old = "windows-script-v1.1.0-preview.1"
+        releases = [self.release(old), self.release(p1)]
+        self.assertEqual(("current", p1), follow.decide(v, releases, {old, p1}, [p1], set(), p1))
+        self.assertEqual(("serve", p1), follow.decide(v, releases, {old, p1}, [p1], set(), old))
+        self.assertEqual(("serve", p2), follow.decide(v, releases + [self.release(p2)], {old, p1, p2},
+                                                      [p1, p2], set(), p1))
+        self.assertEqual(("wait", p1), follow.decide(v, [self.release(old)], {old}, [p1], {p1}, old))
+        action, subject = follow.decide(v, [self.release(old), self.release(p1)], {old}, [p1], set(), old)
+        self.assertEqual("attention", action)
+        self.assertIn(p1, subject)
+        self.assertEqual(("release", p1), follow.decide(v, [self.release(old)], {old}, [], set(), old))
+        self.assertEqual(("release", p1), follow.decide(v, [], set(), [], set(), None))
+
+    def test_the_provenance_commit_is_read_only_from_a_tarball_npm_would_accept(self):
+        import base64, io, json as _json, tarfile
+        def tarball(package, provenance):
+            buffer = io.BytesIO()
+            with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+                for name, value in (("package/package.json", package), ("package/provenance.json", provenance)):
+                    data = _json.dumps(value).encode()
+                    info = tarfile.TarInfo(name)
+                    info.size = len(data)
+                    archive.addfile(info, io.BytesIO(data))
+            return buffer.getvalue()
+        def document(data, version="1.2.0"):
+            sri = "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()
+            return {"version": version, "dist": {"tarball": "https://registry.invalid/t.tgz", "integrity": sri}}
+        good = tarball({"version": "1.2.0"}, {"commit": "a" * 40, "dirty": False})
+        self.assertEqual("a" * 40, follow.provenance_commit(document(good), lambda url: good))
+        tampered = document(good)
+        with self.assertRaisesRegex(ValueError, "SHA-512"):
+            follow.provenance_commit(tampered, lambda url: good + b"x")
+        dirty = tarball({"version": "1.2.0"}, {"commit": "a" * 40, "dirty": True})
+        with self.assertRaisesRegex(ValueError, "clean"):
+            follow.provenance_commit(document(dirty), lambda url: dirty)
+        with self.assertRaisesRegex(ValueError, "another version"):
+            follow.provenance_commit(document(good, "1.2.1"), lambda url: good)
 
 
 class PosixRegistry:

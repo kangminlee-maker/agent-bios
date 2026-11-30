@@ -35,7 +35,7 @@ The repository's GitHub Pages installation page also provides a short command at
 a fixed address: `irm <address>/install.ps1 | iex` in PowerShell, or the same
 program behind `powershell -c` from the Command Prompt and the Run box. The address
 serves a generated first stage, not the release bootstrap. Evaluated as text, the
-first stage is not subject to the execution policy. It downloads the promoted
+first stage is not subject to the execution policy. It downloads the served
 release's bootstrap from its immutable release asset, refuses it unless its SHA-256
 matches the value pinned inside, relaxes the execution policy for the current
 PowerShell process only, and invokes the checked file in that session, so the
@@ -48,8 +48,11 @@ the command, which saves the address's script and invokes it with that flag, run
 the same first stage.
 
 This convenience command trusts the HTTPS site for the first stage; it does not
-check that script's hash before execution. The fixed address serves an explicitly
-promoted release, so publishing another release does not silently change it.
+check that script's hash before execution. The fixed address follows the npm
+registry's latest version: it serves that version's Windows script release once
+the release has passed its qualification and post-publication checks, and the
+previous release until then. A release that has not passed is never served, and
+the served tag is listed in the page's `bootstrap.json`.
 Endpoint-protection products can treat evaluating downloaded text as suspicious.
 On a managed machine that refuses it, use the release page's command, which saves
 the bootstrap and checks it before invoking the file.
@@ -80,8 +83,9 @@ policy imposed by a domain still refuses: the invocation's own error names it.
 
 After caller-side verification, the bootstrap verifies the pinned release manifest
 and dependent archives before running downloaded application or runtime code. It reuses an approved
-CPython 3.13 x64 installation found on the machine, or provisions the pinned
-official embeddable runtime into an application-private folder. Neither an
+CPython 3.14 x64 installation found on the machine, or provisions the pinned
+official embeddable runtime into an application-private folder. An installed Python
+of another series is not reused, because the bundled dependencies are built for one. Neither an
 existing Python nor its packages are modified. The bootstrap adds the command
 directory to the current PowerShell session, so `agent-bios` and `agent-launch`
 work without reopening the terminal; other open terminals are unaffected.

@@ -1,4 +1,3 @@
 {
-  "tag": "windows-script-v0.21.0-preview.1",
-  "bootstrap_sha256": "36c4634ac731365227f92b76ff78ea58f954a60cd1d27ff024095525d461c64d"
+  "follow": "npm-latest"
 }

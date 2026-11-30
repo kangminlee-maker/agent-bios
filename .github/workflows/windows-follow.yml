@@ -1,0 +1,40 @@
+name: Windows follows npm
+# An npm publication makes no Windows release. This keeps the fixed Windows install
+# address on the registry's latest version: it tags the commit the npm package names in
+# its provenance.json, runs the Windows script release on that tag, and redeploys the
+# install site once the run succeeds (packages/windows/follow-npm-release.py). A version
+# whose Windows tag exists without a successful run is reported, never retried.
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Print the decision without tagging, releasing or deploying'
+        type: boolean
+        default: false
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: windows-follow
+  cancel-in-progress: false
+jobs:
+  follow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Follow the npm registry's latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = true ]; then
+            python packages/windows/follow-npm-release.py --dry-run
+          else
+            python packages/windows/follow-npm-release.py
+          fi
