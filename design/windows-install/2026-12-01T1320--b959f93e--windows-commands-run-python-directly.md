@@ -117,8 +117,9 @@ it is needed.
   refuse it. Revocation is not checked and nothing is retrieved: chain building uses
   Windows' cache, which installation's own chain build populated. `approves` restates
   Assert-Publisher's rule.
-- On the runner, a file with bytes appended after its signature reads NotSigned in both
-  readers' verdict paths, not HashMismatch, and is refused.
+- On the runner, a file with bytes appended after its signature reads as NotSigned with
+  no signer of its own in both readers, not as HashMismatch, and is refused. The readers
+  agreed on 37 files, 34 approved (run 46626539188).
 - Two readers of one rule is the accepted cost. The Windows smoke compares both readers
   field by field on real files and fails on any disagreement: `signer_agreement`. The
   unit tests pin the rule's comparisons on both sides.
