@@ -28,9 +28,17 @@ refuses a mismatch. The deployment's `build` job resolves this once and hands th
 resulting tag and digest to every later job, so the jobs that qualify, serve and verify
 judge the same release. `bootstrap.json` records it under `windows_resolution`.
 
-**An npm release reaches Windows without a step here.** `.github/workflows/windows-follow.yml`
-runs every 30 minutes (and by hand, with a dry-run option) through
-`packages/windows/follow-npm-release.py`:
+**An npm release reaches Windows through `.github/workflows/windows-follow.yml`.** It is
+scheduled every 30 minutes, but GitHub runs scheduled workflows best-effort: on
+2026-11-30 it fired twice in a day. So after `npm publish`, run it once by hand, and
+rely on the schedule only as the fallback for a missed run:
+
+```bash
+gh workflow run windows-follow.yml -R kangminlee-maker/agent-bios --ref main -f dry_run=true   # the decision only
+gh workflow run windows-follow.yml -R kangminlee-maker/agent-bios --ref main
+```
+
+It runs `packages/windows/follow-npm-release.py`:
 
 1. When npm's latest version has no `windows-script-v<version>-preview.<n>` tag, it reads
    the commit the published tarball names in `provenance.json` (after npm's SHA-512

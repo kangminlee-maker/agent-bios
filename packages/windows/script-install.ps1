@@ -325,11 +325,6 @@ try {
     if (@(Get-ChildItem -LiteralPath $source -Filter '*.exe' -Recurse -File).Count -ne 0) {
         throw 'The script application archive must not contain custom executable launchers.'
     }
-    if (-not $unsignedPreview) {
-        foreach ($command in @('agent-bios.ps1', 'agent-launch.ps1')) {
-            Assert-Signature (Join-Path $source "commands/$command") @($manifest.script_signer_thumbprints)
-        }
-    }
     $package = Join-Path $source 'package'
     $dependencies = Join-Path $source 'dependencies'
     $packageMetadata = Get-Content -LiteralPath (Join-Path $package 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -369,20 +364,17 @@ try {
     $ErrorActionPreference = 'Stop'
     if ($LASTEXITCODE -ne 0) { throw "Application deployment failed (exit $LASTEXITCODE)." }
     $deployment = ($deploymentOutput -join "`n") | ConvertFrom-Json
-    $commandPath = Join-Path ([string]$deployment.commands_root) 'agent-bios.ps1'
-    if (-not (Test-Path -LiteralPath $commandPath -PathType Leaf)) { throw 'Deployment did not return an installed command path.' }
-    if (-not $unsignedPreview) { Assert-Signature $commandPath @($manifest.script_signer_thumbprints) }
     $stage = 'current PowerShell command registration'
-    $commandsRoot = [IO.Path]::GetFullPath([string]$deployment.commands_root).TrimEnd('\')
-    $present = @($env:Path -split ';' | Where-Object { $_.TrimEnd('\') -ieq $commandsRoot }).Count -gt 0
-    if (-not $present) { $env:Path = $commandsRoot + ';' + $env:Path }
-    # The deployment also installs a cmd shim so callers outside PowerShell can reach
-    # the command. PATHEXT decides which of the two this session resolves first, and
-    # either is ours: the shim runs the same script. Only a third file is a shadow.
-    $ourCommands = @($commandPath, (Join-Path $commandsRoot 'agent-bios.cmd'))
+    # The installed commands are cmd files that run the bound Python directly, so neither
+    # this window nor a new one needs any execution policy to run them.
+    $pathRoot = [IO.Path]::GetFullPath([string]$deployment.path_root).TrimEnd('\')
+    $commandPath = Join-Path $pathRoot 'agent-bios.cmd'
+    if (-not (Test-Path -LiteralPath $commandPath -PathType Leaf)) { throw 'Deployment did not return an installed command path.' }
+    $present = @($env:Path -split ';' | Where-Object { $_.TrimEnd('\') -ieq $pathRoot }).Count -gt 0
+    if (-not $present) { $env:Path = $pathRoot + ';' + $env:Path }
     $resolved = Get-Command agent-bios -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($null -eq $resolved -or $resolved.CommandType -notin @('ExternalScript', 'Application') -or
-        -not @($ourCommands | Where-Object { [string]::Equals($_, $resolved.Source, [StringComparison]::OrdinalIgnoreCase) })) {
+    if ($null -eq $resolved -or $resolved.CommandType -ne 'Application' -or
+        -not [string]::Equals($commandPath, $resolved.Source, [StringComparison]::OrdinalIgnoreCase)) {
         Write-Warning "Another command shadows agent-bios. It was preserved. Use: & '$($commandPath.Replace("'", "''"))'"
     }
     Write-Host "Application deployed: $($deployment.root)"

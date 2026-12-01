@@ -299,12 +299,12 @@
         {
           "override": "AGENT_BIOS_STATE_DIR",
           "class": "install_roots",
-          "derived_at_line": 387
+          "derived_at_line": 469
         },
         {
           "override": "HOME",
           "class": "personal_layers",
-          "derived_at_line": 386
+          "derived_at_line": 468
         }
       ],
       "$comment": "Writes the Windows shortcut and its state under the state root; on this platform no apply reaches it, but the pair is real and classified rather than excused.",

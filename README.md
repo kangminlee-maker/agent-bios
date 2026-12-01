@@ -58,7 +58,9 @@ It does not train the model or guarantee that the model follows every instructio
 A Windows x64 installer with a bundled Python runtime is built by the Windows
 workflow. It provides `agent-bios.exe` and `agent-launch.exe` without npm or WSL.
 The same workflow also qualifies a script distribution that uses an approved or
-provisioned CPython 3.14 with signed PowerShell commands and no custom EXE.
+provisioned CPython 3.14 with no custom EXE: a signed PowerShell bootstrap installs it, and
+the installed commands are cmd files that run that Python, so no execution policy applies
+to them.
 Each Windows script release page carries the one-line PowerShell command for
 that release. The fixed address below follows the npm registry's latest version:
 once a new release's Windows build has passed its checks, the address installs it,

@@ -134,8 +134,8 @@ def main():
             raise RuntimeError('test signing identities cannot build stable assets')
     out=args.output.resolve()
     if out.exists(): shutil.rmtree(out)
-    staged=out/'staged';package=staged/'package';deps=staged/'dependencies';commands=staged/'commands'
-    package.mkdir(parents=True);deps.mkdir();commands.mkdir()
+    staged=out/'staged';package=staged/'package';deps=staged/'dependencies'
+    package.mkdir(parents=True);deps.mkdir()
     meta=json.loads((ROOT/'package.json').read_text(encoding='utf-8'))
     for name in [*meta['files'],'package.json','LICENSE']:
         # A `!pattern` entry is npm's bytecode exclusion, not a path; the installer skips it the
@@ -149,9 +149,8 @@ def main():
     # application imports these packages and never runs their commands.
     for launchers in (deps/'bin',deps/'Scripts'):
         if launchers.is_dir():shutil.rmtree(launchers)
-    for source in (ROOT/'packages/windows/commands').glob('*.ps1'):
-        target=commands/source.name;shutil.copy2(source,target)
-        if signed:sign(target,args.signer_thumbprint,args.timestamp_server)
+    # The installed commands are cmd files the deployment writes (compose/windows_deploy.py):
+    # they run the bound Python directly, so the bundle carries no command script to sign.
     # Application payload must carry no custom or interpreter EXE.
     if list(staged.rglob('*.exe')):raise RuntimeError('unexpected executable in script application archive')
     appzip=out/'application.zip';archive(staged,appzip)
@@ -233,7 +232,8 @@ def release_notes(channel,version,commit,command_base,checksums,runtime,signer_t
                 'this source; the stable channel will be signed and needs no flag. Hashes pinned inside the',
                 'script still guard the manifest, the application archive and the runtime archive.','']
     else:
-        lines+=['The bootstrap and the installed commands are Authenticode-signed. Before invoking the bootstrap,',
+        lines+=['The bootstrap is Authenticode-signed; the installed commands are cmd files that run the bound',
+                'Python directly, so no PowerShell script runs after installation. Before invoking the bootstrap,',
                 'the command also requires a valid signature from the pinned release signing identity.',
                 'The bootstrap then verifies the pinned manifest and asset hashes before running the application.','']
     lines+=['## Verify','','| File | SHA256 |','|---|---|']

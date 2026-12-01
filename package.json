@@ -119,6 +119,7 @@
     "compose/host_platform.py",
     "compose/runtime_entry.py",
     "compose/windows_deploy.py",
+    "compose/windows_command.py",
     "!**/__pycache__",
     "!**/__pycache__/**",
     "!**/*.pyc",
