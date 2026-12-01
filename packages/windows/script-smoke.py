@@ -709,8 +709,11 @@ class Driver:
         python.write_bytes(good)
         removed = run("uninstall")
         assert removed.returncode == 0, removed.stderr[-2000:]
+        # The verdict only: the path holds this runner's non-ASCII folder names, and the report
+        # is printed to a console in the system code page.
+        verdict = refused.stderr[refused.stderr.find("(") + 1:refused.stderr.find(")")]
         self.checked("a changed Python whose own signature fails is refused and left unlinked",
-                     message=refused.stderr.strip().splitlines()[-1][:200])
+                     verdict=verdict.encode("ascii", "backslashreplace").decode("ascii"))
 
     def catalog(self, shell: Path) -> None:
         """A machine whose installed catalog lists the runtime's Visual C++ DLLs.
