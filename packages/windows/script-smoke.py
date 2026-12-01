@@ -589,6 +589,8 @@ class Driver:
         """
         spec = importlib.util.spec_from_file_location("windows_signer_under_test", SOURCE / "compose/windows_signer.py")
         reader = importlib.util.module_from_spec(spec)
+        # A dataclass looks its module up by name, as an ordinary import would have left it.
+        sys.modules[spec.name] = reader
         spec.loader.exec_module(reader)
         spec = importlib.util.spec_from_file_location("windows_release_builder", SOURCE / "packages/windows/build-script-bundle.py")
         builder = importlib.util.module_from_spec(spec)
