@@ -110,11 +110,15 @@ it is needed.
   private runtime. It requires CPython of the series, 64-bit x64, from the running
   interpreter. It applies `windows_signer.assert_publisher` to the file and runs the
   application probe on it, then writes only the new digest.
-- `compose/windows_signer.py` reads the file's own Authenticode signer. It uses
-  WinVerifyTrust for the embedded signature only, then CryptQueryObject,
-  CertGetCertificateChain and CertGetEnhancedKeyUsage. Revocation is not checked and
-  nothing is retrieved: chain building uses Windows' cache, which installation's own
-  chain build populated. `approves` restates Assert-Publisher's rule.
+- `compose/windows_signer.py` reads the file's own Authenticode signer with
+  CryptQueryObject, CertGetCertificateChain and CertGetEnhancedKeyUsage. The status comes
+  from WinVerifyTrust, which, like Get-AuthenticodeSignature, may answer from a catalog:
+  on the runner `kernel32.dll` reads Valid with no signer of its own, and both readers
+  refuse it. Revocation is not checked and nothing is retrieved: chain building uses
+  Windows' cache, which installation's own chain build populated. `approves` restates
+  Assert-Publisher's rule.
+- On the runner, a file with bytes appended after its signature reads NotSigned in both
+  readers' verdict paths, not HashMismatch, and is refused.
 - Two readers of one rule is the accepted cost. The Windows smoke compares both readers
   field by field on real files and fails on any disagreement: `signer_agreement`. The
   unit tests pin the rule's comparisons on both sides.

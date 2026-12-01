@@ -7,9 +7,12 @@ bound Python, so no PowerShell runs after installation (D-20261201-edd752). This
 second reader of one rule. The Windows smoke holds both readers to the same verdict on real
 files, and Windows only, because the reader is the operating system's.
 
-Only the file's own signature counts. Windows may answer for a file from an installed
-catalog that another machine does not have (2026-11-30). Nothing here retrieves anything
-over the network: revocation is not checked and chain building uses what Windows has cached.
+The signer is read from the file's own signature only: Windows may answer for a file from
+an installed catalog that another machine does not have (2026-11-30). The status is
+WinVerifyTrust's, which, like Get-AuthenticodeSignature's, may come from such a catalog
+(kernel32.dll reads Valid with no signer of its own); approval needs both, as in the
+bootstrap. Nothing here retrieves anything over the network: revocation is not checked
+and chain building uses what Windows has cached.
 """
 from __future__ import annotations
 
@@ -21,7 +24,7 @@ from typing import Any
 
 @dataclass(frozen=True)
 class Signer:
-    status: str                      # the file's own signature: Valid, NotSigned, HashMismatch, ...
+    status: str                      # WinVerifyTrust's verdict: Valid, NotSigned, HashMismatch, ...
     thumbprint: str | None = None    # SHA-1 of the signing certificate, upper-case hex
     subject: str | None = None
     root: str | None = None          # thumbprint of the self-signed root the chain reaches
@@ -178,7 +181,7 @@ def _api():
 
 
 def _status(wintrust, path: Path) -> str:
-    """The file's own signature, as WinVerifyTrust judges it, without a catalog or the network."""
+    """WinVerifyTrust's verdict on the file, without the network."""
     info = _FileInfo(ctypes.sizeof(_FileInfo), str(path), None, None)
     data = _TrustData(cbStruct=ctypes.sizeof(_TrustData), dwUIChoice=_WTD_UI_NONE,
                       fdwRevocationChecks=_WTD_REVOKE_NONE, dwUnionChoice=_WTD_CHOICE_FILE,

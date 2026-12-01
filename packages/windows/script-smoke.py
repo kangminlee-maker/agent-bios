@@ -638,7 +638,11 @@ class Driver:
         # Both outcomes occur, so agreement is not two readers refusing everything.
         assert verdicts[scope / "runtime/python.exe"] == (True, "Valid"), verdicts
         assert verdicts[self.existing_python][0] is True, verdicts
-        assert verdicts[tampered] == (False, "HashMismatch"), verdicts
+        # Windows calls the file with appended bytes NotSigned, not HashMismatch (run 46622414143);
+        # what matters is that its signature check fails while its signer is still readable.
+        assert verdicts[tampered][0] is False and verdicts[tampered][1] != "Valid", verdicts
+        # kernel32.dll carries no signature of its own: Windows answers Valid from a catalog,
+        # and both readers refuse it because no signer of the file's own exists.
         assert not verdicts[unsigned][0] and not verdicts[files[-3]][0], verdicts
         self.checked("the bootstrap's PowerShell reader and the application's Python reader agree on every file",
                      files=len(files), approved=sum(1 for approved, _ in verdicts.values() if approved))
@@ -693,8 +697,8 @@ class Driver:
         self.checked("an approved Python updated in place is re-approved and re-linked at the next command",
                      before="3.14.9", after="3.14.10")
 
-        # Authenticode covers bytes after the signature, so these make the file's own signature
-        # fail while the file still runs.
+        # Bytes after the signature make Windows' signature check fail (it reports NotSigned)
+        # while the file still runs and its signer is still readable.
         good = python.read_bytes()
         python.write_bytes(good + b"\0" * 16)
         refused = run("--version")
