@@ -66,6 +66,30 @@ print(module.textual_importable())
         self.assertNotEqual(0, result.returncode)
         self.assertIn("unrelated_ui_runtime", result.stderr)
 
+    def test_a_windows_console_without_term_renders_textual(self):
+        # cmd, PowerShell and Windows Terminal set no TERM (2026-12-01: every Windows launch
+        # fell to the numbered prompts). Only an explicit "dumb" declines there; on POSIX a
+        # missing TERM still means no terminal emulator is attached.
+        cases = [({}, "nt", True), ({"TERM": "dumb"}, "nt", False), ({"TERM": "xterm-256color"}, "nt", True),
+                 ({}, "posix", False), ({"TERM": ""}, "posix", False), ({"TERM": "dumb"}, "posix", False),
+                 ({"TERM": "xterm-256color"}, "posix", True)]
+        for environ, platform, expected in cases:
+            with self.subTest(environ=environ, platform=platform):
+                self.assertIs(expected, launcher.terminal_renders_textual(environ, platform))
+        source = (fixtures.SOURCE / "launch/agent-launch.py").read_text(encoding="utf-8")
+        renderer = source.split("    use_textual = (", 1)[1].split("\n    )\n", 1)[0]
+        self.assertIn("terminal_renders_textual()", renderer, "the launch path must ask the same function")
+        self.assertNotIn("TERM", renderer)
+
+    def test_windows_offers_no_zsh_shell_connection(self):
+        # The connection edits a zsh startup file; on Windows it would change nothing a
+        # bare claude does, so the mode menu does not offer it there.
+        lines = (fixtures.SOURCE / "launch/agent-launch.py").read_text(encoding="utf-8").splitlines()
+        offers = [i for i, line in enumerate(lines)
+                  if "mode_options.append(MenuOption(SHELL_CONNECTION_OPTION" in line]
+        self.assertEqual(1, len(offers))
+        self.assertEqual('if os.name != "nt":', lines[offers[0] - 1].strip())
+
 
 class LaunchConsistencyTests(unittest.TestCase):
     setUp = fixtures.InstructionsInstallTests.setUp
