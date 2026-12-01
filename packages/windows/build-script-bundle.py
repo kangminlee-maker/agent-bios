@@ -56,10 +56,46 @@ def sign(path, thumbprint, timestamp_server=None):
     powershell(code)
 
 
+def installer_function(name):
+    """A function of the bootstrap template, so this reads what the bootstrap will read."""
+    text = (ROOT/'packages/windows/script-install.ps1').read_text(encoding='utf-8')
+    start = text.index('function '+name+'(')
+    return text[start:text.index('\n}\n', start)+3]
+
+
 def signature(path):
-    code = "[Console]::OutputEncoding=[Text.UTF8Encoding]::new();$s=Get-AuthenticodeSignature -LiteralPath "+ps_quote(path)+";"
-    code += '@{status=[string]$s.Status;thumbprint=$s.SignerCertificate.Thumbprint;subject=$s.SignerCertificate.Subject}|ConvertTo-Json -Compress'
+    """This machine's verdict on the file, and the signer of the file's own signature: the
+    builder must record what every user's machine reads, not what a catalog here says."""
+    code = "[Console]::OutputEncoding=[Text.UTF8Encoding]::new();"+installer_function('Get-FileSigner')
+    code += "$s=Get-AuthenticodeSignature -LiteralPath "+ps_quote(path)+";$f=Get-FileSigner "+ps_quote(path)+";"
+    code += "if($null -eq $f){@{status=[string]$s.Status}|ConvertTo-Json -Compress}else{"
+    code += "@{status=[string]$s.Status;thumbprint=$f.Thumbprint;subject=$f.Subject;root=$f.Root;usages=@($f.Usages)}|ConvertTo-Json -Compress}"
     return json.loads(powershell(code))
+
+
+def runtime_publishers(runtime, files):
+    """The certificates a release pins for its runtime, and the check that its publisher
+    identities are real: each covers a file of the pinned runtime, and python.exe is one,
+    since an identity is what lets an installed CPython of the series be reused."""
+    identities = runtime.get('publisher_identities') or []
+    thumbprints, covered = set(), {}
+    for path, info in files:
+        if info.get('status') != 'Valid' or not info.get('thumbprint'):
+            raise RuntimeError('unapproved runtime signature: '+str(path)+' '+str(info))
+        match = [i['eku'] for i in identities
+                 if str(info.get('root') or '').upper() == i['root'].upper() and i['eku'] in (info.get('usages') or [])]
+        if match:
+            covered[Path(path).name.lower()] = match
+            continue
+        if not any(name in info.get('subject', '') for name in ['Python Software Foundation', 'Microsoft Corporation']):
+            raise RuntimeError('unapproved runtime signature: '+str(path)+' '+str(info))
+        thumbprints.add(info['thumbprint'].upper())
+    for identity in identities:
+        if not any(identity['eku'] in found for found in covered.values()):
+            raise RuntimeError('publisher identity '+identity['publisher']+' signs no file of the pinned runtime')
+    if 'python.exe' not in covered:
+        raise RuntimeError("the pinned runtime's python.exe is not signed by a pinned publisher identity")
+    return sorted(thumbprints)
 
 
 def archive(source, destination):
@@ -126,16 +162,14 @@ def main():
         raise RuntimeError('official Python runtime differs from pinned descriptor')
     expanded=out/'runtime-inspection';expanded.mkdir()
     with zipfile.ZipFile(runtimezip) as z:z.extractall(expanded)
-    signers=set()
-    for binary in [*expanded.glob('*.exe'),*expanded.glob('*.dll'),*expanded.glob('*.pyd'),Path(sys.executable)]:
-        info=signature(binary)
-        if info['status']!='Valid' or not any(name in info['subject'] for name in ['Python Software Foundation','Microsoft Corporation']):
-            raise RuntimeError('unapproved runtime signature: '+str(binary)+' '+str(info))
-        signers.add(info['thumbprint'])
+    # The bootstrap judges every native file of the runtime by its own signer, as read here.
+    # The build machine's Python is not approved by name; it is reused through an identity.
+    binaries=sorted(p for p in expanded.rglob('*') if p.is_file() and p.suffix.lower() in ('.exe','.dll','.pyd'))
+    signers=runtime_publishers(runtime,[(binary,signature(binary)) for binary in binaries])
     def url(name):return args.public_base_url.rstrip('/')+'/'+name if args.public_base_url else name
     manifest={'schema_version':1,'channel':args.channel,'version':meta['version'],'source_commit':subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
         'platform':'windows-x64','archive':{'url':url('application.zip'),'size':appzip.stat().st_size,'sha256':digest(appzip)},
-        'runtime':{**runtime,'source_url':runtime['url'],'architecture':'x64','url':url('runtime.zip'),'python_sha256':digest(expanded/'python.exe'),'publisher_thumbprints':sorted(signers)},
+        'runtime':{**runtime,'source_url':runtime['url'],'architecture':'x64','url':url('runtime.zip'),'python_sha256':digest(expanded/'python.exe'),'publisher_thumbprints':signers},
         'script_signer_thumbprints':[args.signer_thumbprint.upper()] if signed else []}
     manifestpath=out/'release.json';manifestpath.write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')
     template=(ROOT/'packages/windows/script-install.ps1').read_text(encoding='utf-8')
