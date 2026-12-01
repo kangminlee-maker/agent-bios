@@ -10,7 +10,11 @@ reaches nobody until a pin moves. This is the check that says when.
 STRUCTURE is decidable from the repo alone and BLOCKS (default mode, run from the commit
 hook): each pin parses, names an exact 3.x.y, carries the four POSIX triples or the
 Windows zip of the same version, and both name the same series. The owner chose one
-series for both platforms (2026-11-29); two series would be two upgrade clocks.
+series for both platforms (2026-11-29); two series would be two upgrade clocks. The
+Windows pin also names the publisher identities the bootstrap approves Python files by
+(owner, 2026-12-01): a root thumbprint and a publisher's own identity-validation usage,
+four numbers under 1.3.6.1.4.1.311.97, since the arc's shorter values are shared by every
+customer of Microsoft's identity-verified signing service.
 
 CURRENCY needs the network, so it runs only under `--online`, from the scheduled
 `.github/workflows/python-pins.yml`, where a failure is a notification rather than a
@@ -79,6 +83,20 @@ def structure_problems(posix: dict, windows: dict) -> list[str]:
             problems.append(f"the Windows pin's url is not the official {windows['version']} embeddable zip")
         if not re.fullmatch(r"[0-9a-f]{64}", str(windows.get("sha256", ""))) or not isinstance(windows.get("size"), int):
             problems.append("the Windows pin lacks a size and SHA-256")
+        identities = windows.get("publisher_identities")
+        if not isinstance(identities, list) or not identities:
+            problems.append("the Windows pin names no publisher identity, so no installed CPython of the series "
+                            "can be approved")
+        for identity in identities if isinstance(identities, list) else []:
+            name = str(identity.get("publisher", "")).strip() if isinstance(identity, dict) else ""
+            if not name:
+                problems.append("a Windows publisher identity names no publisher")
+                continue
+            if not re.fullmatch(r"[0-9A-F]{40}", str(identity.get("root", ""))):
+                problems.append(f"the {name} identity's root is not an uppercase SHA-1 thumbprint")
+            if not re.fullmatch(r"1\.3\.6\.1\.4\.1\.311\.97(?:\.\d+){4}", str(identity.get("eku", ""))):
+                problems.append(f"the {name} identity's eku is not a publisher's own identity-validation usage "
+                                "(four numbers under 1.3.6.1.4.1.311.97)")
     if pv and wv and pv[:2] != wv[:2]:
         problems.append(f"the POSIX pin is CPython {series_text(pv)} and the Windows pin {series_text(wv)}; "
                         "both platforms follow one series")
@@ -168,9 +186,20 @@ def self_test() -> int:
     posix = {"version": "3.14.10", "build": "20261124", "flavor": "install_only_stripped",
              "assets": {t: {"name": f"cpython-3.14.10+20261124-{t}-install_only_stripped.tar.gz",
                             "size": 1, "sha256": sha} for t in TRIPLES}}
-    windows = {"version": "3.14.10", "size": 1, "sha256": sha,
+    psf = {"publisher": "Python Software Foundation", "root": "F" * 40,
+           "eku": "1.3.6.1.4.1.311.97.608394634.79987812.305991749.578777327"}
+    windows = {"version": "3.14.10", "size": 1, "sha256": sha, "publisher_identities": [psf],
                "url": "https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip"}
     control("a well-formed pair has no structure problem", structure_problems(posix, windows) == [])
+    unnamed = {k: v for k, v in windows.items() if k != "publisher_identities"}
+    control("a Windows pin without a publisher identity is refused",
+            any("no publisher identity" in p for p in structure_problems(posix, unnamed)))
+    shared = {**windows, "publisher_identities": [{**psf, "eku": "1.3.6.1.4.1.311.97.1.0"}]}
+    control("the signing service's shared usage is refused as an identity",
+            any("identity-validation usage" in p for p in structure_problems(posix, shared)))
+    lower = {**windows, "publisher_identities": [{**psf, "root": "f" * 40}]}
+    control("a root that is not an uppercase thumbprint is refused",
+            any("root" in p for p in structure_problems(posix, lower)))
     other = {**windows, "version": "3.13.15", "url": windows["url"].replace("3.14.10", "3.13.15")}
     control("two series are refused", any("one series" in p for p in structure_problems(posix, other)))
     short = {**posix, "assets": {k: v for k, v in posix["assets"].items() if k != TRIPLES[-1]}}

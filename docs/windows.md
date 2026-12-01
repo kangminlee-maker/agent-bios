@@ -85,7 +85,13 @@ After caller-side verification, the bootstrap verifies the pinned release manife
 and dependent archives before running downloaded application or runtime code. It reuses an approved
 CPython 3.14 x64 installation found on the machine, or provisions the pinned
 official embeddable runtime into an application-private folder. An installed Python
-of another series is not reused, because the bundled dependencies are built for one. Neither an
+of another series is not reused, because the bundled dependencies are built for one.
+A Python file is approved by the signer of its own signature, and Windows must report
+that signature valid. python.org's CPython is approved by the Python Software
+Foundation's publisher identity, so any release of the series qualifies, including one
+deployed by IT. The other files of the pinned runtime are approved by the certificates
+the release pins. The signer is read from the file itself because Windows may report an
+installed catalog's signer for the same bytes. Neither an
 existing Python nor its packages are modified. The bootstrap adds the command
 directory to the current PowerShell session, so `agent-bios` and `agent-launch`
 work without reopening the terminal; other open terminals are unaffected.
