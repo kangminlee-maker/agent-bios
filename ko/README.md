@@ -290,8 +290,9 @@ agent-bios app desktop
 
 Windows 워크플로에서 Python을 포함한 x64 설치 파일을 만듭니다. npm이나 WSL 없이
 `agent-bios.exe`와 `agent-launch.exe`를 실행합니다.
-같은 워크플로에서 자체 EXE 없이 승인된 CPython 3.14 또는 자동 준비한 런타임과
-서명된 PowerShell 명령으로 설치하는 스크립트 배포 경로도 검증합니다.
+같은 워크플로에서 자체 EXE 없이 승인된 CPython 3.14 또는 자동 준비한 런타임으로
+설치하는 스크립트 배포 경로도 검증합니다. 서명된 PowerShell 설치 스크립트가 설치하고,
+설치된 명령은 그 Python을 바로 실행하는 cmd 파일이라 실행 정책의 영향을 받지 않습니다.
 Windows 스크립트 릴리즈 페이지마다 해당 릴리즈의 PowerShell 한 줄 설치 명령이 있습니다.
 위의 고정 주소는 npm 저장소의 최신 릴리즈를 따라갑니다. 새 릴리즈의 Windows 빌드가 검사를
 통과하면 그 릴리즈를, 그 전까지는 이전 릴리즈를 설치합니다. 동봉된 의존성이 한 Python 판에

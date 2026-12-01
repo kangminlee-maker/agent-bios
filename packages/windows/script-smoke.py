@@ -18,11 +18,15 @@ import sys
 import tempfile
 import time
 import traceback
+import urllib.request
 import zipfile
 
 
 SOURCE = Path(__file__).resolve().parents[2]
 MARKER = "AGENT_BIOS_SCRIPT_SMOKE_JSON="
+# The patch release before the pinned one: what IT had deployed before updating it in place.
+PREVIOUS_PATCH = {"url": "https://www.python.org/ftp/python/3.14.9/python-3.14.9-embed-amd64.zip",
+                  "sha256": "3c01d7cfc666f746a6f064f60fb2156ab0ec464d3d738ab796371a46a9bb24a2", "size": 12609248}
 
 
 def digest(path: Path) -> str:
@@ -115,11 +119,11 @@ class Driver:
         return result
 
     def cmd_shim(self, root: Path, env: dict[str, str]) -> None:
-        """cmd.exe is the caller a PATH directory of .ps1 files cannot serve at all.
+        """cmd.exe, which can run only an executable or a cmd file from PATH.
 
-        It is also the one that proves the shim: Windows does not treat .ps1 as
-        executable, so before the shim existed this resolved to nothing. The shim
-        carries its own policy relaxation, so the machine's policy stays untouched.
+        The installed command is a cmd file naming the bound Python by an absolute or
+        %~dp0-relative path, so a PATH holding nothing but bin/ is enough, and the
+        command's exit status has to come back through it.
         """
         comspec = Path(os.environ.get("ComSpec") or Path(os.environ["WINDIR"]) / "System32/cmd.exe")
         # PATH carries the command directory and nothing else. That is the caller the
@@ -132,7 +136,80 @@ class Driver:
         if result.returncode != 0 or result.stdout.strip() != self.release["version"]:
             raise AssertionError({"comspec": str(comspec), "returncode": result.returncode, "path": scoped["PATH"],
                                   "stdout": result.stdout[-6000:], "stderr": result.stderr[-6000:]})
-        self.checked("cmd.exe reaches the installed command through its shim on a PATH of one directory")
+        refused = subprocess.run([str(comspec), "/d", "/c", "agent-bios", "no-such-command"], env=scoped,
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
+        if refused.returncode != 2:
+            raise AssertionError({"exit status lost through the cmd file": refused.returncode,
+                                  "stderr": refused.stderr[-2000:]})
+        self.checked("cmd.exe reaches the installed command on a PATH of one directory and gets its exit status")
+
+    def restricted(self, shell: Path, root: Path, env: dict[str, str]) -> None:
+        """A new PowerShell window under Windows' default Restricted policy.
+
+        On 2026-12-01 `agent-bios` failed there with PSSecurityException: PowerShell picked
+        the .ps1 beside its shim and the policy refused it. This runner's Server default
+        allows local scripts, which is why nothing here saw it; the process scope makes
+        this window the user's. The command is a cmd file running Python, so the policy
+        has nothing to refuse, and its exit status has to come back through it.
+        """
+        source = ("Set-ExecutionPolicy -Scope Process -ExecutionPolicy Restricted -Force; "
+                  "if ((Get-ExecutionPolicy) -ne 'Restricted') { throw 'the Restricted window is not in effect' }; "
+                  f"$env:Path = {quote(root / 'bin')} + ';' + $env:Path; "
+                  "$command = Get-Command agent-bios -ErrorAction Stop; "
+                  "$version = agent-bios --version; "
+                  "if ($LASTEXITCODE -ne 0) { throw ('agent-bios exit ' + $LASTEXITCODE) }; "
+                  # Windows PowerShell 5.1 turns a native command's stderr into a terminating
+                  # error under Stop; the exit status is what this asks about.
+                  "$ErrorActionPreference = 'Continue'; agent-bios no-such-command 2>$null | Out-Null; "
+                  "$refused = $LASTEXITCODE; $ErrorActionPreference = 'Stop'; ")
+        report = self.ps_json(shell, source + self.emit(
+            "@{ version = [string]$version; type = [string]$command.CommandType; source = [string]$command.Source; "
+            "refused = $refused }"), env)
+        assert report["version"].strip() == self.release["version"], report
+        assert report["type"] == "Application" and Path(report["source"]).name.lower() == "agent-bios.cmd", report
+        assert report["refused"] == 2, report
+        self.checked("a new PowerShell window under the default Restricted policy runs agent-bios and returns its "
+                     "exit status", shell=shell.name)
+
+    def group_policy(self, shell: Path, root: Path, env: dict[str, str]) -> None:
+        """A machine whose group policy turns script execution off.
+
+        A policy set there outranks every -ExecutionPolicy argument, so a command that ran a
+        script with the policy bypassed would fail on such a machine. The policy is written
+        where Group Policy writes it, shown to refuse a bypassed script, and removed again;
+        the installed command has to work in between.
+        """
+        import winreg
+        key_path = r"SOFTWARE\Policies\Microsoft\Windows\PowerShell"
+        probe = self.scratch / "group-policy-probe.ps1"
+        probe.write_text("'ran'\n", encoding="ascii")
+        with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, key_path, 0,
+                                winreg.KEY_SET_VALUE | winreg.KEY_QUERY_VALUE) as key:
+            try:
+                previous = winreg.QueryValueEx(key, "EnableScripts")
+            except FileNotFoundError:
+                previous = None
+            winreg.SetValueEx(key, "EnableScripts", 0, winreg.REG_DWORD, 0)
+        try:
+            bypassed = subprocess.run([str(self.shells[0]), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(probe)],
+                                      env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                      timeout=120)
+            if bypassed.returncode == 0 or "ran" in bypassed.stdout:
+                raise AssertionError({"group policy did not refuse a bypassed script": bypassed.stdout[-2000:],
+                                      "stderr": bypassed.stderr[-2000:]})
+            source = (f"$env:Path = {quote(root / 'bin')} + ';' + $env:Path; "
+                      "$version = agent-bios --version; "
+                      "if ($LASTEXITCODE -ne 0) { throw ('agent-bios exit ' + $LASTEXITCODE) }; ")
+            version = self.ps_json(shell, source + self.emit("[string]$version"), env)
+            assert str(version).strip() == self.release["version"], version
+        finally:
+            with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, key_path, 0, winreg.KEY_SET_VALUE) as key:
+                if previous is None:
+                    winreg.DeleteValue(key, "EnableScripts")
+                else:
+                    winreg.SetValueEx(key, "EnableScripts", 0, previous[1], previous[0])
+        self.checked("agent-bios runs where group policy turns script execution off and refuses a bypass",
+                     shell=shell.name)
 
     def ps_json(self, shell: Path, source: str, env: dict[str, str]) -> object:
         result = self.ps(shell, source, env)
@@ -168,14 +245,11 @@ class Driver:
             source += ("if ((agent-bios) -cne 'user-alias-preserved' -or "
                        "(Get-Command agent-bios).CommandType -ne 'Alias') { throw 'user alias replaced' }; ")
         else:
-            # PATHEXT decides whether this session reaches the script or its cmd shim.
-            # Both are installed and both run the same wrapper, so either resolution is
-            # correct; a third file is not. Pinning one of them would fail on a machine
-            # whose PATHEXT orders the extensions the other way.
+            # PATH names bin/, which holds only the cmd commands, so the bare name has
+            # exactly one installed answer and no script for PowerShell to prefer.
             source += ("$resolved = Get-Command agent-bios -ErrorAction Stop; "
-                       f"$ours = @({quote(root / 'bin/agent-bios.ps1')}, {quote(root / 'bin/agent-bios.cmd')}); "
-                       "if (-not @($ours | Where-Object { $_ -ieq $resolved.Source })) "
-                       "{ throw 'bare command did not resolve installed wrapper' }; ")
+                       f"if ($resolved.CommandType -ne 'Application' -or $resolved.Source -ine {quote(root / 'bin/agent-bios.cmd')}) "
+                       "{ throw ('bare command did not resolve the installed shim: ' + $resolved.Source) }; ")
         source += self.emit("@{ path=$env:PATH; shell=$PSVersionTable.PSVersion.ToString() }")
         report = self.ps_json(shell, source, env)
         binding = json.loads((root / "deployment.json").read_text(encoding="utf-8"))
@@ -199,8 +273,9 @@ class Driver:
             # PowerShell's native pipeline uses OutputEncoding, set explicitly in ps().
             prefix = f"$payload = {quote(input_text)}; "
             pipeline = "$payload | "
-        command = f"{pipeline}& {quote(root / 'bin/agent-bios.ps1')} " + " ".join(quote(arg) for arg in args)
-        source = prefix + f"$lines = @({command}); if ($LASTEXITCODE -ne 0) {{ throw ('agent-bios exit ' + $LASTEXITCODE) }}; "
+        command = f"{pipeline}& {quote(root / 'bin/agent-bios.cmd')} " + " ".join(quote(arg) for arg in args)
+        source = prefix + (f"$lines = @({command}); if ($LASTEXITCODE -ne 0) "
+                           "{ throw ('agent-bios exit ' + $LASTEXITCODE + '; output: ' + ($lines -join ' | ')) }; ")
         source += "$result = $lines -join [Environment]::NewLine; "
         if as_json:
             source += "$result = $result | ConvertFrom-Json; "
@@ -400,22 +475,6 @@ class Driver:
             assert not (target / "deployment.json").exists()
         self.checked("a Python Software Foundation runtime file is refused under another identity usage or root")
 
-        folder, manifest = self.fixture("tampered-wrapper")
-        archive = folder / "application.zip"
-        rewritten = folder / "rewritten.zip"
-        with zipfile.ZipFile(archive) as source, zipfile.ZipFile(rewritten, "w", zipfile.ZIP_DEFLATED) as target:
-            for member in source.infolist():
-                data = source.read(member)
-                if member.filename == "commands/agent-bios.ps1":
-                    data += b"\n# changed after release signing\n"
-                target.writestr(member, data)
-        rewritten.replace(archive)
-        manifest["archive"].update(sha256=digest(archive), size=archive.stat().st_size)
-        path = self.write_manifest(folder, manifest)
-        self.rejected(shell, self.install_command(root / "tampered wrapper", manifest=path), env, "signature")
-        assert not (root / "tampered wrapper/deployment.json").exists()
-        self.checked("valid archive digest does not excuse a command's invalid signature")
-
         inno = root / "existing Inno installation"
         inno.mkdir()
         (inno / "unins000.exe").write_text("Unexecuted owned-installation fixture.", encoding="utf-8")
@@ -439,6 +498,9 @@ class Driver:
             for pth in pth_files:
                 assert pth.read_bytes() == archive.read(pth.name), "Do not weaken upstream _pth isolation"
         self.cmd_shim(root, env)
+        self.restricted(shell, root, env)
+        if index == 0:
+            self.group_policy(shell, root, env)
         evidence = self.product(shell, root, env, binding)
         fresh = {key: value for key, value in env.items() if key not in {
             "AGENT_BIOS_STATE_DIR", "AGENT_BIOS_INSTRUCTIONS_DIR", "AGENT_BIOS_CORPUS_DIR",
@@ -446,7 +508,7 @@ class Driver:
         assert self.cli(shell, root, fresh, "verify")["stored"]
         observed = self.cli(shell, root, fresh, "status")
         assert Path(observed["package_root"]).is_relative_to(Path(env["AGENT_BIOS_STATE_DIR"]))
-        source = (f"& {quote(root / 'bin/agent-bios.ps1')} status | Out-Null; "
+        source = (f"& {quote(root / 'bin/agent-bios.cmd')} status | Out-Null; "
                   "if ($LASTEXITCODE -ne 0) { throw 'fresh-shell status failed' }; "
                   "if (Test-Path Env:AGENT_BIOS_STATE_DIR) { throw ('saved roots leaked into caller environment: ' + "
                   "$env:AGENT_BIOS_STATE_DIR + ' / dotnet=' + [Environment]::GetEnvironmentVariable('AGENT_BIOS_STATE_DIR', 'Process')) }; "
@@ -478,8 +540,8 @@ class Driver:
 
         platform_receipt = json.loads((root / "platform.json").read_text(encoding="utf-8"))
         removed = self.cli(shell, root, env, "uninstall")
-        assert not (root / "bin/agent-bios.ps1").exists()
-        assert not (root / "bin/agent-launch.ps1").exists()
+        for name in ("bin/agent-bios.cmd", "bin/agent-launch.cmd"):
+            assert not (root / name).exists(), name
         assert runtime.exists(), "Historical runtime was removed despite retained bridge/snapshot references"
         assert removed["retained_release_paths"]
         assert removed["retained_runtime_paths"]
@@ -515,6 +577,143 @@ class Driver:
         self.checked("preinstalled approved Python is reused without runtime download or global package mutation")
         self.checked("an installed CPython whose certificate no release pins is approved by its publisher identity",
                      signer=own)
+
+    def signer_agreement(self, shell: Path) -> None:
+        """The bootstrap's reader and the application's give one verdict on real files.
+
+        The bootstrap approves Python with Get-FileSigner and Assert-Publisher; the installed
+        application re-approves a changed one with windows_signer, which starts no PowerShell.
+        Two readers of one rule, so both judge the same files and every field must agree:
+        the pinned runtime's native files, an installed Python, a catalog-signed Windows
+        file, a file whose own signature fails, and a file with none.
+        """
+        spec = importlib.util.spec_from_file_location("windows_signer_under_test", SOURCE / "compose/windows_signer.py")
+        reader = importlib.util.module_from_spec(spec)
+        # A dataclass looks its module up by name, as an ordinary import would have left it.
+        sys.modules[spec.name] = reader
+        spec.loader.exec_module(reader)
+        spec = importlib.util.spec_from_file_location("windows_release_builder", SOURCE / "packages/windows/build-script-bundle.py")
+        builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(builder)
+        runtime = self.release["runtime"]
+        policy = {"series": "3.14", "publisher_thumbprints": list(runtime["publisher_thumbprints"]),
+                  "publisher_identities": [dict(identity) for identity in runtime["publisher_identities"]]}
+        scope = self.scratch / "signer agreement"
+        scope.mkdir()
+        env = self.env(scope)
+        with zipfile.ZipFile(self.assets / "runtime.zip") as bundle:
+            names = [name for name in bundle.namelist() if name.lower().endswith((".exe", ".dll", ".pyd"))]
+            bundle.extractall(scope / "runtime", members=names)
+        files = [scope / "runtime" / name for name in names]
+        tampered = scope / "tampered python.exe"
+        tampered.write_bytes((scope / "runtime/python.exe").read_bytes() + b"\0" * 16)
+        unsigned = scope / "unsigned.dll"
+        unsigned.write_bytes(b"MZ, but signed by nobody")
+        files += [self.existing_python, Path(os.environ["WINDIR"]) / "System32/kernel32.dll", tampered, unsigned]
+        source = (builder.installer_function("Get-FileSigner") + builder.installer_function("Assert-Publisher")
+                  + f"$runtime = {quote(json.dumps(policy))} | ConvertFrom-Json; $rows = @(); "
+                  + f"foreach ($path in @({', '.join(quote(path) for path in files)})) {{ "
+                  "$s = Get-FileSigner $path; $ok = $true; "
+                  "try { Assert-Publisher $path $runtime } catch { $ok = $false }; "
+                  "$rows += [pscustomobject]@{ thumbprint = $(if ($s) { $s.Thumbprint } else { $null }); "
+                  "root = $(if ($s) { $s.Root } else { $null }); usages = @(if ($s) { $s.Usages }); approved = $ok } }; ")
+        rows = self.ps_json(shell, source + self.emit("$rows"), env)
+        assert isinstance(rows, list) and len(rows) == len(files), rows
+
+        def listed(value: object) -> list[str]:
+            return sorted([] if value is None else [value] if isinstance(value, str) else list(value))
+
+        verdicts, mismatches = {}, []
+        for path, row in zip(files, rows):
+            signer = reader.file_signer(path)
+            python = {"thumbprint": signer.thumbprint, "root": signer.root, "usages": sorted(signer.usages),
+                      "approved": reader.approves(signer, policy)}
+            powershell = {"thumbprint": row["thumbprint"], "root": row["root"], "usages": listed(row["usages"]),
+                          "approved": row["approved"]}
+            verdicts[path] = (python["approved"], signer.status)
+            if python != powershell:
+                mismatches.append({"file": str(path), "status": signer.status, "python": python, "powershell": powershell})
+        if mismatches:
+            raise AssertionError({"the two readers disagree": mismatches})
+        # Both outcomes occur, so agreement is not two readers refusing everything.
+        assert verdicts[scope / "runtime/python.exe"] == (True, "Valid"), verdicts
+        assert verdicts[self.existing_python][0] is True, verdicts
+        # Windows reads the file with appended bytes as NotSigned, with no signer of its own,
+        # not as HashMismatch (runs 46622414143, 46626539188); what matters is the refusal.
+        assert verdicts[tampered][0] is False and verdicts[tampered][1] != "Valid", verdicts
+        # kernel32.dll carries no signature of its own: Windows answers Valid from a catalog,
+        # and both readers refuse it because no signer of the file's own exists.
+        assert not verdicts[unsigned][0] and not verdicts[files[-3]][0], verdicts
+        self.checked("the bootstrap's PowerShell reader and the application's Python reader agree on every file",
+                     files=len(files), approved=sum(1 for approved, _ in verdicts.values() if approved))
+
+    def in_place_update(self, shell: Path) -> None:
+        """An IT-deployed CPython updated in place to the next patch release.
+
+        The path stays and its files change. The command meets the changed python.exe at its
+        next start and re-approves it by installation's rules, in the bound Python: the
+        recorded policy applied by windows_signer, the series, the application probe. Then it
+        re-links it. A changed file whose own signature no longer verifies is refused and
+        stays unlinked. Neither path starts PowerShell.
+        """
+        scope = self.scratch / "IT-updated Python case"
+        scope.mkdir()
+        env = self.env(scope)
+        archive = scope / "python-3.14.9-embed-amd64.zip"
+        with urllib.request.urlopen(PREVIOUS_PATCH["url"], timeout=120) as response:
+            archive.write_bytes(response.read())
+        assert digest(archive) == PREVIOUS_PATCH["sha256"] and archive.stat().st_size == PREVIOUS_PATCH["size"]
+        deployed = scope / "IT Python 3.14"
+        with zipfile.ZipFile(archive) as bundle:
+            bundle.extractall(deployed)
+        python = deployed / "python.exe"
+        root = scope / "install"
+        binding = self.install(shell, root, env, python=python)
+        assert binding["python"]["managed_root"] is None, binding
+        assert binding["python"]["approval"]["series"] == "3.14", binding
+        assert binding["python"]["approval"]["publisher_identities"], binding
+        recorded = binding["python"]["sha256"]
+        with zipfile.ZipFile(self.assets / "runtime.zip") as bundle:
+            bundle.extractall(deployed)
+        assert digest(python) != recorded
+        comspec = Path(os.environ.get("ComSpec") or Path(os.environ["WINDIR"]) / "System32/cmd.exe")
+        scoped = dict(env, PATH=str(root / "bin"))
+
+        def run(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run([str(comspec), "/d", "/c", "agent-bios", *args], env=scoped, capture_output=True,
+                                  text=True, encoding="utf-8", errors="replace", timeout=300)
+
+        def bound() -> str:
+            return json.loads((root / "deployment.json").read_text(encoding="utf-8"))["python"]["sha256"]
+
+        updated = run("--version")
+        if updated.returncode or updated.stdout.strip() != self.release["version"] or \
+                "changed since installation" not in updated.stderr:
+            raise AssertionError({"re-approval": updated.returncode, "stdout": updated.stdout[-3000:],
+                                  "stderr": updated.stderr[-3000:]})
+        assert bound() == digest(python)
+        again = run("--version")
+        assert again.returncode == 0 and "changed" not in again.stderr, (again.returncode, again.stderr[-2000:])
+        self.checked("an approved Python updated in place is re-approved and re-linked at the next command",
+                     before="3.14.9", after="3.14.10")
+
+        # Bytes after the signature make Windows read the file as unsigned (NotSigned, no
+        # signer of its own) while the file still runs.
+        good = python.read_bytes()
+        python.write_bytes(good + b"\0" * 16)
+        refused = run("--version")
+        if refused.returncode != 1 or "not approved" not in refused.stderr:
+            raise AssertionError({"refusal": refused.returncode, "stdout": refused.stdout[-3000:],
+                                  "stderr": refused.stderr[-3000:]})
+        assert bound() == hashlib.sha256(good).hexdigest()
+        python.write_bytes(good)
+        removed = run("uninstall")
+        assert removed.returncode == 0, removed.stderr[-2000:]
+        # The verdict only: the path holds this runner's non-ASCII folder names, and the report
+        # is printed to a console in the system code page.
+        verdict = refused.stderr[refused.stderr.find("(") + 1:refused.stderr.find(")")]
+        self.checked("a changed Python whose own signature fails is refused and left unlinked",
+                     verdict=verdict.encode("ascii", "backslashreplace").decode("ascii"))
 
     def catalog(self, shell: Path) -> None:
         """A machine whose installed catalog lists the runtime's Visual C++ DLLs.
@@ -682,8 +881,9 @@ class Driver:
         with zipfile.ZipFile(self.assets / "application.zip") as bundle:
             assert not any(name.lower().endswith(".exe") for name in bundle.namelist())
             assert "package/compose/runtime_entry.py" in bundle.namelist()
-            assert "commands/agent-bios.ps1" in bundle.namelist()
-        self.checked("application ZIP contains scripts and dependencies without custom EXEs")
+            assert "package/compose/windows_command.py" in bundle.namelist()
+            assert not any(name.startswith("commands/") for name in bundle.namelist())
+        self.checked("application ZIP contains the application and dependencies, no command scripts or custom EXEs")
         for index, shell in enumerate(self.shells):
             actual = self.ps_json(shell, self.emit("$PSVersionTable.PSVersion.Major"),
                                   {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"})
@@ -693,6 +893,8 @@ class Driver:
             self.caller_guards(shell, index)
             self.lifecycle(shell, index)
         self.existing(self.shells[1])
+        self.signer_agreement(self.shells[0])
+        self.in_place_update(self.shells[0])
         self.negatives(self.shells[0])
         self.https_runtime(self.shells[1])
 

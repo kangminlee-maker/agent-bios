@@ -2,7 +2,8 @@
 
 The caller authenticates the downloaded bundle before invoking this module. This
 owner checks its contents, interpreter binding and destinations, stages immutable
-versions, and publishes a data binding consumed by the signed static wrappers.
+versions, and publishes a data binding read by the installed commands (bin/*.cmd,
+which run compose/windows_command.py on the bound Python).
 """
 from __future__ import annotations
 
@@ -28,15 +29,21 @@ except ImportError:
 
 OWNER = "agent-bios-windows-script"
 SCHEMA_VERSION = 1
-COMMANDS = ("agent-bios.ps1", "agent-launch.ps1")
-# A directory on PATH holding only .ps1 files is reachable from PowerShell alone:
-# Windows does not treat .ps1 as executable, so cmd.exe, Win+R and any program
-# that spawns a command see nothing. Each command therefore also gets a cmd shim.
-# The shim is generated at installation rather than shipped in the bundle because
-# Authenticode cannot sign a .cmd, and a signed bundle carrying an unsignable
-# member would say less than its signature appears to say. Its bytes are fixed --
-# %~dp0 resolves the directory at run time -- so its digest is a stable claim.
-SHIMS = {"agent-bios.cmd": "agent-bios.ps1", "agent-launch.cmd": "agent-launch.ps1"}
+# The installed commands: one cmd file each in bin/, the directory PATH names, that runs
+# the bound Python on this release's compose/windows_command.py. No PowerShell runs after
+# installation. PowerShell picks a .ps1 over a .cmd of the same name and a new window's
+# default Restricted policy refuses every script file (2026-12-01), and a per-run policy
+# bypass is what security products flag and what group policy overrides, so the owner
+# chose Python directly (D-20261201-6dcf77). cmd.exe, Win+R, PowerShell and any program
+# that spawns a command all reach the same file. It is generated at installation because
+# it names this release and this interpreter, and its digest is recorded like any owned file.
+COMMANDS = {"agent-bios.cmd": "agent-bios", "agent-launch.cmd": "agent-launch"}
+SHIMS_DIR = "bin"
+COMMAND_ENTRY = "windows_command.py"
+# What a deployment made before 0.21.1 owned in bin/: a signed PowerShell wrapper and a cmd
+# shim that ran it with the policy bypassed. It is recognised exactly so an update can
+# replace it; a wrapper left in bin/ would keep shadowing the new command in PowerShell.
+LEGACY_WRAPPERS = {"agent-bios.cmd": "agent-bios.ps1", "agent-launch.cmd": "agent-launch.ps1"}
 ENTRY = "runtime_entry.py"
 PRIVATE_ENVIRONMENT = ("HOME", "AGENT_BIOS_STATE_DIR", "AGENT_BIOS_INSTRUCTIONS_DIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME")
 
@@ -45,25 +52,103 @@ class DeploymentError(RuntimeError):
     pass
 
 
-def _shim(target: str) -> bytes:
-    """A cmd.exe entry point for a PowerShell command in the same directory.
-
-    The interpreter is named by its fixed location, not looked up on PATH, which
-    is what the Start menu shortcut already does. A caller whose PATH lacks the
-    Windows PowerShell directory is exactly the caller this shim exists for, and
-    a bare `powershell.exe` fails there with cmd's own 9009.
-    """
-    if target not in COMMANDS:
-        raise DeploymentError(f"a shim may only target an owned command: {target}")
+def _legacy_shim(wrapper: str) -> bytes:
+    """The cmd shim a deployment made before 0.21.1 wrote beside its PowerShell wrapper,
+    read only to recognise that deployment when an update replaces it."""
     return ("@echo off\r\n"
             '"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" '
             "-NoProfile -ExecutionPolicy Bypass "
-            f'-File "%~dp0{target}" %*\r\n'
+            f'-File "%~dp0{wrapper}" %*\r\n'
             "exit /b %ERRORLEVEL%\r\n").encode("ascii")
 
 
-def _shim_inventory() -> dict[str, str]:
-    return {name: hashlib.sha256(_shim(target)).hexdigest() for name, target in SHIMS.items()}
+# The per-user folders a batch line can name by variable. They hold the user's name, the
+# usual reason a path is not plain ASCII, and they expand alike in 32- and 64-bit cmd.exe;
+# %ProgramFiles% does not, so a system folder is written as it is.
+_CMD_FOLDERS = ("LOCALAPPDATA", "APPDATA", "USERPROFILE")
+
+
+def _short_path(path: Path) -> str | None:
+    """The 8.3 name Windows keeps for a path, where the volume keeps them."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    size = ctypes.windll.kernel32.GetShortPathNameW(str(path), None, 0)
+    if not size:
+        return None
+    buffer = ctypes.create_unicode_buffer(size)
+    if not ctypes.windll.kernel32.GetShortPathNameW(str(path), buffer, size):
+        return None
+    return buffer.value
+
+
+def _cmd_path(path: Path, root: Path, environ: dict[str, str], short_path=_short_path) -> str:
+    """`path` as a line of a cmd file names it.
+
+    cmd.exe decodes a batch line in the console's current code page, which differs
+    between machines and between windows, so nothing outside printable ASCII is written
+    literally. In order: a path in the deployment is named from the file's own folder
+    (%~dp0..); a plain path is written as it is; a path under a per-user folder is named
+    by that folder's variable; what remains by its 8.3 name where the volume keeps one.
+    A path none of these can name is refused rather than written wrong."""
+    def plain(text: str) -> bool:
+        return all(32 <= ord(c) < 127 for c in text) and '"' not in text
+
+    def under(prefix: str, rest: str) -> str:
+        return prefix + ("\\" + rest.replace("/", "\\").replace("%", "%%") if rest != "." else "")
+
+    if _within(path, root) and plain(str(path.relative_to(root))):
+        return under("%~dp0..", str(path.relative_to(root)))
+    if plain(str(path)):
+        return str(path).replace("%", "%%")
+    folders = [(name, Path(environ[name])) for name in _CMD_FOLDERS
+               if environ.get(name) and Path(environ[name]).is_absolute() and _within(path, Path(environ[name]))]
+    for name, folder in sorted(folders, key=lambda item: -len(item[1].parts)):
+        if plain(str(path.relative_to(folder))):
+            return under(f"%{name}%", str(path.relative_to(folder)))
+    short = short_path(path)
+    if short and plain(short):
+        return short.replace("%", "%%")
+    raise DeploymentError(f"{path} cannot be written into a cmd file: its name is not plain ASCII and Windows "
+                          "keeps no 8.3 name for it. Install with -PrivateRuntime, or use a Python in a "
+                          "plainly named folder.")
+
+
+def _command_file(name: str, binding: dict[str, Any], root: Path, environ: dict[str, str],
+                  short_path=_short_path) -> bytes:
+    """bin/<name>: run the bound Python on this release's windows_command.py.
+
+    The interpreter and the release are named in the file, so no lookup on PATH and no
+    PowerShell stands between the caller and the application. `(goto) 2>nul` ends the
+    batch before Python starts; the rest of the line, already expanded, runs in the
+    caller's context. Uninstall deletes this file and bin/ while Python runs, and any
+    later step of the batch, even `exit /b`, reads the file again (CI, 2026-12-01: "The
+    system cannot find the path specified", exit 1). Python's status is the command's."""
+    release = str(Path(binding["release_root"]).relative_to(root)).replace("/", "\\")
+    python = _cmd_path(Path(binding["python"]["path"]), root, environ, short_path)
+    compose = f"%~dp0..\\{release}\\package\\compose"
+    line = (f'(goto) 2>nul & "{python}" -I -X utf8 "{compose}\\{ENTRY}" --dependencies "%~dp0..\\{release}\\dependencies" '
+            f'--script "{compose}\\{COMMAND_ENTRY}" --root "%~dp0.." {COMMANDS[name]} %*')
+    return ("@echo off\r\n" + line + "\r\n").encode("ascii")
+
+
+def _command_inventory(binding: dict[str, Any], root: Path) -> dict[str, str]:
+    """A binding's owned command files, keyed by their path under the root.
+
+    A binding written before 0.21.1 keyed its wrappers and shims by name in bin/, with
+    commands_root there and the legacy shim bytes. That shape is recognised exactly and
+    read as the same files, so an update can replace it and nothing else passes for it."""
+    inventory = binding.get("command_inventory")
+    if not isinstance(inventory, dict) or binding.get("commands_root") != str(root / SHIMS_DIR):
+        raise DeploymentError("invalid command ownership inventory")
+    if set(inventory) == set(LEGACY_WRAPPERS) | set(LEGACY_WRAPPERS.values()):
+        legacy = {name: hashlib.sha256(_legacy_shim(wrapper)).hexdigest() for name, wrapper in LEGACY_WRAPPERS.items()}
+        if {name: inventory[name] for name in LEGACY_WRAPPERS} != legacy:
+            raise DeploymentError("invalid command ownership inventory")
+        return {f"{SHIMS_DIR}/{name}": digest for name, digest in inventory.items()}
+    if set(inventory) != {f"{SHIMS_DIR}/{name}" for name in COMMANDS}:
+        raise DeploymentError("invalid command ownership inventory")
+    return dict(inventory)
 
 
 def _hash(path: Path) -> str:
@@ -234,19 +319,19 @@ namespace AgentBiosShortcut {
 """
 
     def _shortcut(self, target: Path, destination: Path, command: str) -> None:
-        # The executed PowerShell program is static; paths are data environment
-        # values, never interpolated into its source or encoded as a workaround.
-        # IShellLinkW is used directly: the WScript.Shell shortcut object cannot
-        # save to paths with characters outside the system ANSI code page.
+        # The shortcut opens the installed cmd command itself, so it runs exactly what a
+        # typed `agent-bios` runs and no PowerShell script at all. Writing it takes this
+        # one PowerShell process, at installation, as a command, which no execution policy
+        # governs. Its program is static; paths are data environment values, never
+        # interpolated into its source. IShellLinkW is used directly: the WScript.Shell
+        # shortcut object cannot save to paths outside the system ANSI code page.
         script = ("$ErrorActionPreference='Stop'; $source=[Console]::In.ReadToEnd(); "
                   "Add-Type -TypeDefinition $source -Language CSharp; "
-                  "[AgentBiosShortcut.Writer]::Save($env:AGENT_BIOS_SHORTCUT_DESTINATION, $env:AGENT_BIOS_SHORTCUT_SHELL, "
-                  "('-NoProfile -File '+[char]34+$env:AGENT_BIOS_SHORTCUT_TARGET+[char]34+' '+$env:AGENT_BIOS_SHORTCUT_COMMAND), "
-                  "$env:USERPROFILE)")
+                  "[AgentBiosShortcut.Writer]::Save($env:AGENT_BIOS_SHORTCUT_DESTINATION, $env:AGENT_BIOS_SHORTCUT_TARGET, "
+                  "$env:AGENT_BIOS_SHORTCUT_COMMAND, $env:USERPROFILE)")
         powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         env = dict(os.environ, AGENT_BIOS_SHORTCUT_DESTINATION=str(destination),
-                   AGENT_BIOS_SHORTCUT_SHELL=str(powershell), AGENT_BIOS_SHORTCUT_TARGET=str(target),
-                   AGENT_BIOS_SHORTCUT_COMMAND=command)
+                   AGENT_BIOS_SHORTCUT_TARGET=str(target), AGENT_BIOS_SHORTCUT_COMMAND=command)
         result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", script], env=env,
                                 input=self.SHORTCUT_SOURCE, capture_output=True, text=True, encoding="utf-8",
                                 errors="replace", timeout=180)
@@ -263,7 +348,7 @@ namespace AgentBiosShortcut {
             return
         if receipt.get("owner") != OWNER or receipt.get("root") != str(root) or receipt.get("schema_version") != SCHEMA_VERSION:
             raise DeploymentError("invalid platform ownership receipt")
-        if receipt.get("path_entry") not in (None, str(root / "bin")):
+        if receipt.get("path_entry") not in (None, str(root / SHIMS_DIR)):
             raise DeploymentError("invalid owned PATH entry")
         group = self._group(root)
         if receipt.get("shortcut_group") not in (None, str(group)):
@@ -295,7 +380,7 @@ namespace AgentBiosShortcut {
             if destination.exists() and _hash(destination) not in accepted:
                 raise DeploymentError(f"modified or unowned Start menu shortcut: {destination}")
         current, kind = self._path()
-        entry = str(root / "bin")
+        entry = str(root / SHIMS_DIR)
         if not any(_same_path(part, entry) for part in current.split(";") if part):
             receipt["path_entry"] = entry
             _atomic(receipt_path, _canonical(receipt))
@@ -312,7 +397,7 @@ namespace AgentBiosShortcut {
             temporary = Path(temporary_name)
             temporary.unlink()
             try:
-                self._shortcut(root / "bin/agent-bios.ps1", temporary, command)
+                self._shortcut(root / SHIMS_DIR / "agent-bios.cmd", temporary, command)
                 pending[str(destination)] = _hash(temporary)
                 receipt.update(shortcuts=owned, pending_shortcuts=pending)
                 _atomic(receipt_path, _canonical(receipt))
@@ -328,7 +413,7 @@ namespace AgentBiosShortcut {
         self._validate(root, receipt)
         retained: list[str] = []
         entry = receipt.get("path_entry")
-        if entry is not None and entry != str(root / "bin"):
+        if entry is not None and entry != str(root / SHIMS_DIR):
             raise DeploymentError("invalid owned PATH entry")
         if entry:
             current, kind = self._path()
@@ -350,6 +435,42 @@ namespace AgentBiosShortcut {
         with contextlib.suppress(OSError):
             group.rmdir()
         return retained
+
+
+def _approval_policy(value: Any) -> dict[str, Any]:
+    """The approval the bootstrap applied to the bound Python, as the binding records it."""
+    if (not isinstance(value, dict) or set(value) != {"series", "publisher_thumbprints", "publisher_identities"}
+            or not isinstance(value["series"], str) or not re.fullmatch(r"3\.\d{1,2}", value["series"])
+            or not isinstance(value["publisher_thumbprints"], list) or not isinstance(value["publisher_identities"], list)):
+        raise DeploymentError("invalid Python approval policy")
+    thumbprints = value["publisher_thumbprints"]
+    identities = value["publisher_identities"]
+    if not thumbprints and not identities:
+        raise DeploymentError("invalid Python approval policy: it approves nothing")
+    for thumbprint in thumbprints:
+        if not isinstance(thumbprint, str) or not re.fullmatch(r"[A-Fa-f0-9]{40}", thumbprint):
+            raise DeploymentError("invalid Python approval policy thumbprint")
+    for identity in identities:
+        if (not isinstance(identity, dict) or set(identity) != {"publisher", "root", "eku"}
+                or not isinstance(identity["publisher"], str)
+                or not isinstance(identity["root"], str) or not re.fullmatch(r"[A-Fa-f0-9]{40}", identity["root"])
+                or not isinstance(identity["eku"], str)
+                or not re.fullmatch(r"1\.3\.6\.1\.4\.1\.311\.97(?:\.\d+){4}", identity["eku"])):
+            raise DeploymentError("invalid Python approval policy identity")
+    return {"series": value["series"], "publisher_thumbprints": list(thumbprints),
+            "publisher_identities": [dict(identity) for identity in identities]}
+
+
+def _check_publisher(python: Path, policy: dict[str, Any]) -> None:
+    """Assert-Publisher's rule on the changed file, read in this Python by windows_signer."""
+    try:
+        from . import windows_signer
+    except ImportError:
+        import windows_signer
+    try:
+        windows_signer.assert_publisher(python, policy)
+    except (OSError, ValueError) as exc:
+        raise DeploymentError(f"{python} changed and is not approved: {exc} Run the approved installer.") from exc
 
 
 class Deployment:
@@ -437,9 +558,10 @@ class Deployment:
         release = Path(value.get("release_root", ""))
         if release.parent != self.root / "releases" or not re.fullmatch(r"[a-f0-9]{64}", release.name):
             raise DeploymentError("invalid deployment release root")
-        for field, expected in (("application_root", release / "package"), ("dependencies_root", release / "dependencies"), ("commands_root", self.root / "bin")):
+        for field, expected in (("application_root", release / "package"), ("dependencies_root", release / "dependencies")):
             if value.get(field) != str(expected):
                 raise DeploymentError(f"invalid deployment {field}")
+        _command_inventory(value, self.root)
         if value.get("state_root") != str(self.state_root):
             raise DeploymentError("private instructions state differs from the saved deployment root")
         python = value.get("python")
@@ -448,11 +570,46 @@ class Deployment:
         managed = python.get("managed_root")
         if managed and (Path(managed).parent != self.root / "runtimes" or not _within(Path(python["path"]), Path(managed))):
             raise DeploymentError("invalid managed Python ownership")
-        if not isinstance(value.get("command_inventory"), dict) or set(value["command_inventory"]) != set(COMMANDS) | set(SHIMS):
-            raise DeploymentError("invalid command ownership inventory")
-        if {name: value["command_inventory"][name] for name in SHIMS} != _shim_inventory():
-            raise DeploymentError("invalid command shim ownership inventory")
+        # A binding written before 0.21.1 records no approval; its changed Python is refused.
+        if python.get("approval") is not None:
+            _approval_policy(python["approval"])
         return value
+
+    def reapprove_python(self, interpreter: dict[str, Any], check_publisher=None) -> dict[str, Any]:
+        """Re-link the bound external Python after its file changed in place, if it still passes.
+
+        An organisation updates the CPython it deployed in place (3.14.10 to 3.14.11): the
+        path stays and the bytes change. The command meets that at its next start, already
+        running the new file, so this keeps the binding true rather than filtering what runs;
+        installation is the filter. The file is judged by what installation applied: the
+        approval policy the bootstrap recorded, applied by windows_signer to the file's own
+        signature; the series, 64-bit CPython; and the staged application's probe. A private
+        runtime is the deployment's own copy, so a change there is damage and is refused."""
+        with transaction_lock(self.state_root):
+            binding = self._binding()
+            record = binding["python"]
+            python = Path(record["path"])
+            current = _hash(python)
+            if current == record["sha256"]:
+                return binding
+            if record.get("managed_root"):
+                raise DeploymentError(f"the private Python runtime {python} changed; run the approved installer to repair it")
+            policy = record.get("approval")
+            if policy is None:
+                raise DeploymentError(f"{python} changed, and this installation recorded no approval to check it "
+                                      "against; run the approved installer to repair the binding")
+            series = tuple(int(part) for part in policy["series"].split("."))
+            version = interpreter.get("version") or []
+            if (interpreter.get("implementation") != "cpython" or tuple(version[:2]) != series
+                    or interpreter.get("bits") != 64 or interpreter.get("machine") not in ("AMD64", "x86_64")):
+                raise DeploymentError(f"{python} changed and is no longer CPython {policy['series']} x64 "
+                                      f"({interpreter}); run the approved installer")
+            (check_publisher or _check_publisher)(python, policy)
+            updated = json.loads(json.dumps(binding))
+            updated["python"]["sha256"] = current
+            self.probe(updated)
+            _atomic(self.binding_path, _canonical(updated))
+            return updated
 
     def _probe(self, binding: dict[str, Any]) -> None:
         python = Path(binding["python"]["path"])
@@ -541,8 +698,10 @@ class Deployment:
                 raise DeploymentError(f"version downgrade refused: {floor} -> {version}")
         return owner, prior
 
-    def install(self, source: Path, python: Path, managed_runtime: Path | None = None) -> dict[str, Any]:
+    def install(self, source: Path, python: Path, managed_runtime: Path | None = None,
+                approval: dict[str, Any] | None = None) -> dict[str, Any]:
         source = Path(source).resolve()
+        approval = None if approval is None else _approval_policy(approval)
         python = Path(python).resolve()
         if _within(source, self.root) or _within(self.root, source):
             raise DeploymentError("source bundle and deployment root must be separate")
@@ -553,7 +712,7 @@ class Deployment:
         _version(version)
         if manifest.get("name") != "agent-bios":
             raise DeploymentError("application bundle is not agent-bios")
-        for relative in ("package/compose/" + ENTRY, *("commands/" + name for name in COMMANDS)):
+        for relative in ("package/compose/" + ENTRY, "package/compose/" + COMMAND_ENTRY):
             if not (source / relative).is_file():
                 raise DeploymentError(f"incomplete application bundle: {relative}")
         if not (source / "dependencies").is_dir():
@@ -583,17 +742,23 @@ class Deployment:
             binding = {"owner": OWNER, "schema_version": SCHEMA_VERSION, "root": str(self.root),
                        "version": version, "content_id": release.name, "release_root": str(release),
                        "application_root": str(release / "package"), "dependencies_root": str(release / "dependencies"),
-                       "commands_root": str(self.root / "bin"), "state_root": str(self.state_root),
-                       "python": {"path": str(python), "sha256": _hash(python), "managed_root": str(managed_root) if managed_root else None},
-                       "inventory": inventory,
-                       "command_inventory": {**{name: _hash(release / "commands" / name) for name in COMMANDS},
-                                             **_shim_inventory()}}
+                       "commands_root": str(self.root / SHIMS_DIR), "state_root": str(self.state_root),
+                       "python": {"path": str(python), "sha256": _hash(python), "managed_root": str(managed_root) if managed_root else None,
+                                  "approval": approval},
+                       "inventory": inventory}
+            files = {f"{SHIMS_DIR}/{name}": _command_file(name, binding, self.root, self.env) for name in COMMANDS}
+            binding["command_inventory"] = {relative: hashlib.sha256(data).hexdigest() for relative, data in files.items()}
             self.probe(binding)
-            old_commands = (prior or {}).get("command_inventory", {})
-            for name in (*COMMANDS, *SHIMS):
-                destination = self.root / "bin" / name
+            commands = binding["command_inventory"]
+            old_commands = _command_inventory(prior, self.root) if prior else {}
+            # Owned files this layout no longer has: a pre-0.21.1 wrapper in bin/ would keep
+            # shadowing the command in PowerShell, so it is removed once the new files are in
+            # place, and only if it is still the file that deployment wrote.
+            stale = sorted(set(old_commands) - set(commands))
+            for relative in (*commands, *stale):
+                destination = self.root / relative
                 reject_symlink_ancestors(destination)
-                if destination.exists() and _hash(destination) not in (old_commands.get(name), binding["command_inventory"][name]):
+                if destination.exists() and _hash(destination) not in (old_commands.get(relative), commands.get(relative)):
                     raise DeploymentError(f"modified or unowned command: {destination}")
             operation = {"owner": OWNER, "schema_version": SCHEMA_VERSION, "version": version,
                          "phase": "prepared", "application_root": str(release / "package")}
@@ -611,10 +776,12 @@ class Deployment:
                         raise DeploymentError("private environment update failed; native recovery is required; active binding was not switched") from exc
                     operation["phase"] = "private_environment_updated"
                     _atomic(self.root / "operation.json", _canonical(operation))
-            for name in COMMANDS:
-                _atomic(self.root / "bin" / name, (release / "commands" / name).read_bytes())
-            for name, target in SHIMS.items():
-                _atomic(self.root / "bin" / name, _shim(target))
+            for relative, data in files.items():
+                _atomic(self.root / relative, data)
+            for relative in stale:
+                destination = self.root / relative
+                if destination.is_file() and _hash(destination) == old_commands[relative]:
+                    destination.unlink()
             platform_path = self.root / "platform.json"
             prior_platform = _json(platform_path) if platform_path.exists() else {}
             if prior_platform and (prior_platform.get("owner") != OWNER or prior_platform.get("root") != str(self.root)):
@@ -627,7 +794,8 @@ class Deployment:
             operation["phase"] = "complete"
             _atomic(self.root / "operation.json", _canonical(operation))
             return {"application_deployed": True, "version": version, "root": str(self.root),
-                    "commands_root": binding["commands_root"], "binding_path": str(self.binding_path),
+                    "commands_root": binding["commands_root"], "path_root": str(self.root / SHIMS_DIR),
+                    "binding_path": str(self.binding_path),
                     "private_environment_updated": configured, "configuration_pending": not configured,
                     "activation": "unverified"}
 
@@ -635,7 +803,13 @@ class Deployment:
         self._owned()
         binding = self._binding()
         _check_inventory(Path(binding["release_root"]), binding["inventory"])
-        _check_inventory(self.root / "bin", binding["command_inventory"], exact=False)
+        commands = _command_inventory(binding, self.root)
+        _check_inventory(self.root, commands, exact=False)
+        if not any(relative.endswith(".ps1") for relative in commands):
+            shadows = sorted(path.name for path in (self.root / SHIMS_DIR).glob("*.ps1"))
+            if shadows:
+                raise DeploymentError(f"PowerShell scripts in {self.root / SHIMS_DIR} shadow the installed commands "
+                                      f"in PowerShell: {', '.join(shadows)}")
         self.probe(binding)
         if (self.root / "operation.json").exists() and _json(self.root / "operation.json").get("phase") != "complete":
             raise DeploymentError("Windows deployment operation is incomplete; rerun the same verified installation to recover")
@@ -656,15 +830,16 @@ class Deployment:
                 raise DeploymentError("invalid platform ownership receipt")
             if hasattr(self.integration, "_validate"):
                 self.integration._validate(self.root, platform)
-            for name in (*COMMANDS, *SHIMS):
-                reject_symlink_ancestors(self.root / "bin" / name)
+            commands = _command_inventory(binding, self.root)
+            for relative in commands:
+                reject_symlink_ancestors(self.root / relative)
             with self._private_installer(binding) as installer:
                 if hasattr(installer, "_active_intents") and installer._active_intents():
                     raise DeploymentError("active instructions activation requires completion before application removal")
                 installer.uninstall()
             retained = self.integration.remove(self.root, platform)
-            for name, digest in binding["command_inventory"].items():
-                path = self.root / "bin" / name
+            for relative, digest in commands.items():
+                path = self.root / relative
                 reject_symlink_ancestors(path)
                 if path.is_file() and _hash(path) == digest:
                     path.unlink()
@@ -686,7 +861,7 @@ class Deployment:
             _atomic(self.root / "owner.json", _canonical(owner))
             for name in ("deployment.json", "platform.json", "operation.json"):
                 (self.root / name).unlink(missing_ok=True)
-            for directory in (self.root / "bin", self.root / "releases", self.root / "runtimes", self.root):
+            for directory in (self.root / SHIMS_DIR, self.root / "releases", self.root / "runtimes", self.root):
                 with contextlib.suppress(OSError):
                     directory.rmdir()
             return {"application_removed": True, "retained_paths": retained,
@@ -702,12 +877,18 @@ def main(argv=None) -> int:
     install.add_argument("--source", type=Path, required=True)
     install.add_argument("--python", type=Path, required=True)
     install.add_argument("--managed-runtime", type=Path)
+    install.add_argument("--python-approval", type=Path, required=True,
+                         help="the approval policy the bootstrap applied to --python, as JSON")
     for command in (install, subcommands.add_parser("verify"), subcommands.add_parser("uninstall")):
         command.add_argument("--root", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         deployment = Deployment(args.root)
-        result = deployment.install(args.source, args.python, args.managed_runtime) if args.command == "install" else getattr(deployment, args.command)()
+        if args.command == "install":
+            approval = json.loads(args.python_approval.read_text(encoding="utf-8-sig"))
+            result = deployment.install(args.source, args.python, args.managed_runtime, approval)
+        else:
+            result = getattr(deployment, args.command)()
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:

@@ -96,17 +96,53 @@ existing Python nor its packages are modified. The bootstrap adds the command
 directory to the current PowerShell session, so `agent-bios` and `agent-launch`
 work without reopening the terminal; other open terminals are unaffected.
 
-The installed commands are static signed wrappers, `agent-bios.ps1` and
-`agent-launch.ps1`, that read a local deployment binding and run the bundled
-application through the bound interpreter. Beside each one the installer writes a
-generated `.cmd` shim, because Windows does not treat `.ps1` as executable: without
-the shim the PATH entry serves PowerShell alone and `agent-bios` is unavailable in
-the Command Prompt, the Run box, and to any program that spawns a command. The
-shim is generated rather than shipped since Authenticode cannot sign a `.cmd`; its
-bytes are fixed and recorded in the deployment's ownership inventory, so a modified
-shim is refused exactly like a modified command. `agent-bios uninstall` removes owned
-commands, shims, shortcuts and the owned PATH entry; private instructions, session
-records and any preexisting Python are retained.
+The installed commands are `agent-bios.cmd` and `agent-launch.cmd` in `bin`, the
+directory the installer adds to the user's PATH. Each is one line that runs the bound
+Python on the release's `compose/windows_command.py`. That file checks the deployment
+binding: the release and interpreter it names, the interpreter's SHA-256, and the saved
+private roots against the caller's environment. It then runs the application. No
+PowerShell script runs after installation, so the execution policy applies to none of
+it. PowerShell, the Command Prompt, the Run box and any program that spawns a command
+reach the same file, including a machine whose group policy turns script execution off.
+
+Two cases shaped this:
+- Up to 0.21.0 a signed PowerShell wrapper sat beside each cmd file, and PowerShell
+  picks a `.ps1` over a `.cmd`, so a new window's default Restricted policy refused
+  `agent-bios`.
+- A per-run policy bypass is the pattern security products flag, and group policy
+  overrides it.
+
+A command file names its interpreter and release, so the installer writes it and
+records its digest. A Python outside the installation is named through `%LOCALAPPDATA%`
+and similar folder variables, or by its 8.3 name, because cmd reads a batch file in
+the console's code page. A path none of these can name in plain ASCII is refused at
+installation, with `-PrivateRuntime` as the way forward. An update from 0.21.0 removes
+its PowerShell wrappers from `bin` only while they are still the files that release
+wrote.
+
+An organization may update the CPython it deployed in place, for example from 3.14.10
+to 3.14.11 in the same folder. The installation records the approval rules it applied.
+At the next command, a changed external Python is checked against them inside the bound
+Python, without PowerShell:
+- its own signature, read through the Windows signature API;
+- CPython of the series, 64-bit x64;
+- the application probe.
+
+If all pass, the command prints a notice and records the new file. Otherwise it refuses
+with the reason and names the installer as the repair. These checks run inside the Python
+that has already started, so they keep the installation's record true; the filter before
+anything runs is the installation itself. A changed private runtime is refused, because
+it is the installation's own copy.
+
+The Start menu shortcuts open `agent-bios.cmd`. `agent-bios uninstall` removes owned
+commands, shortcuts and the owned PATH entry; private instructions, session records and
+any preexisting Python are retained.
+
+Inside PowerShell, output captured from these commands, as in `$x = agent-bios status`,
+is decoded with `[Console]::OutputEncoding`, and text piped into them is encoded with
+`$OutputEncoding`, which Windows PowerShell 5.1 sets to ASCII. Set both to UTF-8 first
+when the text may hold characters outside the console's code page. Output shown in the
+window is unaffected.
 
 This route is qualified on the Windows workflow runner in PowerShell 5.1 and 7
 with runner-only test signing, and the release workflow re-runs that

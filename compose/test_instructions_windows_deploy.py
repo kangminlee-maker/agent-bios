@@ -10,6 +10,13 @@ from unittest.mock import patch
 
 import windows_deploy as deploy
 
+# What the bootstrap passes with --python-approval: the release's runtime policy and series.
+APPROVAL = {"series": "3.14", "publisher_thumbprints": ["2650247A" + "0" * 32],
+            "publisher_identities": [{"publisher": "Python Software Foundation",
+                                      "root": "F40042E2E5F7E8EF8189FED15519AECE42C3BFA2",
+                                      "eku": "1.3.6.1.4.1.311.97.608394634.79987812.305991749.578777327"}]}
+CPYTHON_3_14_11 = {"version": [3, 14, 11], "bits": 64, "machine": "AMD64", "implementation": "cpython"}
+
 
 class Integration:
     def __init__(self):
@@ -93,14 +100,13 @@ class WindowsDeploymentTests(unittest.TestCase):
         self.temp.cleanup()
 
     def bundle(self, version="0.19.3"):
-        for relative in ("package/compose", "dependencies", "commands"):
+        for relative in ("package/compose", "dependencies"):
             (self.source / relative).mkdir(parents=True, exist_ok=True)
         (self.source / "package/package.json").write_text(json.dumps({"name": "agent-bios", "version": version}), encoding="utf-8")
         (self.source / "package/compose/runtime_entry.py").write_text("# entry fixture\n", encoding="utf-8")
         (self.source / "package/compose/native_cli.py").write_text("# native fixture\n", encoding="utf-8")
         (self.source / "dependencies/package.py").write_text("# dependencies fixture\n", encoding="utf-8")
-        for name in deploy.COMMANDS:
-            (self.source / "commands" / name).write_bytes(b"# signed static wrapper fixture\r\n")
+        (self.source / "package/compose/windows_command.py").write_text("# command fixture\n", encoding="utf-8")
 
     def factory(self, package, env):
         self.installer.env = env
@@ -115,8 +121,8 @@ class WindowsDeploymentTests(unittest.TestCase):
         return deploy.Deployment(self.root, environ=self.env, integration=self.integration,
                                  installer_factory=self.factory, probe=kwargs.pop("probe", self.probe), **kwargs)
 
-    def install(self, managed=None):
-        return self.subject.install(self.source, self.python, managed)
+    def install(self, managed=None, approval=APPROVAL):
+        return self.subject.install(self.source, self.python, managed, approval)
 
     def configured(self):
         self.installer.record_path.parent.mkdir(parents=True, exist_ok=True)
@@ -125,55 +131,291 @@ class WindowsDeploymentTests(unittest.TestCase):
     def binding(self):
         return deploy._json(self.root / "deployment.json")
 
-    def test_first_install_is_software_only_and_wrappers_are_exact_source_bytes(self):
+    def test_first_install_is_software_only_and_writes_the_commands(self):
         result = self.install()
         self.assertTrue(result["configuration_pending"])
         self.assertFalse(result["private_environment_updated"])
         self.assertEqual(self.installer.installs, 0)
         self.assertEqual(self.binding()["python"]["managed_root"], None)
-        for name in deploy.COMMANDS:
-            self.assertEqual((self.root / "bin" / name).read_bytes(), (self.source / "commands" / name).read_bytes())
+        self.assertEqual({entry.name for entry in (self.root / "bin").iterdir()}, set(deploy.COMMANDS))
         self.assertEqual(self.subject.verify()["version"], "0.19.3")
 
-    def test_install_writes_a_cmd_shim_beside_each_command_for_callers_outside_powershell(self):
-        # PATH names bin/. Windows does not run .ps1 from PATH, so without these
-        # the commands exist only for PowerShell -- cmd.exe and Win+R see nothing.
-        self.install()
-        for shim, target in deploy.SHIMS.items():
-            path = self.root / "bin" / shim
-            self.assertTrue(path.is_file(), shim)
+    def test_each_command_is_one_cmd_line_running_the_bound_python_without_powershell(self):
+        # PATH names bin/. PowerShell picks a .ps1 over a .cmd and a new window's default
+        # Restricted policy refuses it, and a per-run policy bypass is what security products
+        # flag (2026-12-01), so a command runs the bound Python itself and no script file.
+        result = self.install()
+        binding = self.binding()
+        self.assertEqual(result["path_root"], str(self.root / "bin"))
+        self.assertEqual(result["commands_root"], str(self.root / "bin"))
+        release = str(Path(binding["release_root"]).relative_to(self.root)).replace("/", "\\")
+        for name, command in deploy.COMMANDS.items():
+            path = self.root / "bin" / name
             body = path.read_bytes().decode("ascii")
-            self.assertIn(f'-File "%~dp0{target}"', body)
-            # The machine's default Restricted policy would refuse the target.
-            self.assertIn("-ExecutionPolicy Bypass", body)
-            # A caller whose PATH lacks the PowerShell directory is the caller this
-            # shim is for, so the interpreter is named by its fixed location. A bare
-            # name fails there with cmd's 9009, which a CI runner demonstrated.
-            self.assertIn('"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"', body)
-            self.assertNotIn("\npowershell.exe ", body)
-            # Arguments and the command's verdict both have to survive the hop.
-            self.assertIn("%*", body)
-            self.assertIn("exit /b %ERRORLEVEL%", body)
-            self.assertEqual(self.binding()["command_inventory"][shim], deploy._hash(path))
-        self.assertEqual({entry.name for entry in (self.root / "bin").iterdir()},
-                         set(deploy.COMMANDS) | set(deploy.SHIMS))
+            lines = body.split("\r\n")
+            self.assertEqual(lines[0], "@echo off")
+            self.assertEqual(lines[2:], [""])
+            # Uninstall deletes this file and bin/ while Python runs, so the batch has ended
+            # before Python starts and nothing after it reads the file (CI, 2026-12-01).
+            self.assertTrue(lines[1].startswith(f'(goto) 2>nul & "{self.python}" -I -X utf8 '), lines[1])
+            self.assertTrue(lines[1].endswith(
+                f'"%~dp0..\\{release}\\package\\compose\\windows_command.py" --root "%~dp0.." {command} %*'), lines[1])
+            self.assertNotIn("exit /b", body)
+            self.assertIn(f'--dependencies "%~dp0..\\{release}\\dependencies"', lines[1])
+            self.assertNotIn("powershell", body.lower())
+            self.assertNotIn("ExecutionPolicy", body)
+            self.assertEqual(binding["command_inventory"]["bin/" + name], deploy._hash(path))
 
-    def test_modified_shim_is_refused_like_a_modified_command(self):
+    def test_a_python_is_named_only_by_what_a_cmd_line_reads_alike_everywhere(self):
+        profile = self.base / "Users/홍길동"
+        env = {"USERPROFILE": str(profile), "LOCALAPPDATA": str(profile / "AppData/Local"),
+               "ProgramFiles": str(self.base / "PF")}
+        root = profile / "AppData/Local/Programs/agent-bios-script"
+        cases = [
+            # The deployment's own runtime, from the command file's folder, before any variable.
+            (root / "runtimes/abc/python.exe", "%~dp0..\\runtimes\\abc\\python.exe"),
+            # The deepest per-user folder that leaves plain ASCII.
+            (profile / "AppData/Local/Programs/Python/Python314/python.exe",
+             "%LOCALAPPDATA%\\Programs\\Python\\Python314\\python.exe"),
+            (profile / "scoop/python.exe", "%USERPROFILE%\\scoop\\python.exe"),
+            (profile / "AppData/Local/Py 100%/python.exe", "%LOCALAPPDATA%\\Py 100%%\\python.exe"),
+            # A plain path is written as it is, even under a folder with a variable: a 32-bit
+            # cmd.exe expands %ProgramFiles% to Program Files (x86). A literal % is doubled.
+            (self.base / "PF/Python 100% ok/python.exe", str(self.base / "PF/Python 100%% ok/python.exe")),
+            (self.base / "plain/python.exe", str(self.base / "plain/python.exe")),
+        ]
+        for path, expected in cases:
+            with self.subTest(path=str(path)):
+                self.assertEqual(deploy._cmd_path(path, root, env, short_path=lambda _: None), expected)
+        # Never by %ProgramFiles%, even where only that would leave plain ASCII.
+        system = {**env, "ProgramFiles": str(self.base / "프로그램")}
+        with self.assertRaisesRegex(deploy.DeploymentError, "-PrivateRuntime"):
+            deploy._cmd_path(self.base / "프로그램/Python314/python.exe", root, system, short_path=lambda _: None)
+        foreign = self.base / "업무 도구/python.exe"
+        self.assertEqual(deploy._cmd_path(foreign, root, env, short_path=lambda _: "C:\\UPMU~1\\python.exe"),
+                         "C:\\UPMU~1\\python.exe")
+        for short in (None, "C:\\업무~1\\python.exe"):
+            with self.subTest(short=short), self.assertRaisesRegex(deploy.DeploymentError, "-PrivateRuntime"):
+                deploy._cmd_path(foreign, root, env, short_path=lambda _: short)
+
+    def test_an_unnameable_python_is_refused_before_anything_is_written(self):
+        python = self.base / "업무 도구/python.exe"
+        python.parent.mkdir()
+        python.write_bytes(b"approved Python fixture")
+        with patch.object(deploy, "_short_path", return_value=None), \
+             self.assertRaisesRegex(deploy.DeploymentError, "cannot be written into a cmd file"):
+            self.subject.install(self.source, python)
+        self.assertFalse((self.root / "bin").exists())
+        self.assertFalse((self.root / "deployment.json").exists())
+
+    def legacy_layout(self):
+        """Turn the installed deployment into the shape 0.21.0 wrote: a signed PowerShell
+        wrapper beside a policy-bypassing cmd shim in bin/, files keyed by name."""
+        binding = self.binding()
+        inventory = {}
+        for name, wrapper in deploy.LEGACY_WRAPPERS.items():
+            (self.root / "bin" / wrapper).write_bytes(b"# signed static wrapper fixture\r\n")
+            (self.root / "bin" / name).write_bytes(deploy._legacy_shim(wrapper))
+            inventory[wrapper] = deploy._hash(self.root / "bin" / wrapper)
+            inventory[name] = deploy._hash(self.root / "bin" / name)
+        binding.update(commands_root=str(self.root / "bin"), command_inventory=inventory)
+        (self.root / "deployment.json").write_bytes(deploy._canonical(binding))
+
+    def test_an_update_from_the_0_21_0_layout_removes_its_powershell_wrappers(self):
         self.install()
-        self.configured()
-        shim = self.root / "bin/agent-bios.cmd"
-        shim.write_bytes(b"@echo off\r\nstart other.exe\r\n")
+        self.legacy_layout()
+        self.assertEqual(self.subject.verify()["version"], "0.19.3")  # the old shape still reads
+        self.bundle("0.19.4")
+        self.install()
+        self.assertEqual({entry.name for entry in (self.root / "bin").iterdir()}, set(deploy.COMMANDS))
+        self.assertEqual(set(self.binding()["command_inventory"]), {"bin/" + name for name in deploy.COMMANDS})
+        self.assertEqual(self.subject.verify()["version"], "0.19.4")
+
+    def test_a_changed_0_21_0_wrapper_in_bin_is_refused_not_removed(self):
+        self.install()
+        self.legacy_layout()
+        script = self.root / "bin/agent-bios.ps1"
+        script.write_text("user's script")
         self.bundle("0.19.4")
         with self.assertRaisesRegex(deploy.DeploymentError, "modified or unowned command"):
             self.install()
-        self.assertEqual(shim.read_bytes(), b"@echo off\r\nstart other.exe\r\n")
+        self.assertEqual(script.read_text(), "user's script")
+
+    def test_a_binding_claiming_the_old_layout_with_other_shims_is_refused(self):
+        self.install()
+        self.legacy_layout()
+        binding = self.binding()
+        binding["command_inventory"]["agent-bios.cmd"] = "0" * 64
+        (self.root / "deployment.json").write_bytes(deploy._canonical(binding))
+        with self.assertRaisesRegex(deploy.DeploymentError, "invalid command ownership inventory"):
+            self.subject.verify()
+
+    def test_verify_names_a_script_that_would_shadow_a_command(self):
+        self.install()
+        (self.root / "bin/agent-launch.ps1").write_text("# anything\r\n")
+        with self.assertRaisesRegex(deploy.DeploymentError, "shadow the installed commands.*agent-launch.ps1"):
+            self.subject.verify()
+
+    def test_modified_command_is_refused_before_private_update(self):
+        self.install()
+        self.configured()
+        command = self.root / "bin/agent-bios.cmd"
+        command.write_bytes(b"@echo off\r\nstart other.exe\r\n")
+        self.bundle("0.19.4")
+        with self.assertRaisesRegex(deploy.DeploymentError, "modified or unowned command"):
+            self.install()
+        self.assertEqual(command.read_bytes(), b"@echo off\r\nstart other.exe\r\n")
         self.assertEqual(self.installer.installs, 0)
 
-    def test_verify_rejects_a_replaced_shim(self):
+    def test_verify_rejects_a_replaced_command(self):
         self.install()
         (self.root / "bin/agent-launch.cmd").write_text("@echo off\r\n")
         with self.assertRaises(deploy.DeploymentError):
             self.subject.verify()
+
+    def command_environment(self, **overrides):
+        import windows_command
+        binding = self.binding()
+        arguments = {"environ": dict(self.env), "executable": str(self.python),
+                     "here": Path(binding["application_root"]) / "compose/windows_command.py"}
+        arguments.update(overrides)
+        return windows_command.prepare(self.root, **arguments)
+
+    def test_the_command_selects_the_saved_private_roots_for_its_own_process(self):
+        self.install()
+        binding = self.binding()
+        environ = self.command_environment()
+        for name, value in binding["private_environment"].items():
+            self.assertEqual(environ[name], value)
+        self.assertEqual(environ["AGENT_BIOS_WINDOWS_BINDING"], str(self.root / "deployment.json"))
+
+    def test_the_command_refuses_what_the_powershell_wrappers_refused(self):
+        self.install()
+        binding = self.binding()
+        cases = {
+            "no longer binds": dict(here=self.base / "elsewhere/compose/windows_command.py"),
+            "bound Python is missing or changed": dict(executable=str(self.base / "other/python.exe")),
+            "differs from the saved deployment root": dict(environ={**self.env, "CODEX_HOME": str(self.base / "x")}),
+        }
+        for message, overrides in cases.items():
+            with self.subTest(message=message), self.assertRaisesRegex(deploy.DeploymentError, message):
+                self.command_environment(**overrides)
+        binding["private_environment"].pop("CODEX_HOME")
+        (self.root / "deployment.json").write_bytes(deploy._canonical(binding))
+        with self.assertRaisesRegex(deploy.DeploymentError, "private environment binding is incomplete"):
+            self.command_environment()
+
+    def test_installation_records_the_approval_the_bootstrap_applied(self):
+        self.install()
+        self.assertEqual(self.binding()["python"]["approval"], APPROVAL)
+        broken = {
+            "a missing field": {k: v for k, v in APPROVAL.items() if k != "series"},
+            "a minor-only series": {**APPROVAL, "series": "14"},
+            "a short thumbprint": {**APPROVAL, "publisher_thumbprints": ["ABC"]},
+            "the shared 1.0 usage": {**APPROVAL, "publisher_identities": [{**APPROVAL["publisher_identities"][0],
+                                                                          "eku": "1.3.6.1.4.1.311.97.1.0"}]},
+            "nothing approved": {**APPROVAL, "publisher_thumbprints": [], "publisher_identities": []},
+        }
+        for name, approval in broken.items():
+            with self.subTest(name), self.assertRaisesRegex(deploy.DeploymentError, "invalid Python approval policy"):
+                self.deployment().install(self.source, self.python, None, approval)
+        with self.assertRaises(SystemExit):
+            deploy.main(["install", "--source", str(self.source), "--python", str(self.python), "--root", str(self.root)])
+
+    def updated_in_place(self):
+        """IT replaces the Python it deployed with the next patch release at the same path."""
+        self.python.write_bytes(b"approved Python fixture, the next patch release")
+        return deploy._hash(self.python)
+
+    def test_an_external_python_updated_in_place_is_relinked_when_it_still_passes(self):
+        import contextlib
+        import io
+        self.install()
+        before = self.binding()
+        current = self.updated_in_place()
+        checks = []
+        notice = io.StringIO()
+        with contextlib.redirect_stderr(notice):
+            self.command_environment(running=CPYTHON_3_14_11,
+                                     check_publisher=lambda *args: checks.append(args), probe=self.probe)
+        self.assertEqual(checks, [(self.python, APPROVAL)])
+        self.assertEqual(self.probes[-1]["python"]["sha256"], current, "the probe runs the changed file")
+        after = self.binding()
+        self.assertEqual(after["python"]["sha256"], current)
+        self.assertEqual({**after, "python": None}, {**before, "python": None}, "only the Python's digest moves")
+        self.assertIn("changed since installation", notice.getvalue())
+        self.assertIn("3.14.11", notice.getvalue())
+        self.command_environment(check_publisher=lambda *args: checks.append(args))
+        self.assertEqual(len(checks), 1, "a re-linked Python is not checked again")
+        self.assertEqual(self.subject.verify()["version"], "0.19.3")
+
+    def test_a_changed_python_failing_any_installation_rule_is_refused_and_not_relinked(self):
+        self.install()
+        recorded = self.binding()["python"]["sha256"]
+        self.updated_in_place()
+
+        def refuse(*_args):
+            raise deploy.DeploymentError("Signature approval failed for the file (NotSigned; no signature of its own).")
+
+        def failing_probe(_binding):
+            raise deploy.DeploymentError("staged application probe failed: no module")
+
+        cases = {
+            "another series": (dict(running={**CPYTHON_3_14_11, "version": [3, 15, 0]}), "no longer CPython 3.14 x64"),
+            "32-bit": (dict(running={**CPYTHON_3_14_11, "bits": 32}), "no longer CPython 3.14 x64"),
+            "ARM64": (dict(running={**CPYTHON_3_14_11, "machine": "ARM64"}), "no longer CPython 3.14 x64"),
+            "another implementation": (dict(running={**CPYTHON_3_14_11, "implementation": "pypy"}),
+                                       "no longer CPython 3.14 x64"),
+            "its signature": (dict(running=CPYTHON_3_14_11, check_publisher=refuse), "Signature approval failed"),
+            "the application probe": (dict(running=CPYTHON_3_14_11, check_publisher=lambda *a: None,
+                                           probe=failing_probe), "probe failed"),
+        }
+        for name, (overrides, message) in cases.items():
+            with self.subTest(name), self.assertRaisesRegex(deploy.DeploymentError, message):
+                self.command_environment(**overrides)
+            self.assertEqual(self.binding()["python"]["sha256"], recorded, name)
+
+    def test_a_changed_private_runtime_or_an_unrecorded_approval_is_refused(self):
+        self.install(self.python.parent)
+        bound = Path(self.binding()["python"]["path"])
+        bound.write_bytes(b"damaged private runtime")
+        with self.assertRaisesRegex(deploy.DeploymentError, "private Python runtime .* changed"):
+            self.command_environment(executable=str(bound), running=CPYTHON_3_14_11,
+                                     check_publisher=lambda *a: self.fail("a private runtime is not re-approved"))
+        # A binding written before 0.21.1 has no approval to check a changed file against.
+        root = self.root
+        self.root = self.base / "older installation"
+        self.subject = self.deployment()
+        self.install(approval=None)
+        self.updated_in_place()
+        with self.assertRaisesRegex(deploy.DeploymentError, "recorded no approval"):
+            self.command_environment(running=CPYTHON_3_14_11,
+                                     check_publisher=lambda *a: self.fail("nothing to check against"))
+        self.root = root
+
+    def test_the_publisher_check_reads_the_file_in_this_process(self):
+        # No PowerShell after installation: a security product may flag Python starting it
+        # with code passed as text, and a restricted PowerShell cannot run the check at all.
+        import windows_signer
+        with patch.object(deploy.subprocess, "run", side_effect=AssertionError("no child process")), \
+             patch.object(windows_signer, "file_signer", return_value=windows_signer.Signer("HashMismatch")):
+            with self.assertRaisesRegex(deploy.DeploymentError,
+                                        "not approved: Signature approval failed .*HashMismatch; no signature of its own"):
+                deploy._check_publisher(self.python, APPROVAL)
+        signer = windows_signer.Signer("Valid", "AB" * 20, "Python Software Foundation",
+                                       APPROVAL["publisher_identities"][0]["root"], (APPROVAL["publisher_identities"][0]["eku"],))
+        with patch.object(windows_signer, "file_signer", return_value=signer):
+            deploy._check_publisher(self.python, APPROVAL)
+        with patch.object(windows_signer, "file_signer", side_effect=OSError("cannot read a certificate thumbprint")), \
+             self.assertRaisesRegex(deploy.DeploymentError, "not approved: cannot read"):
+            deploy._check_publisher(self.python, APPROVAL)
+
+
+    def test_a_command_line_the_installer_did_not_write_is_refused(self):
+        import windows_command
+        for argv in ([], ["--root", str(self.root)], ["--root", str(self.root), "python"], ["agent-bios"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(windows_command.main(argv), 2)
 
     def test_configured_update_calls_native_preserving_selection_and_runtime_identity(self):
         self.install()
@@ -241,8 +483,8 @@ class WindowsDeploymentTests(unittest.TestCase):
             self.install()
         self.assertFalse(self.root.exists())
 
-    def test_missing_wrapper_does_not_create_installation(self):
-        (self.source / "commands/agent-launch.ps1").unlink()
+    def test_missing_command_entry_does_not_create_installation(self):
+        (self.source / "package/compose/windows_command.py").unlink()
         with self.assertRaisesRegex(deploy.DeploymentError, "incomplete application bundle"):
             self.install()
         self.assertFalse(self.root.exists())
@@ -263,17 +505,6 @@ class WindowsDeploymentTests(unittest.TestCase):
         with self.assertRaisesRegex(deploy.DeploymentError, "unexpected files"):
             self.install()
         self.assertEqual(unknown.read_text(), "keep")
-
-    def test_modified_stable_command_refused_before_private_update(self):
-        self.install()
-        self.configured()
-        command = self.root / "bin/agent-bios.ps1"
-        command.write_text("user's script")
-        self.bundle("0.19.4")
-        with self.assertRaisesRegex(deploy.DeploymentError, "modified or unowned command"):
-            self.install()
-        self.assertEqual(command.read_text(), "user's script")
-        self.assertEqual(self.installer.installs, 0)
 
     def test_bad_probe_does_not_publish_binding_or_update_private_state(self):
         self.install()
@@ -331,7 +562,7 @@ class WindowsDeploymentTests(unittest.TestCase):
             self.install()
         self.assertEqual((self.root / "owner.json").read_bytes(), before)
         self.assertFalse((self.root / "deployment.json").exists())
-        self.assertFalse((self.root / "bin/agent-bios.ps1").exists())
+        self.assertFalse((self.root / "bin/agent-bios.cmd").exists())
         self.assertEqual(self.installer.installs, 0)
 
     def test_detached_root_keeps_version_floor(self):
@@ -392,7 +623,7 @@ class WindowsDeploymentTests(unittest.TestCase):
         self.configured()
         personal = self.state / "personal.md"
         personal.write_text("personal instructions")
-        command = self.root / "bin/agent-launch.ps1"
+        command = self.root / "bin/agent-launch.cmd"
         command.write_text("user customized")
         binding = self.binding()
         result = self.subject.uninstall()
@@ -402,10 +633,9 @@ class WindowsDeploymentTests(unittest.TestCase):
         self.assertEqual(result["retained_release_paths"], [binding["release_root"]])
         self.assertEqual(result["retained_runtime_paths"], [binding["python"]["managed_root"]])
         self.assertFalse((self.root / "deployment.json").exists())
-        self.assertFalse((self.root / "bin/agent-bios.ps1").exists())
-        # An owned shim leaves with its command; a customized one is retained like any edit.
+        # An owned command leaves; a customized one is retained like any edit.
         self.assertFalse((self.root / "bin/agent-bios.cmd").exists())
-        self.assertFalse((self.root / "bin/agent-launch.cmd").exists())
+        self.assertIn(str(command), result["retained_paths"])
         self.assertTrue(Path(binding["python"]["path"]).exists())
 
     def test_external_python_survives_uninstall(self):
@@ -422,7 +652,7 @@ class WindowsDeploymentTests(unittest.TestCase):
             self.subject.uninstall()
         self.assertEqual(self.installer.uninstalls, 0)
         self.assertEqual(self.integration.removed, [])
-        self.assertTrue((self.root / "bin/agent-bios.ps1").exists())
+        self.assertTrue((self.root / "bin/agent-bios.cmd").exists())
 
     def test_forged_tree_ownership_is_rejected_before_private_removal(self):
         self.install()
@@ -511,6 +741,30 @@ class WindowsDeploymentTests(unittest.TestCase):
                 self.integration.apply(self.root, {})
         self.assertEqual(self.integration.writes, [])
 
+    def test_start_menu_shortcuts_open_the_installed_command(self):
+        # A shortcut runs exactly what a typed `agent-bios` runs, so no PowerShell script and
+        # no execution policy stands between it and the application.
+        self.root.mkdir(parents=True)
+        integration = MemoryWindowsIntegration()
+        targets = []
+        integration._shortcut = lambda target, destination, command: (
+            targets.append(target), destination.write_text(command, encoding="utf-8"))
+        with patch.dict(os.environ, {"APPDATA": str(self.base / "roaming")}):
+            integration.apply(self.root, {})
+        self.assertEqual(targets, [self.root / "bin/agent-bios.cmd"] * 2)
+        calls = []
+        with patch.dict(os.environ, {"SystemRoot": str(self.base / "Windows")}), \
+             patch.object(deploy.subprocess, "run",
+                          side_effect=lambda argv, **kw: calls.append((argv, kw)) or
+                          type("Done", (), {"returncode": 0, "stdout": "", "stderr": ""})()):
+            deploy.WindowsIntegration._shortcut(integration, self.root / "bin/agent-bios.cmd",
+                                                self.base / "x.lnk", "install")
+        script = calls[0][0][-1]
+        self.assertNotIn("ExecutionPolicy", script)
+        self.assertIn("$env:AGENT_BIOS_SHORTCUT_TARGET, $env:AGENT_BIOS_SHORTCUT_COMMAND", script)
+        self.assertEqual(calls[0][1]["env"]["AGENT_BIOS_SHORTCUT_TARGET"], str(self.root / "bin/agent-bios.cmd"))
+        self.assertEqual(calls[0][1]["env"]["AGENT_BIOS_SHORTCUT_COMMAND"], "install")
+
     def test_modified_start_menu_shortcut_is_preserved(self):
         self.root.mkdir(parents=True)
         self.integration = MemoryWindowsIntegration()
@@ -552,6 +806,42 @@ class WindowsDeploymentTests(unittest.TestCase):
                 self.integration.remove(self.root, receipt)
         self.assertEqual(self.integration.value, original_path)
         self.assertTrue(self.python.is_file())
+
+
+class WindowsSignerRuleTests(unittest.TestCase):
+    """windows_signer.approves is the second reader of Assert-Publisher's rule; the Windows
+    smoke holds both readers to one verdict on real files, this holds the rule's cases."""
+
+    def test_the_rule_matches_assert_publisher_case_for_case(self):
+        import windows_signer
+        identity = APPROVAL["publisher_identities"][0]
+        pinned = APPROVAL["publisher_thumbprints"][0]
+        Signer = windows_signer.Signer
+        cases = {
+            "a pinned certificate, any case": (Signer("Valid", pinned.lower()), True),
+            "the identity, root in any case": (Signer("Valid", "C" * 40, "PSF", identity["root"].lower(),
+                                                      ("1.3.6.1.5.5.7.3.3", identity["eku"])), True),
+            "the identity's usage in another case is another usage": (
+                Signer("Valid", "C" * 40, "PSF", identity["root"], (identity["eku"].upper() + "X",)), False),
+            "the shared usage only": (Signer("Valid", "C" * 40, "PSF", identity["root"], ("1.3.6.1.4.1.311.97.1.0",)), False),
+            "the usage under another root": (Signer("Valid", "C" * 40, "PSF", "D" * 40, (identity["eku"],)), False),
+            "the usage with no root reached": (Signer("Valid", "C" * 40, "PSF", None, (identity["eku"],)), False),
+            "a pinned certificate whose signature fails": (Signer("HashMismatch", pinned), False),
+            "no signature of its own": (Signer("NotSigned"), False),
+            "nothing read": (None, False),
+        }
+        for name, (signer, expected) in cases.items():
+            with self.subTest(name):
+                self.assertIs(windows_signer.approves(signer, APPROVAL), expected)
+
+    def test_a_refusal_names_the_status_and_the_signer_as_the_bootstrap_does(self):
+        import windows_signer
+        signed = windows_signer.Signer("Valid", "C" * 40, "Someone Else")
+        with self.assertRaisesRegex(ValueError, r"Signature approval failed for 'x' \(Valid; signed by Someone Else, C{40}\)\. "
+                                                r"Use the approved distribution"):
+            windows_signer.assert_publisher(Path("x"), APPROVAL, read=lambda path: signed)
+        with self.assertRaisesRegex(ValueError, r"\(NotSigned; no signature of its own\)"):
+            windows_signer.assert_publisher(Path("x"), APPROVAL, read=lambda path: windows_signer.Signer("NotSigned"))
 
 
 if __name__ == "__main__":

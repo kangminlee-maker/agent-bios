@@ -88,11 +88,11 @@ if (-not ([string]$resolved.Source).StartsWith($bin + '\', [StringComparison]::O
 Write-Host "agent-bios resolves to $($resolved.Source) in the window that ran the command."
 '@
 
+    # bin\agent-bios.cmd is what PATH reaches in every release this address has served:
+    # beside a PowerShell wrapper before 0.21.1, running the bound Python itself after.
     function Assert-Installed([string]$Name, [string]$Root) {
-        foreach ($command in 'agent-bios.ps1', 'agent-bios.cmd') {
-            if (-not (Test-Path -LiteralPath (Join-Path $Root "bin\$command") -PathType Leaf)) {
-                throw "$($Name): bin\$command was not installed under $Root"
-            }
+        if (-not (Test-Path -LiteralPath (Join-Path $Root 'bin\agent-bios.cmd') -PathType Leaf)) {
+            throw "$($Name): bin\agent-bios.cmd was not installed under $Root"
         }
         Write-Host "$($Name): installed under $Root"
     }

@@ -133,6 +133,28 @@ class WindowsReleaseCommandTests(unittest.TestCase):
         self.assertEqual(len(re.findall(r"Assert-Publisher \$\w+(?:\.FullName)? \$(?:manifest\.runtime|Runtime)\b",
                                         template)), 2)
 
+    def test_a_changed_python_is_judged_by_the_policy_and_rule_the_bootstrap_applied(self):
+        # An IT update changes a reused Python in place; the installed application re-approves
+        # it (D-20261201-edd752) in Python with windows_signer, against the policy the
+        # bootstrap recorded. Two readers of one rule: the Windows smoke compares their verdicts
+        # on real files, and this pins the rule's comparisons on both sides.
+        template = (BUILDER_PATH.parents[2] / "packages/windows/script-install.ps1").read_text(encoding="utf-8-sig")
+        written = re.search(r"\$approval = \[ordered\]@\{(.*?)\n    \[IO\.File\]", template, re.S).group(1)
+        for key in ("series", "publisher_thumbprints", "publisher_identities", "publisher", "root", "eku"):
+            self.assertRegex(written, rf"\b{key} = ")
+        self.assertIn("$manifest.runtime.publisher_thumbprints", written)
+        self.assertIn("$manifest.runtime.publisher_identities", written)
+        self.assertIn("'--python-approval', $approvalPath", template)
+        rule = builder.installer_function("Assert-Publisher")
+        for comparison in ("$signature.Status -eq 'Valid'", "-icontains $signer.Thumbprint",
+                           "$signer.Root -ieq $identity.root", "@($signer.Usages) -ccontains $identity.eku"):
+            self.assertIn(comparison, rule)
+        mirror = (BUILDER_PATH.parents[2] / "compose/windows_signer.py").read_text(encoding="utf-8")
+        for comparison in ('signer.status != "Valid"', "signer.thumbprint.upper() in {value.upper()",
+                           'signer.root.upper() == identity["root"].upper()', 'identity["eku"] in signer.usages'):
+            self.assertIn(comparison, mirror)
+        self.assertNotIn("subprocess", mirror, "the reader starts no program: it is the operating system's API")
+
     def test_runtime_publishers_pin_certificates_and_prove_identities(self):
         eku = "1.3.6.1.4.1.311.97.1.2.3.4"
         runtime = {"publisher_identities": [{"publisher": "PSF", "root": "R" * 40, "eku": eku}]}

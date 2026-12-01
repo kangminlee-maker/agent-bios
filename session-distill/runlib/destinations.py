@@ -2284,7 +2284,10 @@ def _self_test_body(failures, ran):
                 ".expanduser()") else "the excerpt is what was read", "yes")
     control("and a multi-line statement is read to where its parentheses balance, because one line "
             "of it establishes nothing",
-            fixed_destination({}, "/h", source_text=source_line("launch/agent-launch.py", 8314))[1],
+            fixed_destination({}, "/h", source_text=source_line(
+                "launch/agent-launch.py", next(entry["derived_at_line"] for row in writers()
+                                               if row["writer"] == "launch/agent-launch.py"
+                                               for entry in row["fixed_roots"])))[1],
             "<home>/.local/share/agent-bios/corpus-status.json")
 
     # ---- the four channels an environment cannot close ---------------------------------------

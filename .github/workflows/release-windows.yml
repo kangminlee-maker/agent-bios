@@ -191,7 +191,7 @@ jobs:
           Invoke-Expression ($command + " -NoLaunch -InstallRoot '" + $root.Replace("'", "''") + "'")
           if ($LASTEXITCODE -ne 0) { throw "The published command failed (exit $LASTEXITCODE)." }
           $resolved = Get-Command agent-bios -ErrorAction Stop
-          if ($resolved.Source -ine (Join-Path $root 'bin\agent-bios.ps1')) { throw "agent-bios resolved to $($resolved.Source)" }
+          if ($resolved.Source -ine (Join-Path $root 'bin\agent-bios.cmd')) { throw "agent-bios resolved to $($resolved.Source)" }
           # -NoLaunch leaves configuration pending; the private install record comes from install.
           $ErrorActionPreference = 'Continue'
           $configured = & $resolved.Source install --non-interactive

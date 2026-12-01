@@ -4967,6 +4967,21 @@ def _textual_api() -> tuple[Any, ...]:
             Input, OptionList, Static, Option, Text, Theme)
 
 
+def terminal_renders_textual(environ: Any = None, platform: str | None = None) -> bool:
+    """Whether the terminal, by its TERM, can show the Textual UI.
+
+    A Windows console (conhost, Windows Terminal) sets no TERM at all and Textual drives
+    it through the console API, so there only an explicit "dumb" declines, which is the
+    rule the installer's wizard already follows. Requiring a TERM there sent every
+    Windows launch to the numbered prompts without a word (2026-12-01). On POSIX a
+    missing TERM still declines: no terminal emulator is attached.
+    """
+    term = (os.environ if environ is None else environ).get("TERM", "")
+    if term == "dumb":
+        return False
+    return bool(term) or (os.name if platform is None else platform) == "nt"
+
+
 def textual_importable() -> bool:
     try:
         _textual_api()
@@ -9442,7 +9457,10 @@ def pick_mode_and_preset(
                 mode_options = [o for o in mode_options if o.value != DISTILL_MODE]
             if private_instructions_enabled():
                 mode_options.append(MenuOption(UNDERSTAND_OPTION, t("understand.title"), t("understand.description")))
-                mode_options.append(MenuOption(SHELL_CONNECTION_OPTION, t("shell.title"), t("shell.description")))
+                # The connection edits a zsh startup file. Windows has none, and connecting
+                # there would not make a bare claude open this launcher.
+                if os.name != "nt":
+                    mode_options.append(MenuOption(SHELL_CONNECTION_OPTION, t("shell.title"), t("shell.description")))
             if config_path is not None:
                 mode_options.append(
                     MenuOption(
@@ -11346,7 +11364,7 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         interactive_setup
         and tty
         and not rich_ui_declined
-        and os.environ.get("TERM", "") not in {"", "dumb"}
+        and terminal_renders_textual()
     )
     if use_textual:
         bundled = bundled_ui and _activate_cli_ui_runtime()
