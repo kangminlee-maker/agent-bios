@@ -154,7 +154,10 @@ class Driver:
                   "$command = Get-Command agent-bios -ErrorAction Stop; "
                   "$version = agent-bios --version; "
                   "if ($LASTEXITCODE -ne 0) { throw ('agent-bios exit ' + $LASTEXITCODE) }; "
-                  "agent-bios no-such-command 2>&1 | Out-Null; $refused = $LASTEXITCODE; ")
+                  # Windows PowerShell 5.1 turns a native command's stderr into a terminating
+                  # error under Stop; the exit status is what this asks about.
+                  "$ErrorActionPreference = 'Continue'; agent-bios no-such-command 2>$null | Out-Null; "
+                  "$refused = $LASTEXITCODE; $ErrorActionPreference = 'Stop'; ")
         report = self.ps_json(shell, source + self.emit(
             "@{ version = [string]$version; type = [string]$command.CommandType; source = [string]$command.Source; "
             "refused = $refused }"), env)
