@@ -147,10 +147,13 @@ class WindowsDeploymentTests(unittest.TestCase):
             body = path.read_bytes().decode("ascii")
             lines = body.split("\r\n")
             self.assertEqual(lines[0], "@echo off")
-            self.assertEqual(lines[2:], [""], "one command line: uninstall deletes this file while it runs")
-            self.assertTrue(lines[1].startswith(f'"{self.python}" -I -X utf8 '), lines[1])
-            self.assertIn(f'"%~dp0..\\{release}\\package\\compose\\windows_command.py" --root "%~dp0.." {command} %* & exit /b',
-                          lines[1])
+            self.assertEqual(lines[2:], [""])
+            # Uninstall deletes this file and bin/ while Python runs, so the batch has ended
+            # before Python starts and nothing after it reads the file (CI, 2026-12-01).
+            self.assertTrue(lines[1].startswith(f'(goto) 2>nul & "{self.python}" -I -X utf8 '), lines[1])
+            self.assertTrue(lines[1].endswith(
+                f'"%~dp0..\\{release}\\package\\compose\\windows_command.py" --root "%~dp0.." {command} %*'), lines[1])
+            self.assertNotIn("exit /b", body)
             self.assertIn(f'--dependencies "%~dp0..\\{release}\\dependencies"', lines[1])
             self.assertNotIn("powershell", body.lower())
             self.assertNotIn("ExecutionPolicy", body)

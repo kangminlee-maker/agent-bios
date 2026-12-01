@@ -119,13 +119,16 @@ def _command_file(name: str, binding: dict[str, Any], root: Path, environ: dict[
     """bin/<name>: run the bound Python on this release's windows_command.py.
 
     The interpreter and the release are named in the file, so no lookup on PATH and no
-    PowerShell stands between the caller and the application. One line: the uninstall
-    command deletes this file while it runs, and cmd reads a batch file line by line."""
+    PowerShell stands between the caller and the application. `(goto) 2>nul` ends the
+    batch before Python starts; the rest of the line, already expanded, runs in the
+    caller's context. Uninstall deletes this file and bin/ while Python runs, and any
+    later step of the batch, even `exit /b`, reads the file again (CI, 2026-12-01: "The
+    system cannot find the path specified", exit 1). Python's status is the command's."""
     release = str(Path(binding["release_root"]).relative_to(root)).replace("/", "\\")
     python = _cmd_path(Path(binding["python"]["path"]), root, environ, short_path)
     compose = f"%~dp0..\\{release}\\package\\compose"
-    line = (f'"{python}" -I -X utf8 "{compose}\\{ENTRY}" --dependencies "%~dp0..\\{release}\\dependencies" '
-            f'--script "{compose}\\{COMMAND_ENTRY}" --root "%~dp0.." {COMMANDS[name]} %* & exit /b')
+    line = (f'(goto) 2>nul & "{python}" -I -X utf8 "{compose}\\{ENTRY}" --dependencies "%~dp0..\\{release}\\dependencies" '
+            f'--script "{compose}\\{COMMAND_ENTRY}" --root "%~dp0.." {COMMANDS[name]} %*')
     return ("@echo off\r\n" + line + "\r\n").encode("ascii")
 
 

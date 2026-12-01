@@ -267,7 +267,8 @@ class Driver:
             prefix = f"$payload = {quote(input_text)}; "
             pipeline = "$payload | "
         command = f"{pipeline}& {quote(root / 'bin/agent-bios.cmd')} " + " ".join(quote(arg) for arg in args)
-        source = prefix + f"$lines = @({command}); if ($LASTEXITCODE -ne 0) {{ throw ('agent-bios exit ' + $LASTEXITCODE) }}; "
+        source = prefix + (f"$lines = @({command}); if ($LASTEXITCODE -ne 0) "
+                           "{ throw ('agent-bios exit ' + $LASTEXITCODE + '; output: ' + ($lines -join ' | ')) }; ")
         source += "$result = $lines -join [Environment]::NewLine; "
         if as_json:
             source += "$result = $result | ConvertFrom-Json; "

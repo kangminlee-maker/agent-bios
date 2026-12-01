@@ -41,10 +41,15 @@ boundary on the machine stay as they were.
 ## What changed
 
 - `compose/windows_deploy.py` writes `bin/agent-bios.cmd` and `bin/agent-launch.cmd` at
-  installation and records their SHA-256 in `command_inventory`. Each file is one line,
-  because uninstall deletes it while it runs and cmd reads a batch file line by line:
+  installation and records their SHA-256 in `command_inventory`. Each file is one line:
 
-  `"<python>" -I -X utf8 "%~dp0..\releases\<sha>\package\compose\runtime_entry.py" --dependencies "…\dependencies" --script "…\compose\windows_command.py" --root "%~dp0.." agent-bios %* & exit /b`
+  `(goto) 2>nul & "<python>" -I -X utf8 "%~dp0..\releases\<sha>\package\compose\runtime_entry.py" --dependencies "…\dependencies" --script "…\compose\windows_command.py" --root "%~dp0.." agent-bios %*`
+
+  `(goto) 2>nul` ends the batch before Python starts. The rest of the line, already
+  expanded, runs in the caller's context, and Python's exit status is the command's.
+  Uninstall deletes the file and `bin` while Python runs. The first Windows run ended the
+  line with `& exit /b`, and even that read the file again: "The system cannot find the
+  path specified", exit 1.
 
   cmd decodes a batch line in the console's code page, so only printable ASCII is
   written literally. `_cmd_path` picks how to name the interpreter, in this order:
@@ -93,9 +98,10 @@ boundary on the machine stay as they were.
 ## Verification
 
 - Off Windows, `compose/test_instructions_windows_deploy.py` passes 50 tests. Each new
-  check was then reverted alone, 22 mutations in all, and each made a named test fail.
+  check was then reverted alone, 24 mutations in all, and each made a named test fail.
   The mutations covered:
-  - the one-line form and the shortcut target;
+  - the `(goto) 2>nul` prefix, a trailing `exit /b`, a second line, and the shortcut
+    target;
   - each path-naming rule, their order, `%` escaping, the ASCII rule, and the exclusion
     of `%ProgramFiles%`;
   - each refusal in `windows_command.prepare` and its usage check;
