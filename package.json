@@ -120,6 +120,7 @@
     "compose/runtime_entry.py",
     "compose/windows_deploy.py",
     "compose/windows_command.py",
+    "compose/windows_signer.py",
     "!**/__pycache__",
     "!**/__pycache__/**",
     "!**/*.pyc",

@@ -10,6 +10,13 @@ from unittest.mock import patch
 
 import windows_deploy as deploy
 
+# What the bootstrap passes with --python-approval: the release's runtime policy and series.
+APPROVAL = {"series": "3.14", "publisher_thumbprints": ["2650247A" + "0" * 32],
+            "publisher_identities": [{"publisher": "Python Software Foundation",
+                                      "root": "F40042E2E5F7E8EF8189FED15519AECE42C3BFA2",
+                                      "eku": "1.3.6.1.4.1.311.97.608394634.79987812.305991749.578777327"}]}
+CPYTHON_3_14_11 = {"version": [3, 14, 11], "bits": 64, "machine": "AMD64", "implementation": "cpython"}
+
 
 class Integration:
     def __init__(self):
@@ -114,8 +121,8 @@ class WindowsDeploymentTests(unittest.TestCase):
         return deploy.Deployment(self.root, environ=self.env, integration=self.integration,
                                  installer_factory=self.factory, probe=kwargs.pop("probe", self.probe), **kwargs)
 
-    def install(self, managed=None):
-        return self.subject.install(self.source, self.python, managed)
+    def install(self, managed=None, approval=APPROVAL):
+        return self.subject.install(self.source, self.python, managed, approval)
 
     def configured(self):
         self.installer.record_path.parent.mkdir(parents=True, exist_ok=True)
@@ -293,14 +300,116 @@ class WindowsDeploymentTests(unittest.TestCase):
         for message, overrides in cases.items():
             with self.subTest(message=message), self.assertRaisesRegex(deploy.DeploymentError, message):
                 self.command_environment(**overrides)
-        self.python.write_bytes(b"replaced interpreter")
-        with self.assertRaisesRegex(deploy.DeploymentError, "bound Python is missing or changed"):
-            self.command_environment()
-        self.python.write_bytes(b"approved Python fixture")
         binding["private_environment"].pop("CODEX_HOME")
         (self.root / "deployment.json").write_bytes(deploy._canonical(binding))
         with self.assertRaisesRegex(deploy.DeploymentError, "private environment binding is incomplete"):
             self.command_environment()
+
+    def test_installation_records_the_approval_the_bootstrap_applied(self):
+        self.install()
+        self.assertEqual(self.binding()["python"]["approval"], APPROVAL)
+        broken = {
+            "a missing field": {k: v for k, v in APPROVAL.items() if k != "series"},
+            "a minor-only series": {**APPROVAL, "series": "14"},
+            "a short thumbprint": {**APPROVAL, "publisher_thumbprints": ["ABC"]},
+            "the shared 1.0 usage": {**APPROVAL, "publisher_identities": [{**APPROVAL["publisher_identities"][0],
+                                                                          "eku": "1.3.6.1.4.1.311.97.1.0"}]},
+            "nothing approved": {**APPROVAL, "publisher_thumbprints": [], "publisher_identities": []},
+        }
+        for name, approval in broken.items():
+            with self.subTest(name), self.assertRaisesRegex(deploy.DeploymentError, "invalid Python approval policy"):
+                self.deployment().install(self.source, self.python, None, approval)
+        with self.assertRaises(SystemExit):
+            deploy.main(["install", "--source", str(self.source), "--python", str(self.python), "--root", str(self.root)])
+
+    def updated_in_place(self):
+        """IT replaces the Python it deployed with the next patch release at the same path."""
+        self.python.write_bytes(b"approved Python fixture, the next patch release")
+        return deploy._hash(self.python)
+
+    def test_an_external_python_updated_in_place_is_relinked_when_it_still_passes(self):
+        import contextlib
+        import io
+        self.install()
+        before = self.binding()
+        current = self.updated_in_place()
+        checks = []
+        notice = io.StringIO()
+        with contextlib.redirect_stderr(notice):
+            self.command_environment(running=CPYTHON_3_14_11,
+                                     check_publisher=lambda *args: checks.append(args), probe=self.probe)
+        self.assertEqual(checks, [(self.python, APPROVAL)])
+        self.assertEqual(self.probes[-1]["python"]["sha256"], current, "the probe runs the changed file")
+        after = self.binding()
+        self.assertEqual(after["python"]["sha256"], current)
+        self.assertEqual({**after, "python": None}, {**before, "python": None}, "only the Python's digest moves")
+        self.assertIn("changed since installation", notice.getvalue())
+        self.assertIn("3.14.11", notice.getvalue())
+        self.command_environment(check_publisher=lambda *args: checks.append(args))
+        self.assertEqual(len(checks), 1, "a re-linked Python is not checked again")
+        self.assertEqual(self.subject.verify()["version"], "0.19.3")
+
+    def test_a_changed_python_failing_any_installation_rule_is_refused_and_not_relinked(self):
+        self.install()
+        recorded = self.binding()["python"]["sha256"]
+        self.updated_in_place()
+
+        def refuse(*_args):
+            raise deploy.DeploymentError("Signature approval failed for the file (NotSigned; no signature of its own).")
+
+        def failing_probe(_binding):
+            raise deploy.DeploymentError("staged application probe failed: no module")
+
+        cases = {
+            "another series": (dict(running={**CPYTHON_3_14_11, "version": [3, 15, 0]}), "no longer CPython 3.14 x64"),
+            "32-bit": (dict(running={**CPYTHON_3_14_11, "bits": 32}), "no longer CPython 3.14 x64"),
+            "ARM64": (dict(running={**CPYTHON_3_14_11, "machine": "ARM64"}), "no longer CPython 3.14 x64"),
+            "another implementation": (dict(running={**CPYTHON_3_14_11, "implementation": "pypy"}),
+                                       "no longer CPython 3.14 x64"),
+            "its signature": (dict(running=CPYTHON_3_14_11, check_publisher=refuse), "Signature approval failed"),
+            "the application probe": (dict(running=CPYTHON_3_14_11, check_publisher=lambda *a: None,
+                                           probe=failing_probe), "probe failed"),
+        }
+        for name, (overrides, message) in cases.items():
+            with self.subTest(name), self.assertRaisesRegex(deploy.DeploymentError, message):
+                self.command_environment(**overrides)
+            self.assertEqual(self.binding()["python"]["sha256"], recorded, name)
+
+    def test_a_changed_private_runtime_or_an_unrecorded_approval_is_refused(self):
+        self.install(self.python.parent)
+        bound = Path(self.binding()["python"]["path"])
+        bound.write_bytes(b"damaged private runtime")
+        with self.assertRaisesRegex(deploy.DeploymentError, "private Python runtime .* changed"):
+            self.command_environment(executable=str(bound), running=CPYTHON_3_14_11,
+                                     check_publisher=lambda *a: self.fail("a private runtime is not re-approved"))
+        # A binding written before 0.21.1 has no approval to check a changed file against.
+        root = self.root
+        self.root = self.base / "older installation"
+        self.subject = self.deployment()
+        self.install(approval=None)
+        self.updated_in_place()
+        with self.assertRaisesRegex(deploy.DeploymentError, "recorded no approval"):
+            self.command_environment(running=CPYTHON_3_14_11,
+                                     check_publisher=lambda *a: self.fail("nothing to check against"))
+        self.root = root
+
+    def test_the_publisher_check_reads_the_file_in_this_process(self):
+        # No PowerShell after installation: a security product may flag Python starting it
+        # with code passed as text, and a restricted PowerShell cannot run the check at all.
+        import windows_signer
+        with patch.object(deploy.subprocess, "run", side_effect=AssertionError("no child process")), \
+             patch.object(windows_signer, "file_signer", return_value=windows_signer.Signer("HashMismatch")):
+            with self.assertRaisesRegex(deploy.DeploymentError,
+                                        "not approved: Signature approval failed .*HashMismatch; no signature of its own"):
+                deploy._check_publisher(self.python, APPROVAL)
+        signer = windows_signer.Signer("Valid", "AB" * 20, "Python Software Foundation",
+                                       APPROVAL["publisher_identities"][0]["root"], (APPROVAL["publisher_identities"][0]["eku"],))
+        with patch.object(windows_signer, "file_signer", return_value=signer):
+            deploy._check_publisher(self.python, APPROVAL)
+        with patch.object(windows_signer, "file_signer", side_effect=OSError("cannot read a certificate thumbprint")), \
+             self.assertRaisesRegex(deploy.DeploymentError, "not approved: cannot read"):
+            deploy._check_publisher(self.python, APPROVAL)
+
 
     def test_a_command_line_the_installer_did_not_write_is_refused(self):
         import windows_command
@@ -697,6 +806,42 @@ class WindowsDeploymentTests(unittest.TestCase):
                 self.integration.remove(self.root, receipt)
         self.assertEqual(self.integration.value, original_path)
         self.assertTrue(self.python.is_file())
+
+
+class WindowsSignerRuleTests(unittest.TestCase):
+    """windows_signer.approves is the second reader of Assert-Publisher's rule; the Windows
+    smoke holds both readers to one verdict on real files, this holds the rule's cases."""
+
+    def test_the_rule_matches_assert_publisher_case_for_case(self):
+        import windows_signer
+        identity = APPROVAL["publisher_identities"][0]
+        pinned = APPROVAL["publisher_thumbprints"][0]
+        Signer = windows_signer.Signer
+        cases = {
+            "a pinned certificate, any case": (Signer("Valid", pinned.lower()), True),
+            "the identity, root in any case": (Signer("Valid", "C" * 40, "PSF", identity["root"].lower(),
+                                                      ("1.3.6.1.5.5.7.3.3", identity["eku"])), True),
+            "the identity's usage in another case is another usage": (
+                Signer("Valid", "C" * 40, "PSF", identity["root"], (identity["eku"].upper() + "X",)), False),
+            "the shared usage only": (Signer("Valid", "C" * 40, "PSF", identity["root"], ("1.3.6.1.4.1.311.97.1.0",)), False),
+            "the usage under another root": (Signer("Valid", "C" * 40, "PSF", "D" * 40, (identity["eku"],)), False),
+            "the usage with no root reached": (Signer("Valid", "C" * 40, "PSF", None, (identity["eku"],)), False),
+            "a pinned certificate whose signature fails": (Signer("HashMismatch", pinned), False),
+            "no signature of its own": (Signer("NotSigned"), False),
+            "nothing read": (None, False),
+        }
+        for name, (signer, expected) in cases.items():
+            with self.subTest(name):
+                self.assertIs(windows_signer.approves(signer, APPROVAL), expected)
+
+    def test_a_refusal_names_the_status_and_the_signer_as_the_bootstrap_does(self):
+        import windows_signer
+        signed = windows_signer.Signer("Valid", "C" * 40, "Someone Else")
+        with self.assertRaisesRegex(ValueError, r"Signature approval failed for 'x' \(Valid; signed by Someone Else, C{40}\)\. "
+                                                r"Use the approved distribution"):
+            windows_signer.assert_publisher(Path("x"), APPROVAL, read=lambda path: signed)
+        with self.assertRaisesRegex(ValueError, r"\(NotSigned; no signature of its own\)"):
+            windows_signer.assert_publisher(Path("x"), APPROVAL, read=lambda path: windows_signer.Signer("NotSigned"))
 
 
 if __name__ == "__main__":

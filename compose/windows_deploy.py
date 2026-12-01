@@ -437,6 +437,42 @@ namespace AgentBiosShortcut {
         return retained
 
 
+def _approval_policy(value: Any) -> dict[str, Any]:
+    """The approval the bootstrap applied to the bound Python, as the binding records it."""
+    if (not isinstance(value, dict) or set(value) != {"series", "publisher_thumbprints", "publisher_identities"}
+            or not isinstance(value["series"], str) or not re.fullmatch(r"3\.\d{1,2}", value["series"])
+            or not isinstance(value["publisher_thumbprints"], list) or not isinstance(value["publisher_identities"], list)):
+        raise DeploymentError("invalid Python approval policy")
+    thumbprints = value["publisher_thumbprints"]
+    identities = value["publisher_identities"]
+    if not thumbprints and not identities:
+        raise DeploymentError("invalid Python approval policy: it approves nothing")
+    for thumbprint in thumbprints:
+        if not isinstance(thumbprint, str) or not re.fullmatch(r"[A-Fa-f0-9]{40}", thumbprint):
+            raise DeploymentError("invalid Python approval policy thumbprint")
+    for identity in identities:
+        if (not isinstance(identity, dict) or set(identity) != {"publisher", "root", "eku"}
+                or not isinstance(identity["publisher"], str)
+                or not isinstance(identity["root"], str) or not re.fullmatch(r"[A-Fa-f0-9]{40}", identity["root"])
+                or not isinstance(identity["eku"], str)
+                or not re.fullmatch(r"1\.3\.6\.1\.4\.1\.311\.97(?:\.\d+){4}", identity["eku"])):
+            raise DeploymentError("invalid Python approval policy identity")
+    return {"series": value["series"], "publisher_thumbprints": list(thumbprints),
+            "publisher_identities": [dict(identity) for identity in identities]}
+
+
+def _check_publisher(python: Path, policy: dict[str, Any]) -> None:
+    """Assert-Publisher's rule on the changed file, read in this Python by windows_signer."""
+    try:
+        from . import windows_signer
+    except ImportError:
+        import windows_signer
+    try:
+        windows_signer.assert_publisher(python, policy)
+    except (OSError, ValueError) as exc:
+        raise DeploymentError(f"{python} changed and is not approved: {exc} Run the approved installer.") from exc
+
+
 class Deployment:
     def __init__(self, root: Path, *, environ: dict[str, str] | None = None,
                  integration=None, installer_factory=None, probe=None):
@@ -534,7 +570,46 @@ class Deployment:
         managed = python.get("managed_root")
         if managed and (Path(managed).parent != self.root / "runtimes" or not _within(Path(python["path"]), Path(managed))):
             raise DeploymentError("invalid managed Python ownership")
+        # A binding written before 0.21.1 records no approval; its changed Python is refused.
+        if python.get("approval") is not None:
+            _approval_policy(python["approval"])
         return value
+
+    def reapprove_python(self, interpreter: dict[str, Any], check_publisher=None) -> dict[str, Any]:
+        """Re-link the bound external Python after its file changed in place, if it still passes.
+
+        An organisation updates the CPython it deployed in place (3.14.10 to 3.14.11): the
+        path stays and the bytes change. The command meets that at its next start, already
+        running the new file, so this keeps the binding true rather than filtering what runs;
+        installation is the filter. The file is judged by what installation applied: the
+        approval policy the bootstrap recorded, applied by windows_signer to the file's own
+        signature; the series, 64-bit CPython; and the staged application's probe. A private
+        runtime is the deployment's own copy, so a change there is damage and is refused."""
+        with transaction_lock(self.state_root):
+            binding = self._binding()
+            record = binding["python"]
+            python = Path(record["path"])
+            current = _hash(python)
+            if current == record["sha256"]:
+                return binding
+            if record.get("managed_root"):
+                raise DeploymentError(f"the private Python runtime {python} changed; run the approved installer to repair it")
+            policy = record.get("approval")
+            if policy is None:
+                raise DeploymentError(f"{python} changed, and this installation recorded no approval to check it "
+                                      "against; run the approved installer to repair the binding")
+            series = tuple(int(part) for part in policy["series"].split("."))
+            version = interpreter.get("version") or []
+            if (interpreter.get("implementation") != "cpython" or tuple(version[:2]) != series
+                    or interpreter.get("bits") != 64 or interpreter.get("machine") not in ("AMD64", "x86_64")):
+                raise DeploymentError(f"{python} changed and is no longer CPython {policy['series']} x64 "
+                                      f"({interpreter}); run the approved installer")
+            (check_publisher or _check_publisher)(python, policy)
+            updated = json.loads(json.dumps(binding))
+            updated["python"]["sha256"] = current
+            self.probe(updated)
+            _atomic(self.binding_path, _canonical(updated))
+            return updated
 
     def _probe(self, binding: dict[str, Any]) -> None:
         python = Path(binding["python"]["path"])
@@ -623,8 +698,10 @@ class Deployment:
                 raise DeploymentError(f"version downgrade refused: {floor} -> {version}")
         return owner, prior
 
-    def install(self, source: Path, python: Path, managed_runtime: Path | None = None) -> dict[str, Any]:
+    def install(self, source: Path, python: Path, managed_runtime: Path | None = None,
+                approval: dict[str, Any] | None = None) -> dict[str, Any]:
         source = Path(source).resolve()
+        approval = None if approval is None else _approval_policy(approval)
         python = Path(python).resolve()
         if _within(source, self.root) or _within(self.root, source):
             raise DeploymentError("source bundle and deployment root must be separate")
@@ -666,7 +743,8 @@ class Deployment:
                        "version": version, "content_id": release.name, "release_root": str(release),
                        "application_root": str(release / "package"), "dependencies_root": str(release / "dependencies"),
                        "commands_root": str(self.root / SHIMS_DIR), "state_root": str(self.state_root),
-                       "python": {"path": str(python), "sha256": _hash(python), "managed_root": str(managed_root) if managed_root else None},
+                       "python": {"path": str(python), "sha256": _hash(python), "managed_root": str(managed_root) if managed_root else None,
+                                  "approval": approval},
                        "inventory": inventory}
             files = {f"{SHIMS_DIR}/{name}": _command_file(name, binding, self.root, self.env) for name in COMMANDS}
             binding["command_inventory"] = {relative: hashlib.sha256(data).hexdigest() for relative, data in files.items()}
@@ -799,12 +877,18 @@ def main(argv=None) -> int:
     install.add_argument("--source", type=Path, required=True)
     install.add_argument("--python", type=Path, required=True)
     install.add_argument("--managed-runtime", type=Path)
+    install.add_argument("--python-approval", type=Path, required=True,
+                         help="the approval policy the bootstrap applied to --python, as JSON")
     for command in (install, subcommands.add_parser("verify"), subcommands.add_parser("uninstall")):
         command.add_argument("--root", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         deployment = Deployment(args.root)
-        result = deployment.install(args.source, args.python, args.managed_runtime) if args.command == "install" else getattr(deployment, args.command)()
+        if args.command == "install":
+            approval = json.loads(args.python_approval.read_text(encoding="utf-8-sig"))
+            result = deployment.install(args.source, args.python, args.managed_runtime, approval)
+        else:
+            result = getattr(deployment, args.command)()
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:

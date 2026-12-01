@@ -86,6 +86,41 @@ boundary on the machine stay as they were.
 - Release procedure (D-20261201-281a67): after `npm publish`, dispatch
   `windows-follow.yml` by hand. On 2026-11-30 its schedule fired twice in a day.
 
+## A reused Python updated in place (D-20261201-edd752)
+
+The run-time digest check stopped agent-bios whenever IT updated a reused CPython in
+place. Identity approval made such Pythons reusable at all, so it became the common case.
+The owner weighed three options:
+- **A, chosen:** re-approve a changed file at the next command.
+- **B:** stop until the installer is rerun.
+- **C:** check only the series.
+
+Inside A, the first implementation passed the bootstrap's functions to
+`powershell -Command` as text. It was replaced before review. Python starting PowerShell
+with code built from text is a pattern security products flag. On application-controlled
+PCs, constrained-language PowerShell blocks the .NET calls, so the check would fail where
+it is needed.
+
+- The bootstrap writes the policy it applied (`series`, `publisher_thumbprints`,
+  `publisher_identities`) to a file and passes it as `--python-approval`.
+  `windows_deploy` validates it and records it in the binding as
+  `python.approval`. A binding written before 0.21.1 has none, and its changed Python
+  is refused as before.
+- `Deployment.reapprove_python` runs under the transaction lock. It refuses a changed
+  private runtime. It requires CPython of the series, 64-bit x64, from the running
+  interpreter. It applies `windows_signer.assert_publisher` to the file and runs the
+  application probe on it, then writes only the new digest.
+- `compose/windows_signer.py` reads the file's own Authenticode signer. It uses
+  WinVerifyTrust for the embedded signature only, then CryptQueryObject,
+  CertGetCertificateChain and CertGetEnhancedKeyUsage. Revocation is not checked and
+  nothing is retrieved: chain building uses Windows' cache, which installation's own
+  chain build populated. `approves` restates Assert-Publisher's rule.
+- Two readers of one rule is the accepted cost. The Windows smoke compares both readers
+  field by field on real files and fails on any disagreement: `signer_agreement`. The
+  unit tests pin the rule's comparisons on both sides.
+- These checks run in the bound Python after cmd has started it. They keep the binding
+  true; they are not a filter before execution. Installation is that filter.
+
 ## Costs accepted
 
 - In PowerShell, captured output is decoded with `[Console]::OutputEncoding` and piped
@@ -115,11 +150,21 @@ boundary on the machine stay as they were.
     back for an unknown command;
   - cmd.exe, with only `bin` on PATH, does the same;
   - a machine with group policy `EnableScripts=0` refuses a bypassed script while
-    `agent-bios` still runs.
+    `agent-bios` still runs;
+  - the PowerShell and Python signature readers agree field by field on the pinned
+    runtime's native files, an installed Python, a catalog-signed Windows file, a file
+    whose signature fails, and an unsigned file;
+  - a Python installed from 3.14.9 and overwritten in place with 3.14.10 is re-approved
+    at the next command; the same file with bytes appended is refused and left unlinked.
 
   These results come from the Windows workflow run on this branch, not from this record.
 
 ## Not established
+
+- The Python signature reader has run only on the Windows runner, against the files the
+  smoke names.
+- The in-place update is simulated by extracting 3.14.10 over 3.14.9. It is not an IT
+  deployment tool's update.
 
 - The owner's PC has not run this build yet.
 - Group policy is simulated on the runner's registry, not delivered by a domain.

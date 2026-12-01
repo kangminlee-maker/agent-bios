@@ -18,11 +18,15 @@ import sys
 import tempfile
 import time
 import traceback
+import urllib.request
 import zipfile
 
 
 SOURCE = Path(__file__).resolve().parents[2]
 MARKER = "AGENT_BIOS_SCRIPT_SMOKE_JSON="
+# The patch release before the pinned one: what IT had deployed before updating it in place.
+PREVIOUS_PATCH = {"url": "https://www.python.org/ftp/python/3.14.9/python-3.14.9-embed-amd64.zip",
+                  "sha256": "3c01d7cfc666f746a6f064f60fb2156ab0ec464d3d738ab796371a46a9bb24a2", "size": 12609248}
 
 
 def digest(path: Path) -> str:
@@ -574,6 +578,134 @@ class Driver:
         self.checked("an installed CPython whose certificate no release pins is approved by its publisher identity",
                      signer=own)
 
+    def signer_agreement(self, shell: Path) -> None:
+        """The bootstrap's reader and the application's give one verdict on real files.
+
+        The bootstrap approves Python with Get-FileSigner and Assert-Publisher; the installed
+        application re-approves a changed one with windows_signer, which starts no PowerShell.
+        Two readers of one rule, so both judge the same files and every field must agree:
+        the pinned runtime's native files, an installed Python, a catalog-signed Windows
+        file, a file whose own signature fails, and a file with none.
+        """
+        spec = importlib.util.spec_from_file_location("windows_signer_under_test", SOURCE / "compose/windows_signer.py")
+        reader = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(reader)
+        spec = importlib.util.spec_from_file_location("windows_release_builder", SOURCE / "packages/windows/build-script-bundle.py")
+        builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(builder)
+        runtime = self.release["runtime"]
+        policy = {"series": "3.14", "publisher_thumbprints": list(runtime["publisher_thumbprints"]),
+                  "publisher_identities": [dict(identity) for identity in runtime["publisher_identities"]]}
+        scope = self.scratch / "signer agreement"
+        scope.mkdir()
+        env = self.env(scope)
+        with zipfile.ZipFile(self.assets / "runtime.zip") as bundle:
+            names = [name for name in bundle.namelist() if name.lower().endswith((".exe", ".dll", ".pyd"))]
+            bundle.extractall(scope / "runtime", members=names)
+        files = [scope / "runtime" / name for name in names]
+        tampered = scope / "tampered python.exe"
+        tampered.write_bytes((scope / "runtime/python.exe").read_bytes() + b"\0" * 16)
+        unsigned = scope / "unsigned.dll"
+        unsigned.write_bytes(b"MZ, but signed by nobody")
+        files += [self.existing_python, Path(os.environ["WINDIR"]) / "System32/kernel32.dll", tampered, unsigned]
+        source = (builder.installer_function("Get-FileSigner") + builder.installer_function("Assert-Publisher")
+                  + f"$runtime = {quote(json.dumps(policy))} | ConvertFrom-Json; $rows = @(); "
+                  + f"foreach ($path in @({', '.join(quote(path) for path in files)})) {{ "
+                  "$s = Get-FileSigner $path; $ok = $true; "
+                  "try { Assert-Publisher $path $runtime } catch { $ok = $false }; "
+                  "$rows += [pscustomobject]@{ thumbprint = $(if ($s) { $s.Thumbprint } else { $null }); "
+                  "root = $(if ($s) { $s.Root } else { $null }); usages = @(if ($s) { $s.Usages }); approved = $ok } }; ")
+        rows = self.ps_json(shell, source + self.emit("$rows"), env)
+        assert isinstance(rows, list) and len(rows) == len(files), rows
+
+        def listed(value: object) -> list[str]:
+            return sorted([] if value is None else [value] if isinstance(value, str) else list(value))
+
+        verdicts, mismatches = {}, []
+        for path, row in zip(files, rows):
+            signer = reader.file_signer(path)
+            python = {"thumbprint": signer.thumbprint, "root": signer.root, "usages": sorted(signer.usages),
+                      "approved": reader.approves(signer, policy)}
+            powershell = {"thumbprint": row["thumbprint"], "root": row["root"], "usages": listed(row["usages"]),
+                          "approved": row["approved"]}
+            verdicts[path] = (python["approved"], signer.status)
+            if python != powershell:
+                mismatches.append({"file": str(path), "status": signer.status, "python": python, "powershell": powershell})
+        if mismatches:
+            raise AssertionError({"the two readers disagree": mismatches})
+        # Both outcomes occur, so agreement is not two readers refusing everything.
+        assert verdicts[scope / "runtime/python.exe"] == (True, "Valid"), verdicts
+        assert verdicts[self.existing_python][0] is True, verdicts
+        assert verdicts[tampered] == (False, "HashMismatch"), verdicts
+        assert not verdicts[unsigned][0] and not verdicts[files[-3]][0], verdicts
+        self.checked("the bootstrap's PowerShell reader and the application's Python reader agree on every file",
+                     files=len(files), approved=sum(1 for approved, _ in verdicts.values() if approved))
+
+    def in_place_update(self, shell: Path) -> None:
+        """An IT-deployed CPython updated in place to the next patch release.
+
+        The path stays and its files change. The command meets the changed python.exe at its
+        next start and re-approves it by installation's rules, in the bound Python: the
+        recorded policy applied by windows_signer, the series, the application probe. Then it
+        re-links it. A changed file whose own signature no longer verifies is refused and
+        stays unlinked. Neither path starts PowerShell.
+        """
+        scope = self.scratch / "IT-updated Python case"
+        scope.mkdir()
+        env = self.env(scope)
+        archive = scope / "python-3.14.9-embed-amd64.zip"
+        with urllib.request.urlopen(PREVIOUS_PATCH["url"], timeout=120) as response:
+            archive.write_bytes(response.read())
+        assert digest(archive) == PREVIOUS_PATCH["sha256"] and archive.stat().st_size == PREVIOUS_PATCH["size"]
+        deployed = scope / "IT Python 3.14"
+        with zipfile.ZipFile(archive) as bundle:
+            bundle.extractall(deployed)
+        python = deployed / "python.exe"
+        root = scope / "install"
+        binding = self.install(shell, root, env, python=python)
+        assert binding["python"]["managed_root"] is None, binding
+        assert binding["python"]["approval"]["series"] == "3.14", binding
+        assert binding["python"]["approval"]["publisher_identities"], binding
+        recorded = binding["python"]["sha256"]
+        with zipfile.ZipFile(self.assets / "runtime.zip") as bundle:
+            bundle.extractall(deployed)
+        assert digest(python) != recorded
+        comspec = Path(os.environ.get("ComSpec") or Path(os.environ["WINDIR"]) / "System32/cmd.exe")
+        scoped = dict(env, PATH=str(root / "bin"))
+
+        def run(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run([str(comspec), "/d", "/c", "agent-bios", *args], env=scoped, capture_output=True,
+                                  text=True, encoding="utf-8", errors="replace", timeout=300)
+
+        def bound() -> str:
+            return json.loads((root / "deployment.json").read_text(encoding="utf-8"))["python"]["sha256"]
+
+        updated = run("--version")
+        if updated.returncode or updated.stdout.strip() != self.release["version"] or \
+                "changed since installation" not in updated.stderr:
+            raise AssertionError({"re-approval": updated.returncode, "stdout": updated.stdout[-3000:],
+                                  "stderr": updated.stderr[-3000:]})
+        assert bound() == digest(python)
+        again = run("--version")
+        assert again.returncode == 0 and "changed" not in again.stderr, (again.returncode, again.stderr[-2000:])
+        self.checked("an approved Python updated in place is re-approved and re-linked at the next command",
+                     before="3.14.9", after="3.14.10")
+
+        # Authenticode covers bytes after the signature, so these make the file's own signature
+        # fail while the file still runs.
+        good = python.read_bytes()
+        python.write_bytes(good + b"\0" * 16)
+        refused = run("--version")
+        if refused.returncode != 1 or "not approved" not in refused.stderr:
+            raise AssertionError({"refusal": refused.returncode, "stdout": refused.stdout[-3000:],
+                                  "stderr": refused.stderr[-3000:]})
+        assert bound() == hashlib.sha256(good).hexdigest()
+        python.write_bytes(good)
+        removed = run("uninstall")
+        assert removed.returncode == 0, removed.stderr[-2000:]
+        self.checked("a changed Python whose own signature fails is refused and left unlinked",
+                     message=refused.stderr.strip().splitlines()[-1][:200])
+
     def catalog(self, shell: Path) -> None:
         """A machine whose installed catalog lists the runtime's Visual C++ DLLs.
 
@@ -752,6 +884,8 @@ class Driver:
             self.caller_guards(shell, index)
             self.lifecycle(shell, index)
         self.existing(self.shells[1])
+        self.signer_agreement(self.shells[0])
+        self.in_place_update(self.shells[0])
         self.negatives(self.shells[0])
         self.https_runtime(self.shells[1])
 

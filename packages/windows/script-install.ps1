@@ -353,9 +353,17 @@ try {
         $python = Get-ApprovedPython $python $manifest.runtime -Required
     } else { Write-Host "Using approved Python: $python" }
     $stage = 'application deployment'
+    # What approved this Python, so the application can apply the same rules to it if its file
+    # later changes in place (an IT update). A file, because Windows PowerShell 5.1 mangles
+    # quotes in a native argument.
+    $approvalPath = Join-Path $temporaryRoot 'python-approval.json'
+    $approval = [ordered]@{ series = $pythonSeries; publisher_thumbprints = @($manifest.runtime.publisher_thumbprints)
+        publisher_identities = @($manifest.runtime.publisher_identities | ForEach-Object {
+            [ordered]@{ publisher = [string]$_.publisher; root = [string]$_.root; eku = [string]$_.eku } }) }
+    [IO.File]::WriteAllText($approvalPath, (ConvertTo-Json -InputObject $approval -Depth 5 -Compress), [Text.UTF8Encoding]::new($false))
     $deployArguments = @('-I', '-X', 'utf8', (Join-Path $package 'compose/runtime_entry.py'), '--dependencies', $dependencies,
         '--script', (Join-Path $package 'compose/windows_deploy.py'), 'install', '--source', $source,
-        '--root', $InstallRoot, '--python', $python)
+        '--root', $InstallRoot, '--python', $python, '--python-approval', $approvalPath)
     if ($managedRuntime) { $deployArguments += @('--managed-runtime', $managedRuntime) }
     # Windows PowerShell 5.1 turns native stderr lines into terminating errors under
     # Stop when its stderr is redirected; the application's exit code is the verdict.

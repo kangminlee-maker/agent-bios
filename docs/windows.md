@@ -120,6 +120,20 @@ installation, with `-PrivateRuntime` as the way forward. An update from 0.21.0 r
 its PowerShell wrappers from `bin` only while they are still the files that release
 wrote.
 
+An organization may update the CPython it deployed in place, for example from 3.14.10
+to 3.14.11 in the same folder. The installation records the approval rules it applied.
+At the next command, a changed external Python is checked against them inside the bound
+Python, without PowerShell:
+- its own signature, read through the Windows signature API;
+- CPython of the series, 64-bit x64;
+- the application probe.
+
+If all pass, the command prints a notice and records the new file. Otherwise it refuses
+with the reason and names the installer as the repair. These checks run inside the Python
+that has already started, so they keep the installation's record true; the filter before
+anything runs is the installation itself. A changed private runtime is refused, because
+it is the installation's own copy.
+
 The Start menu shortcuts open `agent-bios.cmd`. `agent-bios uninstall` removes owned
 commands, shortcuts and the owned PATH entry; private instructions, session records and
 any preexisting Python are retained.

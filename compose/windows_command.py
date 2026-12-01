@@ -6,15 +6,23 @@ runtime_entry.py, which has already put the release's dependencies on sys.path:
     windows_command.py --root <deployment root> agent-bios|agent-launch [arguments...]
 
 Before anything runs it checks, with windows_deploy's own validators, that the root is an
-owned deployment, that its binding still names this release and this interpreter
-unchanged, and that every saved private root is present and agrees with the caller's
-environment. It then selects those roots for this process and runs the command. No
-PowerShell runs here, so no execution policy applies (2026-12-01).
+owned deployment, that its binding still names this release and this interpreter, and
+that every saved private root is present and agrees with the caller's environment. It
+then selects those roots for this process and runs the command. No PowerShell script runs
+here, so no execution policy applies (2026-12-01).
+
+These checks run inside the bound Python after the cmd file has started it, so they keep
+the binding true; they are not a filter before execution, which installation is. When an
+external Python's file changed in place, as an IT update does, windows_deploy re-checks
+it by installation's rules, reading its signature with windows_signer in this process,
+and re-links it (D-20261201-edd752).
 """
 from __future__ import annotations
 
 import os
 from pathlib import Path
+import platform
+import struct
 import sys
 
 try:
@@ -26,13 +34,20 @@ USAGE = ("agent-bios: this command file is not one the installer writes; "
          "run the approved installer to repair it.")
 
 
-def prepare(root: Path, *, environ: dict[str, str] | None = None,
-            executable: str | None = None, here: Path | None = None) -> dict[str, str]:
+def interpreter() -> dict[str, object]:
+    """What the running Python is, in the terms the bootstrap's probe uses."""
+    return {"version": list(sys.version_info[:3]), "bits": struct.calcsize("P") * 8,
+            "machine": platform.machine(), "implementation": sys.implementation.name}
+
+
+def prepare(root: Path, *, environ: dict[str, str] | None = None, executable: str | None = None,
+            here: Path | None = None, running: dict[str, object] | None = None,
+            check_publisher=None, probe=None) -> dict[str, str]:
     """The environment the command runs with, after every check, or DeploymentError."""
     environ = dict(os.environ if environ is None else environ)
     # Reading the deployment touches no PATH, shortcut or private installer state.
     deployment = windows_deploy.Deployment(root, environ=environ, integration=object(),
-                                           installer_factory=lambda package, env: None)
+                                           installer_factory=lambda package, env: None, probe=probe)
     deployment._owned()
     binding = deployment._binding()
     here = (here or Path(__file__)).resolve()
@@ -41,10 +56,15 @@ def prepare(root: Path, *, environ: dict[str, str] | None = None,
             "this command belongs to a release the deployment no longer binds; run the approved installer to repair it")
     python = Path(binding["python"]["path"])
     executable = executable or sys.executable
-    if (not windows_deploy._same_path(executable, str(python)) or not python.is_file()
-            or windows_deploy._hash(python) != binding["python"]["sha256"]):
+    if not windows_deploy._same_path(executable, str(python)) or not python.is_file():
         raise windows_deploy.DeploymentError(
             "the bound Python is missing or changed; run the approved installer to repair the binding")
+    if windows_deploy._hash(python) != binding["python"]["sha256"]:
+        running = running or interpreter()
+        binding = deployment.reapprove_python(running, check_publisher=check_publisher)
+        print(f"agent-bios: {python} changed since installation; it is still approved CPython "
+              f"{binding['python']['approval']['series']} x64 ({'.'.join(map(str, running['version']))}), "
+              "so this installation now uses it.", file=sys.stderr)
     saved = binding.get("private_environment")
     if not isinstance(saved, dict) or set(saved) != set(windows_deploy.PRIVATE_ENVIRONMENT):
         raise windows_deploy.DeploymentError("the saved private environment binding is incomplete")
