@@ -264,9 +264,9 @@ EOF
   if [ "$fanout" -eq 1 ]; then
     cat <<EOF
 - Fan-out is authorized when delegation gates fire; do de-minimis work directly. Native multi-agent is off unless the main is explicit Ultra.
-- Internal roles via codex-run --profile inherit and bounded stdin packet: WORKHORSE=gpt-6.2-sol/high/read-only-or-workspace-write; SWEEP=gpt-6-luna/max/read-only; REVIEWER=gpt-6.2-sol/high/read-only.
-- Native spawn cannot pin role/effort. Do not use native spawn_agent for FRONTIER. Use codex-run with gpt-6.2-astra/read-only and task-fit effort: max default, Ultra for divisible work, lower when cost/latency dominates.
-- Internal FRONTIER command base: $codex_run --profile inherit --model gpt-6.2-astra --effort <effort> --multi-agent auto --sandbox read-only --cd "\$PWD" -c agents.max_threads=$max_threads -c agents.max_depth=$max_depth. The adapter enables native multi-agent only for ultra. Send a self-contained packet on stdin; never full-history resume.
+- Internal roles via codex-run --profile inherit and bounded stdin packet: WORKHORSE=gpt-6.2-sol/high/read-only-or-workspace-write; SWEEP=gpt-6-luna/max/read-only; REVIEWER=gpt-6.3-astra/high/read-only.
+- Native spawn cannot pin role/effort. Do not use native spawn_agent for FRONTIER. Use codex-run with gpt-6.3-astra/read-only and task-fit effort: max default, Ultra for divisible work, lower when cost/latency dominates.
+- Internal FRONTIER command base: $codex_run --profile inherit --model gpt-6.3-astra --effort <effort> --multi-agent auto --sandbox read-only --cd "\$PWD" -c agents.max_threads=$max_threads -c agents.max_depth=$max_depth. The adapter enables native multi-agent only for ultra. Send a self-contained packet on stdin; never full-history resume.
 - Run independent units in parallel; respect depth/thread limits; wait and synthesize bounded reports.
 EOF
   else

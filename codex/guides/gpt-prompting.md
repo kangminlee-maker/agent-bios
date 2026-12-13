@@ -9,14 +9,20 @@ use_when:
   - porting a prompt written for an older gpt model
   - deciding a reasoning-effort level for gpt work
 core_rules:
-  - apply the shared recipe plus the section for the target model's family — GPT-5.6, GPT-6 and GPT-6.2 have different prompting needs; the GPT-6 advice is observed on GPT-6 Astra, the GPT-6.2 advice on GPT-6.2 Astra and Sol, and each is a starting point for the rest of its family
+  - apply the shared recipe and the section for the actual target model. Use GPT-6.3 Astra's own guidance for migration and review prompts
   - describe the destination, not the route — state outcome, success bar, real constraints, and available evidence
   - keep only what changes behavior; cut repeated statements, style rules, and examples that do not
   - replace blanket ALWAYS/NEVER with decision rules naming the condition each choice applies under
   - fix the prompt before raising effort — first check for a missing success criterion, dependency rule, tool-routing rule, or verification loop
   - prompting habits carried from older gpt models cost tokens and can cost accuracy
-derived_at: 2026-11-24
+derived_at: 2026-12-13
 source_pins:
+  - doc: model-guidance-gpt-6p3
+    sha256: a48c75fc37493033c36fad902bbbaf249e618638607bf10e95785b25bd9df709
+    pinned_at: 2026-12-13
+  - doc: model-gpt-6p3-astra
+    sha256: 7589e60720ede6414e2bd41992c65ad3dcaffd1eb187bd08d5818e5c9ae832eb
+    pinned_at: 2026-12-13
   - doc: model-guidance-gpt-6p2
     sha256: d51a271ccee79b94428bc1d1a1591f9f98c424f2d9d084a37ccc4358dada40c0
     pinned_at: 2026-11-24
@@ -54,8 +60,8 @@ source_pins:
     sha256: f0c480788b035a289f34aef88a58cb48abead8abd82194ae8f68b110d5971bfa
     pinned_at: 2026-11-24
   - doc: codex-models
-    sha256: 2ca411d02af5e803e25d60eedcac752c7a6153c2c6dffafdbd854aff61f4277c
-    pinned_at: 2026-11-24
+    sha256: 06a26a7b5cceb379316b3acee52f7df074326d3f08fcd14a4846bf29803ddf19
+    pinned_at: 2026-12-13
   - doc: prompt-caching
     sha256: 41fd5ad72dc74045ffb0fbe33e8213a879cc018a473b1e022b7be8fa04057625
     pinned_at: 2026-11-24
@@ -69,6 +75,7 @@ source_pins:
     sha256: cd5027c76f0d5c9473c0333b69dc89af27bf45c356760e2b1628172ef54923a9
     pinned_at: 2026-11-24
 targets:
+  - gpt-6.3-astra
   - gpt-6.2-astra
   - gpt-6.2-sol
   - gpt-6-astra
@@ -102,6 +109,7 @@ permission policy; they do not change tool permissions or approval requirements.
 | `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` | GPT-5.6 | `prompt-guidance-gpt-5p6`, `model-guidance-gpt-5p6` |
 | `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6-sol`, `gpt-6-luna` | GPT-6 family | `model-guidance-gpt-6-astra` plus the model's own page |
 | `gpt-6.2-astra`, `gpt-6.2-sol` | GPT-6.2 | `model-guidance-gpt-6p2` plus the model's own page |
+| `gpt-6.3-astra` | GPT-6.3 Astra | `model-guidance-gpt-6p3` and `model-gpt-6p3-astra` |
 
 ## Per-model facts
 
@@ -112,6 +120,7 @@ family guide. An omitted effort takes the documented default.
 | --- | --- | --- | --- |
 | `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` | `none`, `low`, `medium` (default), `high`, `xhigh`, `max` | Responses API for reasoning with tools; Chat Completions function tools only with effective `none` — an omitted effort is `medium` and breaks that combination | Sol flagship capability; Terra intelligence/cost balance; Luna efficient, high-volume work |
 | `gpt-6.2-astra`, `gpt-6.2-sol` | the API rejects `none` and documents no list or default; the vendor starts a new integration at `medium` and moves `none` or `minimal` to `low`; the Codex catalogue offers `low` through `max` and `ultra` | Responses API; Chat Completions only without tools; no Flex processing | Astra the most demanding tasks; Sol complex work at lower cost, Codex's everyday model |
+| `gpt-6.3-astra` | API fixed effort `low`, `medium`, `high`, `xhigh`, `max`. Omit fixed effort in Responses API persistent mode. | Responses API for tool work, including video understanding. Chat Completions is also supported. | demanding coding, visual design, and research |
 | `gpt-6-astra` | `low`, `medium`, `high`, `xhigh`, `max`; no `none`; no documented default | Responses API; Chat Completions only without tools | the most demanding reasoning, coding, computer use, and professional work |
 | `gpt-6.1-sol` | `low`, `medium` (default), `high`, `xhigh`, `max`; no `none` or `minimal` | Responses API; Chat Completions only without tools | near-Astra performance at lower cost |
 | `gpt-6-sol` | `none`, `low`, `medium` (default), `high`, `xhigh`, `max` | Responses API for reasoning with tools; Chat Completions function calling only with `none` | complex coding and agentic workflows; its page points to 6.1 Sol as the newer Sol |
@@ -277,9 +286,33 @@ What changes in the API from GPT-6.2 on:
 - **Multi-agent beta.** Available on 6.2 Astra and Sol (and 6.1 Sol and GPT-5.6). With it
   on, `/responses/compact` is unavailable, automatic compaction is on, `reasoning.summary`
   and `max_tool_calls` are not supported, and three subagents run at once by default.
-- **Under Codex.** The client's default context is 272,000 tokens for 6.2 Astra and
-  500,000 for 6.2 Sol (client catalog); the Codex documents list both models for the
-  Codex app and CLI and not for the IDE extension.
+- **Under Codex.** The client catalog gives 272,000 tokens of default context for
+  6.2 Astra and 500,000 for 6.2 Sol. Check model availability in the target client
+  and account.
+
+## GPT-6.3 Astra
+
+- **Migrate one prompt change at a time.** Start with the working prompt and its
+  current effort. Test removing broad style or formatting rules one group at a
+  time. Keep project conventions, output contracts, and review criteria. Compare
+  each change on the same representative tasks at the effort used in production.
+- **Ask for independent judgment.** Give the reviewer the intended behavior,
+  evidence, and criteria. Ask it to weigh new feedback against that evidence and
+  to revise its conclusion when the evidence changes.
+- **Define completion and recovery.** Give the model an observable completion
+  check and room to try another approach within scope. Ask before changing the
+  deliverable. If one part is blocked, finish the independent parts and name the
+  blocker. When progress is visible, report meaningful findings or changes in
+  direction and skip routine updates during an unchanged wait.
+- **Write for the recipient.** Give the model the audience, purpose, and facts
+  that audience needs. Keep internal troubleshooting in the work record. For a
+  visual motion task, describe the intended movement and verify key frames when
+  the model can inspect them.
+- **Pin the Codex settings.** The local Codex 0.177.3 catalog lists `high`, `max`,
+  and `ultra` and gives Astra an initial context of 272,000 tokens. Codex
+  `ultra` can delegate inside the review process. Keep Codex effort, API
+  reasoning mode, and service tier distinct. The public API supports Fast and
+  lists Pro and Ultrafast as unavailable on this model.
 
 ## Shared prompt recipe
 
@@ -427,11 +460,11 @@ Astra — effort semantics, `configuration_update` limits and the reasoning-item
 rules from `reasoning`, and Codex-only effort values from `codex-models`. The GPT-6.2
 section is derived from `model-guidance-gpt-6p2` ("Using GPT-6.2") with facts from
 `model-gpt-6p2-astra` and `model-gpt-6p2-sol`, the caching changes from
-`prompt-caching`, and the multi-agent limits from `responses-multi-agent`. The
-per-model instruction notes, the default efforts and the 6.2 context sizes come from
-the Codex client's local model catalog, which no URL serves and no pin tracks. The shared recipe keeps the GPT-5.6
-guidance's task, evidence, tool, and validation practices and applies them to the
-GPT-6 and GPT-6.2 targets as this repository's choice, with prompt placement from `prompt-caching`,
+`prompt-caching`, and the multi-agent limits from `responses-multi-agent`. The GPT-6.3
+Astra section uses `model-guidance-gpt-6p3` and `model-gpt-6p3-astra`. The Codex
+efforts and context figures use the local client catalog for each cited version.
+The shared recipe applies GPT-5.6 guidance on tasks, evidence, tools, and
+validation across the covered targets, with prompt placement from `prompt-caching`,
 run shape from `responses-multi-agent`, schema-forced output from `structured-outputs`,
 and the programmatic-stage prerequisite from `tools-programmatic-tool-calling`. Model
 behavior claims belong only to their own section; `source_pins` records the exact
