@@ -9,14 +9,20 @@ use_when:
   - 구세대 gpt model용으로 작성된 prompt를 이식할 때
   - gpt 작업의 reasoning-effort 수준을 정할 때
 core_rules:
-  - 공유 recipe와 대상 model 계열의 section을 함께 적용한다 — GPT-5.6, GPT-6, GPT-6.2는 prompting 필요가 다르다. GPT-6 조언은 GPT-6 Astra에서, GPT-6.2 조언은 GPT-6.2 Astra와 Sol에서 관찰된 것이며, 각각 같은 계열의 나머지 model에는 출발점이다
+  - 공유 작성법과 실제 대상 모델의 절을 함께 적용한다. GPT-6.3 Astra로 전환하거나 리뷰를 요청할 때는 해당 모델의 지침을 적용한다
   - 경로가 아니라 목적지를 기술한다 — 결과, 성공 기준, 실제 제약, 사용 가능한 근거를 밝힌다
   - 동작을 바꾸는 것만 남긴다. 반복 서술, style 규칙, 동작을 바꾸지 않는 예시는 잘라낸다
   - 포괄적인 ALWAYS/NEVER 대신 각 선택이 적용되는 조건을 명시한 결정 규칙을 쓴다
   - effort를 올리기 전에 prompt를 고친다 — 먼저 성공 기준, 의존 규칙, tool 라우팅 규칙, 또는 검증 루프가 빠졌는지 확인한다
   - 구세대 gpt model에서 가져온 prompting 습관은 token을 쓰고 정확도까지 해칠 수 있다
-derived_at: 2026-11-24
+derived_at: 2026-12-13
 source_pins:
+  - doc: model-guidance-gpt-6p3
+    sha256: a48c75fc37493033c36fad902bbbaf249e618638607bf10e95785b25bd9df709
+    pinned_at: 2026-12-13
+  - doc: model-gpt-6p3-astra
+    sha256: 7589e60720ede6414e2bd41992c65ad3dcaffd1eb187bd08d5818e5c9ae832eb
+    pinned_at: 2026-12-13
   - doc: model-guidance-gpt-6p2
     sha256: d51a271ccee79b94428bc1d1a1591f9f98c424f2d9d084a37ccc4358dada40c0
     pinned_at: 2026-11-24
@@ -54,8 +60,8 @@ source_pins:
     sha256: f0c480788b035a289f34aef88a58cb48abead8abd82194ae8f68b110d5971bfa
     pinned_at: 2026-11-24
   - doc: codex-models
-    sha256: 2ca411d02af5e803e25d60eedcac752c7a6153c2c6dffafdbd854aff61f4277c
-    pinned_at: 2026-11-24
+    sha256: 06a26a7b5cceb379316b3acee52f7df074326d3f08fcd14a4846bf29803ddf19
+    pinned_at: 2026-12-13
   - doc: prompt-caching
     sha256: 41fd5ad72dc74045ffb0fbe33e8213a879cc018a473b1e022b7be8fa04057625
     pinned_at: 2026-11-24
@@ -69,6 +75,7 @@ source_pins:
     sha256: cd5027c76f0d5c9473c0333b69dc89af27bf45c356760e2b1628172ef54923a9
     pinned_at: 2026-11-24
 targets:
+  - gpt-6.3-astra
   - gpt-6.2-astra
   - gpt-6.2-sol
   - gpt-6-astra
@@ -101,6 +108,7 @@ permission policy 안에서 prompt를 조정할 뿐, tool permission이나 appro
 | `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` | GPT-5.6 | `prompt-guidance-gpt-5p6`, `model-guidance-gpt-5p6` |
 | `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6-sol`, `gpt-6-luna` | GPT-6 family | `model-guidance-gpt-6-astra`와 해당 model의 page |
 | `gpt-6.2-astra`, `gpt-6.2-sol` | GPT-6.2 | `model-guidance-gpt-6p2`와 해당 model의 page |
+| `gpt-6.3-astra` | GPT-6.3 Astra | `model-guidance-gpt-6p3`, `model-gpt-6p3-astra` |
 
 ## Per-model facts
 
@@ -111,6 +119,7 @@ permission policy 안에서 prompt를 조정할 뿐, tool permission이나 appro
 | --- | --- | --- | --- |
 | `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` | `none`, `low`, `medium`(기본값), `high`, `xhigh`, `max` | reasoning과 tool을 함께 쓰려면 Responses API; Chat Completions의 function tool은 유효 effort가 `none`일 때만 — effort를 생략하면 `medium`이 되어 이 조합이 깨진다 | Sol은 최상위 성능, Terra는 지능과 비용의 균형, Luna는 효율적인 고용량 작업 |
 | `gpt-6.2-astra`, `gpt-6.2-sol` | API는 `none`을 거부하며 허용 목록과 기본값은 문서에 없다. 공급사는 새 integration을 `medium`에서 시작하고 `none`이나 `minimal`은 `low`로 옮기라고 한다. Codex catalog는 `low`부터 `max`와 `ultra`까지 제공한다 | Responses API; Chat Completions는 tool 없는 요청만; Flex processing 미지원 | Astra는 가장 까다로운 과제, Sol은 더 낮은 비용의 복잡한 작업이자 Codex의 일상 model |
+| `gpt-6.3-astra` | API에서 고정 추론 수준은 `low`, `medium`, `high`, `xhigh`, `max`. Responses API의 지속 추론 모드를 사용할 때는 고정 값을 생략한다 | 영상 이해를 포함한 도구 작업에는 Responses API를 쓴다. Chat Completions도 지원한다 | 난도가 높은 코딩, 시각 디자인, 연구 |
 | `gpt-6-astra` | `low`, `medium`, `high`, `xhigh`, `max`; `none` 미지원; 문서화된 기본값 없음 | Responses API; Chat Completions는 tool 없는 요청만 | 가장 까다로운 reasoning, 코딩, computer use, 전문 업무 |
 | `gpt-6.1-sol` | `low`, `medium`(기본값), `high`, `xhigh`, `max`; `none`과 `minimal` 미지원 | Responses API; Chat Completions는 tool 없는 요청만 | 더 낮은 비용으로 Astra에 가까운 성능 |
 | `gpt-6-sol` | `none`, `low`, `medium`(기본값), `high`, `xhigh`, `max` | reasoning과 tool을 함께 쓰려면 Responses API; Chat Completions의 function calling은 `none`에서만 | 복잡한 코딩과 agentic workflow; 해당 page는 더 새로운 Sol로 6.1 Sol을 가리킨다 |
@@ -260,9 +269,30 @@ GPT-6.2부터 API에서 달라지는 것:
 - **Multi-agent beta.** 6.2 Astra와 Sol(그리고 6.1 Sol과 GPT-5.6)에서 쓸 수 있다. 켜면
   `/responses/compact`를 쓸 수 없고, 자동 compaction이 켜지고, `reasoning.summary`와
   `max_tool_calls`를 지원하지 않으며, 기본으로 subagent 셋이 동시에 돈다.
-- **Codex에서.** client의 기본 context는 6.2 Astra가 272,000 token, 6.2 Sol이 500,000
-  token이다(client catalog). Codex 문서는 두 model을 Codex app과 CLI용으로 적고 IDE
-  extension용으로는 적지 않는다.
+- **Codex에서.** 클라이언트 모델 목록의 기본 문맥 크기는 6.2 Astra가 272,000 토큰,
+  6.2 Sol이 500,000 토큰이다. 사용할 클라이언트와 계정에서 모델을 선택할 수 있는지
+  확인한다.
+
+## GPT-6.3 Astra
+
+- **한 번에 한 가지를 바꾼다.** 기존 프롬프트와 추론 수준에서 출발한다. 포괄적인
+  문체나 형식 규칙은 한 묶음씩 빼 보고, 프로젝트 규칙과 산출물 형식, 리뷰 기준은
+  유지한다. 실제 운영과 같은 추론 수준에서 동일한 대표 과제로 결과를 비교한다.
+- **독립적인 판단을 요청한다.** 리뷰어에게 의도한 동작, 근거, 판단 기준을 준다.
+  새 의견을 근거에 비추어 검토하고, 근거가 달라지면 결론도 다시 판단하게 한다.
+- **완료 기준과 막혔을 때의 대응을 정한다.** 확인할 수 있는 완료 조건을 주고 범위
+  안에서 다른 방법을 시도하게 한다. 산출물을 바꾸기 전에 사용자에게 확인한다.
+  일부가 막히면 진행할 수 있는 작업을 끝내고 막힌 이유를 밝힌다. 진행 상황이
+  사용자에게 보이면 의미 있는 발견이나 방향 전환을 알린다. 같은 상태로 기다릴 때는
+  반복 안내를 생략한다.
+- **읽을 사람을 기준으로 쓴다.** 대상 독자와 목적, 독자에게 필요한 사실을 준다.
+  내부 문제 해결 과정은 작업 기록에 남긴다. 움직임을 만드는 작업에서는 원하는
+  동작을 설명하고, 확인할 수 있다면 주요 프레임을 살핀다.
+- **Codex 설정을 명시한다.** 로컬 Codex 0.177.3 모델 목록에서 Astra의 기본 문맥
+  크기는 272,000 토큰이며 `high`, `max`, `ultra`를 지원한다. Codex의 `ultra`는
+  리뷰 프로세스 안에서 작업을 위임할 수 있다. Codex 추론 수준, API 추론 모드,
+  서비스 등급을 구분한다. 공개 API는 Fast를 지원하며 Pro와 Ultrafast는 지원하지
+  않는다.
 
 ## Shared prompt recipe
 
@@ -398,11 +428,10 @@ GPT-6"로, Astra URL이 제공한다 — 에서 파생했고, model별 사실은
 Codex 전용 effort 값은 `codex-models`에서 가져왔다. GPT-6.2 section은
 `model-guidance-gpt-6p2`("Using GPT-6.2")에서 파생했고, 사실은 `model-gpt-6p2-astra`와
 `model-gpt-6p2-sol`에서, caching 변경은 `prompt-caching`에서, multi-agent 제한은
-`responses-multi-agent`에서 가져왔다. model별 instruction 설명, 기본 effort, 6.2의 context
-크기는 Codex client의 local model catalog에서 왔으며, 이 catalog는 어떤 URL도 제공하지 않고
-어떤 pin도 추적하지 않는다. 공유 recipe는 GPT-5.6 guidance의 task, evidence, tool,
-validation 관행을 유지하고 이를 GPT-6과 GPT-6.2 대상에도
-적용하는데, 이는 이 저장소의 선택이다. prompt 배치는 `prompt-caching`, 실행 형태는
+`responses-multi-agent`에서 가져왔다. GPT-6.3 Astra 절은 `model-guidance-gpt-6p3`과
+`model-gpt-6p3-astra`에 근거한다. Codex의 추론 수준과 문맥 크기는 각 버전의 로컬
+모델 목록에서 확인했다. 공유 작성법은 GPT-5.6의 과제, 근거, 도구, 검증 지침을 이
+가이드의 대상 모델에 적용한다. prompt 배치는 `prompt-caching`, 실행 형태는
 `responses-multi-agent`, schema로 강제한 출력은 `structured-outputs`, programmatic stage의
 선행 조건은 `tools-programmatic-tool-calling`에서 가져왔다.
 model behavior 주장은 오직 각자의 section에만 둔다. `source_pins`는 이 도출에 쓴 정확한

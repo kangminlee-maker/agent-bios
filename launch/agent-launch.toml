@@ -100,7 +100,7 @@ label = "Codex deep exec review"
 # repointed the legacy route — the golden caught that, and the fix was to bind the legacy
 # token to a capability explicitly (`LEGACY_ULTRACODE_CAPABILITY`) rather than let a setup
 # name and a tool id be the same string.
-description = "One deep pass by the Codex CLI in non-interactive exec mode: the whole packet handed to a single frontier-effort model rather than fanned out over agents. Use it on things that have to WORK when the strongest single reader beats many angles; the Claude-side workflow below is the fan-out counterpart. Reviews whatever packet you hand it on stdin, so it needs no working-tree state and nothing installed beyond the codex CLI itself."
+description = "One deep pass submitted to Codex CLI exec with the whole packet on stdin. At Ultra, Codex may delegate within that process. The review needs a Codex CLI with access to its configured model."
 capability = "codex-exec"
 operation = "exec-review"
 # The exec flags are the whole mechanism, so they are stated as literals rather than left
@@ -141,10 +141,10 @@ severity_map = { blocker = "blocker", high = "high", medium = "medium", low = "l
 # The model family this host speaks for. A review binding names a provider, and
 # the reverse map must be unique so it resolves to exactly one validatable seat.
 provider = "openai"
-models = ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"]
+models = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"]
 
 [hosts.codex.tiers.frontier]
-model = "gpt-6.2-astra"
+model = "gpt-6.3-astra"
 effort = "max"
 
 [hosts.codex.tiers.helm]
@@ -195,7 +195,7 @@ sweep = "${CODEX_HOME}/agents/sweep.toml"
 "claude-opus-5-5" = { display = "Claude Opus 5.5" }
 "claude-sonnet-5-5" = { display = "Claude Sonnet 5.5" }
 "claude-haiku-5-5" = { display = "Claude Haiku 5.5" }
-"gpt-6.2-astra" = { display = "GPT-6.2 Astra" }
+"gpt-6.3-astra" = { display = "GPT-6.3 Astra" }
 "gpt-6.2-sol" = { display = "GPT-6.2 Sol" }
 "gpt-6-luna" = { display = "GPT-6 Luna" }
 
@@ -317,7 +317,7 @@ tier = "frontier"
 
 [presets.deep-review.review.hosts.claude.methods."codex-exec"]
 provider = "openai"
-model = "gpt-6.2-sol"
+model = "gpt-6.3-astra"
 effort = "ultra"
 
 [presets.deep-review.review.hosts.codex.base]
@@ -342,7 +342,7 @@ tier = "frontier"
 
 [presets.session-distill.review.hosts.claude.methods."codex-exec"]
 provider = "openai"
-model = "gpt-6.2-sol"
+model = "gpt-6.3-astra"
 effort = "ultra"
 
 [presets.session-distill.review.hosts.codex.base]

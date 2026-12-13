@@ -122,7 +122,7 @@ def run_checks() -> int:
             "sweep": ("claude-haiku-5-5", "medium"),
         },
         "codex": {
-            "frontier": ("gpt-6.2-astra", "max"),
+            "frontier": ("gpt-6.3-astra", "max"),
             "helm": ("gpt-6.2-sol", "xhigh"),
             "workhorse": ("gpt-6.2-sol", "high"),
             "sweep": ("gpt-6-luna", "max"),

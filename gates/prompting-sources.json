@@ -26,6 +26,8 @@
     "tools-programmatic-tool-calling": "https://developers.openai.com/api/docs/guides/tools-programmatic-tool-calling.md",
     "model-guidance-gpt-6p2": "https://developers.openai.com/api/docs/guides/latest-model/gpt-6.2-astra.md",
     "model-gpt-6p2-astra": "https://developers.openai.com/api/docs/models/gpt-6.2-astra.md",
-    "model-gpt-6p2-sol": "https://developers.openai.com/api/docs/models/gpt-6.2-sol.md"
+    "model-gpt-6p2-sol": "https://developers.openai.com/api/docs/models/gpt-6.2-sol.md",
+    "model-guidance-gpt-6p3": "https://developers.openai.com/api/docs/guides/latest-model/gpt-6.3-astra.md",
+    "model-gpt-6p3-astra": "https://developers.openai.com/api/docs/models/gpt-6.3-astra.md"
   }
 }
