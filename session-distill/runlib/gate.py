@@ -48,6 +48,7 @@ import hashlib
 import importlib.util
 import itertools
 import json
+import os
 import pathlib
 import re
 import sys
@@ -367,6 +368,32 @@ def host_schema_problems(c):
     return out
 
 
+def host_binary_problems(doc, hosts=("claude", "codex")):
+    """Check local file availability without executing a binary from the declaration.
+
+    A real dispatch also checks the version reported by the executable. A machine
+    preparing a declaration or replaying evidence need not have either CLI installed.
+    """
+    problems = []
+    for host in hosts:
+        pin = doc.get("hosts", {}).get(host, {})
+        version = pin.get("version")
+        path = pathlib.Path(os.path.expanduser(pin.get("path") or ""))
+        if not version or not path.is_absolute() or version not in path.parts:
+            reason = "invalid versioned path"
+        elif path.is_symlink():
+            reason = "symbolic link"
+        elif not path.is_file():
+            reason = "file missing"
+        elif not os.access(path, os.X_OK):
+            reason = "file not executable"
+        else:
+            continue
+        problems.append(f"HOST_BINARY_UNPINNED {host} {version}: {reason}. Check the host in seats.json "
+                        "and re-pin it before live dispatch.")
+    return problems
+
+
 def seats_problems(doc, tiers=None):
     """What makes seats.json's pins disagree with the version each was established at, by name (`PIN_PATH_VERSION`,
     `PIN_STALE`); empty when none does. A host's pinned binary is the versioned file (plan P2), so its path names the
@@ -580,7 +607,8 @@ def codex_responses(c):
     request a sub-agent sent — its turn, warm-up or compaction alike —, else the main seat."""
     def child(send):
         return bool(send and (send.get("parent_thread_id") or (send.get("agent_name") or "/root") != "/root"))
-    return [dict(r, seat="child_seat" if child(r["send"]) else "seat") for r in frame_owner().responses(c.frames)]
+    return [dict(r, seat="child_seat" if child(r["send"]) else "seat")
+            for r in frame_owner().responses(c.frames, c.events)]
 
 
 def codex_completions(c):
@@ -2737,6 +2765,30 @@ def self_test():
     if seats_problems(held_seats) or not held_seats.get("hosts"):
         failures.append(f"seats-pins-agree-with-their-versions: {seats_problems(held_seats) or 'no hosts'}")
 
+    # File availability is local. Check the same pin before and after an update
+    # removes it, including the case where only one of the two hosts is needed.
+    binary = scratch / "pin-check" / "1.2.3" / "host"
+    binary.parent.mkdir(parents=True)
+    binary.write_text("probe only\n", encoding="utf-8")
+    binary.chmod(0o700)
+    local_pins = {"hosts": {host: {"path": str(binary), "version": "1.2.3"} for host in ("claude", "codex")}}
+    ran.append("executable-host-pin-is-available")
+    if host_binary_problems(local_pins):
+        failures.append("an executable versioned file was reported unavailable")
+    local_pins["hosts"]["codex"]["path"] = str(binary.with_name("removed"))
+    ran.append("missing-codex-does-not-block-claude")
+    if (host_binary_problems(local_pins, ("claude",)) or
+            not any("HOST_BINARY_UNPINNED codex 1.2.3: file missing" in s for s in host_binary_problems(local_pins))):
+        failures.append("missing-codex-does-not-block-claude")
+    binary.chmod(0o600)
+    ran.append("nonexecutable-host-is-unavailable")
+    if not any("file not executable" in s for s in host_binary_problems(local_pins)):
+        failures.append("nonexecutable-host-is-unavailable")
+    binary.unlink()
+    ran.append("host-file-removed-after-update")
+    if len(host_binary_problems(local_pins)) != 2:
+        failures.append("host-file-removed-after-update")
+
     def other_context(carried, basis):
         return lambda d: d["hosts"]["codex"].setdefault("context", {}).update(
             planted={"skills": [], "observed_version": "0.0.1", "carried": carried, "basis": basis})
@@ -2860,6 +2912,16 @@ def self_test():
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--check-hosts"]:
+        problems = host_binary_problems(seats())
+        for problem in problems:
+            print(problem, file=sys.stderr)
+        if not problems:
+            print("Distill: both pinned host files are executable.")
+        sys.exit(int(bool(problems)))
     if "--self-test" not in sys.argv[1:]:
-        sys.exit("usage: gate.py --self-test")
+        sys.exit("usage: gate.py --self-test | --check-hosts")
+    # The parity umbrella keeps stderr visible even for a quiet self-test.
+    for problem in host_binary_problems(seats()):
+        print(f"WARNING: {problem}", file=sys.stderr)
     sys.exit(self_test())

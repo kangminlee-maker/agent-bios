@@ -12,8 +12,9 @@ timestamp, so a hint with no record is "not sent" only when the kill came at lea
 FLUSH_WINDOW_S after it; inside that window whether it was sent stays unknown.
 
 Codex: stderr under `RUST_LOG=tungstenite::protocol=trace,codex_otel.log_only=info` gives the
-server frames ("Received message"), the client frames (permessage-deflate payloads, decoded by
-`SentDecoder`, whose turn metadata names the request kind and the agent) and the otel rows. The
+server frames ("Received message"), client writes and the otel rows. A full client frame
+names the request kind and agent. For a header-only write, the captured turn and completion
+records must establish the role during reconciliation. The
 records are reduced to the whitelisted form the gate reads as capture/frames.jsonl.
 
 Each request is measured, provisional (at `usage.estimate`: the same agent's previous request
@@ -56,6 +57,7 @@ import zlib
 if __package__ in (None, ""):  # run as a script: put session-distill/ on the import path
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from runlib import breaker as breakers
+from runlib import gate
 from runlib import usage as usages
 
 FLUSH_WINDOW_S = 0.25  # transcript records reach the disk 73-108 ms after their timestamp (probe 9)
@@ -316,6 +318,7 @@ class CodexFeed:
 
     def __init__(self, ledger):
         self.L, self.dec, self.records, self.pending, self.root = ledger, SentDecoder(), [], None, None
+        self.header_request = None
         self.by_response, self.undecoded, self.truncations, self.retries = {}, 0, 0, 0
 
     def line(self, text, at):
@@ -341,8 +344,17 @@ class CodexFeed:
                 self.truncated(at)  # another record came before the payload: the header stays evidence
             else:
                 return
-        if WRITE.match(text):
-            self.pending = {"ts": WRITE.match(text).group(1)}
+        if match := WRITE.match(text):
+            ts = match.group(1)
+            if gate.frame_owner().TEXT_HEADER.fullmatch(text):
+                self.records.append({"dir": "info", "type": "text_write", "ts": ts})
+                row = self.L.open(f"send#{len(self.L.sends) + 1}", "unknown", None, iso_epoch(ts))
+                row.update(sent_at=iso_epoch(ts), send_seen=True, header_ts=ts)
+                self.header_request = row
+                self.L.sends.append({"id": row["id"], "at": row["sent_at"], "observed_at": at,
+                                     "source": "client text frame header"})
+            else:
+                self.pending = {"ts": ts}
         elif OTEL.match(text):
             m = OTEL.match(text)
             kv = {k: v.strip('"') for k, v in KV.findall(m.group(2)) if k in OTEL_KEYS}
@@ -425,6 +437,8 @@ class CodexFeed:
         a retried send showed failed —, and with none outstanding a request of
         unknown kind measured from otel (frames_blind). An HTTPS response start is a request in
         flight until its completion arrives."""
+        if rec.get("event.name") == "codex.websocket_request" and self.header_request is not None:
+            self.header_request["agent"] = rec.get("conversation.id")
         if rec.get("event.name") != "codex.sse_event":
             return
         thread, at = rec.get("conversation.id"), iso_epoch(rec["ts"])
@@ -470,6 +484,10 @@ class CodexFeed:
             r = self.by_response.get(resp.get("id"))
             if r is None:
                 key = (resp.get("prompt_cache_key"), resp.get("previous_response_id"))
+                if kind == "response.created" and self.header_request is not None:
+                    if key[0] and self.header_request["agent"] == key[0]:
+                        self.header_request["key"] = key
+                    self.header_request = None
                 r = next((x for x in self.L.requests if x.get("key") == key and not x.get("response_id")
                           and not x.get("interrupted")), None)
                 if r is not None:
@@ -830,6 +848,24 @@ def self_test():
                 "usage": None if usage is None else {"input_tokens": usage, "input_tokens_details": {"cached_tokens": 1000},
                                                      "output_tokens": 15, "total_tokens": usage + 15}}
         return f"{ts} TRACE tungstenite::protocol: Received message {json.dumps({'type': kind, 'response': resp})}"
+
+    # Header-only writes still count for the live token cap and the stop boundary.
+    compact = Monitor("codex", {"tokens": 13610, "compactions": 2})
+    stamp = "2026-10-21T00:00:00.400000Z"
+    compact.line(f"{stamp} TRACE tungstenite::protocol::frame: writing frame: opcode=TEXT, final=true, payload_len=921")
+    compact.line(f'{stamp} INFO codex_otel.log_only: event.name="codex.websocket_request" conversation.id={root}')
+    compact.line(received(stamp, "response.created", "resp_m", None))
+    compact.line(received(stamp, "response.completed", "resp_m", None, 13595))
+    compact.line(f'{stamp} INFO codex_otel.log_only: event.name="codex.sse_event" event.kind=response.completed '
+                 f'input_token_count=13595 output_token_count=15 cached_token_count=1000 conversation.id={root}')
+    compact.finish()
+    control("compact-write-counts-once-before-role-reconciliation",
+            len(compact.ledger.requests) == 1 and compact.ledger.projected() == 13610
+            and compact.ledger.requests[0]["role"] == "unknown" and compact.trip is not None,
+            str(compact.ledger.requests))
+    control("compact-write-keeps-send-time",
+            boundary_verdict(*boundary(compact.ledger, iso_epoch(stamp) - 1, iso_epoch(stamp))) == "STOP_BOUNDARY_VIOLATED",
+            str(compact.ledger.sends))
 
     c_root, c_kid = deflater(), deflater()
     lines = [f'2026-10-21T00:00:00.000001Z  INFO codex.exec{{thread.id="{root}"}}: started']

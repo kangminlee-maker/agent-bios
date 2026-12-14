@@ -2,7 +2,7 @@
 """The capture mode of codex-run.sh: what one `codex exec` call showed about itself, kept
 without the prompt or the output.
 
-codex-cli 0.163.0 reports the model that answered only on its websocket frames, and those
+The model that answered is read from the server's websocket frames. Those
 appear only on stderr under `RUST_LOG=tungstenite::protocol=trace` (unsupported and
 version-bound); the per-request usage arrives there and on the `codex_otel.log_only` INFO
 rows, and retries on `codex_core::responses_retry` warnings. This helper keeps an allow-list
@@ -49,6 +49,7 @@ import zlib
 
 RECV = re.compile(r'^(\d{4}-\d\d-\d\dT[\d:.]+Z)\s+TRACE tungstenite::protocol: Received message (\{.*\})\s*$')
 WRITE = re.compile(r'^(\d{4}-\d\d-\d\dT[\d:.]+Z)\s+TRACE tungstenite::protocol::frame: writing frame')
+TEXT_HEADER = re.compile(WRITE.pattern + r': opcode=TEXT, final=true, payload_len=[1-9][0-9]*$')
 STAMPED = re.compile(r'^\d{4}-\d\d-\d\dT[\d:.]+Z\s')
 OTEL = re.compile(r'^(\d{4}-\d\d-\d\dT[\d:.]+Z)\s+INFO\s+.*?codex_otel\.log_only: (.*)$')
 # a warning is printed inside the turn's spans (`WARN session_loop{..}:turn{..}: codex_core::...`)
@@ -205,7 +206,9 @@ class Reducer:
                 self.truncated()
             else:
                 return
-        if WRITE.match(text):
+        if match := TEXT_HEADER.fullmatch(text):
+            self.emit({"dir": "info", "type": "text_write", "ts": match.group(1)})
+        elif WRITE.match(text):
             self.pending = {"ts": WRITE.match(text).group(1)}
         elif OTEL.match(text):
             m = OTEL.match(text)
@@ -214,7 +217,9 @@ class Reducer:
                 v = v[1:-1] if v.startswith('"') else v
                 if k in OTEL_KEYS and OTEL_SHAPES[k].match(v):
                     kv[k] = v
-            if kv.get("event.name") in OTEL_KEPT or (kv.get("event.name") == "codex.sse_event" and kv.get("event.kind") in SSE_KINDS):
+            if kv.get("event.name") == "codex.user_prompt":
+                self.emit({"dir": "info", "type": "user_turn", "thread": kv.get("conversation.id")})
+            elif kv.get("event.name") in OTEL_KEPT or (kv.get("event.name") == "codex.sse_event" and kv.get("event.kind") in SSE_KINDS):
                 self.emit({"dir": "otel", "ts": m.group(1), **kv})
         elif RETRY.match(text):
             self.emit({"dir": "warn", "type": "responses_retry", "ts": RETRY.match(text).group(1)})
@@ -562,10 +567,77 @@ def read_jsonl(path):
     return rows
 
 
-def responses(frames):
+def root_turn_writes(frames, events):
+    """Bind the compact write log to one root turn, with an optional non-generating warmup.
+
+    The frame header alone names no thread or role. Require the CLI's turn, the write/request
+    sequence, the server's response ids and the final token counts to agree. More generations
+    could include a child, a retry or compaction, so they earn no binding from this format.
+    """
+    if [event.get("type") for event in events] != ["thread.started", "turn.started", "turn.completed"]:
+        return {}
+    thread = events[0].get("thread_id")
+    if not isinstance(thread, str) or not thread:
+        return {}
+    sequence = []
+    for row in frames:
+        kind = row.get("type")
+        if row.get("dir") == "send" or kind in ("truncated_frame", "undecodable_frame", "responses_retry"):
+            return {}
+        if kind == "root_thread" and row.get("thread") != thread:
+            return {}
+        if row.get("dir") == "info" and kind in ("text_write", "user_turn"):
+            sequence.append((kind, row))
+        elif row.get("dir") == "otel" and row.get("event.name") == "codex.websocket_request":
+            sequence.append(("request", row))
+        elif row.get("dir") == "recv" and kind in ("response.created", "response.completed"):
+            sequence.append((kind, row.get("response") or {}))
+    exchange = ["text_write", "request", "response.created", "response.completed"]
+    shape = [name for name, _ in sequence]
+    if shape.count("user_turn") != 1:
+        return {}
+    turn_index = shape.index("user_turn")
+    if sequence[turn_index][1].get("thread") != thread:
+        return {}
+    if shape[:turn_index] not in ([], exchange) or shape[turn_index + 1:] != exchange:
+        return {}
+    exchanges = [(False, sequence[turn_index + 1:])]
+    if turn_index:
+        exchanges.insert(0, (True, sequence[:turn_index]))
+    bound = {}
+    for warmup, observations in exchanges:
+        write, request, created, completed = [row for _, row in observations]
+        response_id = created.get("id")
+        if not response_id or response_id in bound or completed.get("id") != response_id:
+            return {}
+        if not write.get("ts") or request.get("conversation.id") != thread or not request.get("model"):
+            return {}
+        for response in (created, completed):
+            if (response.get("prompt_cache_key") != thread or response.get("model") != request["model"]
+                    or (response.get("generate") is False) != warmup):
+                return {}
+        if created.get("reasoning_effort") != completed.get("reasoning_effort"):
+            return {}
+        usage = completed.get("usage") or {}
+        if warmup:
+            if usage.get("output_tokens") != 0:
+                return {}
+        else:
+            turn = events[-1].get("usage") or {}
+            for key, frame_key in (("input_tokens", "input_tokens"), ("output_tokens", "output_tokens"),
+                                   ("cached_input_tokens", "cached_tokens"),
+                                   ("cache_write_input_tokens", "cache_write_tokens")):
+                if type(turn.get(key)) is not int or turn[key] < 0 or turn[key] != usage.get(frame_key):
+                    return {}
+        bound[response_id] = (write, "warmup" if warmup else "main")
+    return bound
+
+
+def responses(frames, events=()):
     """Each server response joined to the client frame that asked for it (same cache key and
     previous response, the first unbound, only when unique), with its role and thread."""
     sends, out, by_id = [], [], {}
+    compact = root_turn_writes(frames, events) if any(r.get("type") == "text_write" for r in frames) else {}
     for rec in frames:
         if rec.get("dir") == "send" and rec.get("type") == "response.create":
             sends.append(dict(rec, bound=False))
@@ -583,6 +655,8 @@ def responses(frames):
             child = bool(send and (send.get("parent_thread_id") or (send.get("agent_name") or "/root") != "/root"))
             role = None if send is None else {"prewarm": "warmup", "compaction": "compaction"}.get(
                 send.get("request_kind"), "child" if child else "main")
+            if resp["id"] in compact:
+                send, role = compact[resp["id"]]
             entry = {"id": resp["id"], "send": send, "ambiguous": len(candidates) > 1, "role": role,
                      "thread": (send or {}).get("thread_id") or resp.get("prompt_cache_key"), "model": None,
                      "effort": None, "terminal": None, "incomplete": None, "usage": None, "joined": False}
@@ -721,7 +795,7 @@ def tokens(input_tokens, cached, written, output):
             "cache_creation": written}
 
 
-def summarize(frames):
+def summarize(frames, events=()):
     """usage.json, facts only: the measured requests (frame responses joined to the completion
     ledger, and completions no frame answers — frames_blind, kind unknown, usage from otel),
     every interrupted attempt (unresolved: the capture keeps no content to estimate it from),
@@ -729,7 +803,7 @@ def summarize(frames):
     warm-up), and what the capture cannot attest at all. Whether an observed model or effort is
     the declared seat's is the gate's (WP-02 gate.codex_seats and gate.effort_provenance, which
     hold the root and child seats); nothing here compares against a seat."""
-    answered = responses(frames)
+    answered = responses(frames, events)
     has_otel = any(r.get("dir") == "otel" for r in frames)
     unjoined, ambiguous, leftover = join(frames, answered)
     problems, rows = [], []
@@ -784,7 +858,7 @@ def summarize(frames):
         threads.setdefault(r["thread"] or "(no thread named)", []).append(
             {"id": r["id"], "role": r["role"], "child": bool(r["send"] and (r["send"].get("parent_thread_id")
                                                                         or (r["send"].get("agent_name") or "/root") != "/root")),
-             "warmup": (r["send"] or {}).get("request_kind") == "prewarm", "model": r["model"], "effort": r["effort"],
+             "warmup": r["role"] == "warmup", "model": r["model"], "effort": r["effort"],
              "terminal": r["terminal"], "joined": r["joined"]})
     reconciled = has_otel and bool(answered) and not problems and all(row["state"] == "measured" for row in rows)
     return {"requests": rows, "attempts": tried, "reconciled": reconciled, "unattested": problems,
@@ -838,7 +912,7 @@ def run_finish(args):
         pre = json.load(handle)
     root = next((r.get("thread") for r in frames if r.get("dir") == "info" and r.get("type") == "root_thread"), None)
     thread = next((e.get("thread_id") for e in events if e.get("type") == "thread.started"), None) or root
-    summary = summarize(frames)
+    summary = summarize(frames, events)
     summed = totals(summary)
     host = {"host": "codex", "call_id": args.call_id, "profile": args.profile,
             "profile_flags_sha256": canonical_sha256(args.flag), "cwd": args.cwd, "session_id": thread,
@@ -897,10 +971,12 @@ def self_test():
         return [f"{ts} TRACE tungstenite::protocol::frame: writing frame", "opcode: TEXT", "reserved: true false false",
                 "payload: 0x" + data.hex()]
 
-    def recv(ts, kind, rid, prev=None, usage=None, effort="low", model="m-1"):
+    def recv(ts, kind, rid, prev=None, usage=None, effort="low", model="m-1", warmup=False):
         resp = {"id": rid, "model": model, "status": kind.split(".")[1], "previous_response_id": prev, "prompt_cache_key": root,
                 "reasoning": {"effort": effort}, "output": [{"type": "message", "content": [{"text": "OUTPUT-BODY-CANARY"}]}],
                 "instructions": secret}
+        if warmup:
+            resp["generate"] = False
         if usage:
             resp["usage"] = {"input_tokens": usage[0], "output_tokens": usage[1], "total_tokens": sum(usage),
                              "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0}}
@@ -932,6 +1008,45 @@ def self_test():
 
     def reduce(lines, rust_log="tungstenite::protocol=trace,codex_otel.log_only=info,codex_core::responses_retry=warn"):
         return reduce_lines(lines, rust_log)
+
+    # A compact write header has no request body. The root thread, a single user
+    # turn and matching server and CLI counts must account for the whole exchange.
+    stamp = "2026-12-14T00:00:00.000000Z"
+    header = f"{stamp} TRACE tungstenite::protocol::frame: writing frame: opcode=TEXT, final=true, payload_len=921"
+    invocation = otel(stamp, f'event.name="codex.websocket_request" conversation.id={root} model="m-1"')
+    prompt = otel(stamp, f'event.name="codex.user_prompt" conversation.id={root} prompt="PRIVATE-CANARY"')
+
+    def compact_exchange(rid, counts, warmup=False):
+        lines = [header, *invocation]
+        for kind in ("response.created", "response.completed"):
+            lines.extend(recv(stamp, kind, rid, usage=counts if kind == "response.completed" else None,
+                              warmup=warmup))
+        return lines + otel(stamp, f'event.name="codex.sse_event" event.kind=response.completed conversation.id={root} '
+                                   f'input_token_count={counts[0]} output_token_count={counts[1]} '
+                                   'cached_token_count=0 cache_write_token_count=0')
+
+    events = [{"type": "thread.started", "thread_id": root}, {"type": "turn.started"},
+              {"type": "turn.completed", "usage": {"input_tokens": 95, "output_tokens": 8,
+                                                    "cached_input_tokens": 0, "cache_write_input_tokens": 0}}]
+    warm = compact_exchange("resp_w", (2, 0), warmup=True)
+    main = compact_exchange("resp_m", (95, 8))
+    for label, before in (("warm", warm), ("cold", [])):
+        compact = reduce(before + prompt + main)
+        reported = summarize(compact, events)
+        roles = [r["role"] for r in reported["requests"]]
+        expected = ["warmup", "main"] if before else ["main"]
+        control("compact-write-" + label, [] if reported["reconciled"] and roles == expected
+                and "PRIVATE-CANARY" not in canonical(compact) else [str(reported["unattested"]), str(roles)])
+    for label, lines, observed in (
+            ("missing-write", prompt + main[1:], events),
+            ("extra-write", prompt + [header] + main, events),
+            ("missing-prompt", main, events),
+            ("missing-attempt", prompt + main[:1] + main[2:], events),
+            ("another-thread", prompt + main, [dict(events[0], thread_id=kid), *events[1:]]),
+            ("changed-usage", prompt + main, [*events[:2], dict(events[2], usage=dict(events[2]["usage"], input_tokens=999))]),
+            ("two-generations", prompt + main + compact_exchange("resp_other", (95, 8)), events),
+            ("unproven-warmup", compact_exchange("resp_w", (2, 0)) + prompt + main, events)):
+        control("compact-refuse-" + label, summarize(reduce(lines), observed)["unattested"], "MODEL_UNATTESTED")
 
     clean = reduce(trace())
     summary = summarize(clean)

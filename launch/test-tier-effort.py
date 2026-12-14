@@ -176,7 +176,11 @@ def run_checks() -> int:
             assert "--dangerously-bypass-approvals-and-sandbox" not in args
             assert args[args.index("--sandbox") + 1] == "read-only"
             assert 'features.multi_agent=false' in args
-            assert not any("agents." in item for item in args)
+            assert 'agents.enabled=false' in args
+            assert 'features.multi_agent_v2=false' in args
+            assert [arg for arg in args if arg.startswith("agents.")] == ["agents.enabled=false"]
+            for override in (["--enable", "multi_agent_v2"], ["-c", "agents.enabled=true"]):
+                assert launch.forwarded_collisions(args, override), override
             assert "Codex runs with --sandbox read-only" in contract
         assert "Review MCP registrations" not in contract
 

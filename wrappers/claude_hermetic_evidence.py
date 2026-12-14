@@ -83,6 +83,14 @@ RECORD_KINDS = {
                   "cost-state", "last-prompt", "queue-operation", "tools-used", "user"),
         "attachments": ("date", "environment", "model", "prompt_snapshot", "session_context", "structured_output"),
     },
+    # The route carries provider and credential metadata. The observed data-flow
+    # records link responses and tool uses already read from the primary records.
+    "2.1.346": {
+        "types": ("api-request", "api-request-blob", "api-request-route", "api-request-shape", "assistant",
+                  "atis-latch", "attachment", "cost-state", "data-flow-records", "last-prompt", "queue-operation",
+                  "tools-used", "user"),
+        "attachments": ("date", "environment", "model", "prompt_snapshot", "session_context", "structured_output"),
+    },
 }
 READ_TYPES = ("api-request", "api-request-blob", "api-request-shape", "assistant", "attachment", "user")
 READ_ATTACHMENTS = ("agent_listing_delta", "deferred_tools_delta", "environment", "instructions", "skill_listing")

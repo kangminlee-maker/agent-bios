@@ -325,16 +325,20 @@ class PinTests(unittest.TestCase):
                 session.restore_environment({**record, 'environment': {'schema_version': 1, 'variables': variables}}, {'CLAUDE_CONFIG_DIR': 'caller'})
 
     def test_legacy_relative_cwd_journals_stay_pending_without_host_access(self):
+        expected = {'claude': set(), 'codex': set()}
         for host in ('claude', 'codex'):
             for state in ('PREPARED', 'HOST_OBSERVED'):
                 record = session.prepare(self.root, host, self.snapshot, [], self.root, {})
+                expected[host].add(record['intent_id'])
                 record.update(cwd='relative-project', state=state, requested_session_id='legacy-relative-session',
                               session_id='legacy-relative-session', evidence={'method': 'test-control'})
                 session.atomic_json(self.root / 'runtime/activations' / record['intent_id'] / 'journal.json', record)
         with mock.patch.object(session, 'claude_evidence') as claude, mock.patch.object(session, 'CodexServer') as codex:
-            result = session.recover_activations(self.root, command='not-invoked', host='codex', env={})
-        self.assertEqual(len(result['pending']), 4)
-        self.assertEqual(result['pinned'], [])
+            for host in ('claude', 'codex', None):
+                result = session.recover_activations(self.root, command='not-invoked', host=host, env={})
+                wanted = expected[host] if host else expected['claude'] | expected['codex']
+                self.assertEqual(set(result['pending']), wanted)
+                self.assertEqual(result['pinned'], [])
         claude.assert_not_called()
         codex.assert_not_called()
         self.assertFalse((self.root / 'sessions/pins').exists())
@@ -377,6 +381,66 @@ class PinTests(unittest.TestCase):
         recovered = session.recover_activations(self.root, env=env)
         self.assertEqual(recovered['pinned'], [record['requested_session_id']])
         self.assertEqual(session.read_pin(self.root, 'claude', record['requested_session_id'])['content_ref'], self.snapshot['content_ref'])
+
+    def test_claude_profile_sharing_the_default_projects_directory(self):
+        home = self.root / 'account'
+        profile = home / 'profiles' / 'one'
+        profile.mkdir(parents=True)
+        projects = home / '.claude' / 'projects'
+        projects.mkdir(parents=True)
+        (profile / 'projects').symlink_to(projects, target_is_directory=True)
+        env = {'HOME': str(home), 'CLAUDE_CONFIG_DIR': str(profile)}
+        record = session.prepare(self.root, 'claude', self.snapshot, [], self.root, env)
+        requested = '11111111-1111-4111-8111-111111111111'
+        record['requested_session_id'] = requested
+        session.atomic_json(self.root / 'runtime/activations' / record['intent_id'] / 'journal.json', record)
+        trace = projects / 'project' / f'{requested}.jsonl'
+        trace.parent.mkdir()
+        trace.write_text(json.dumps({'sessionId': requested}) + '\n'
+                         + json.dumps({'sessionId': requested, 'cwd': str(profile)}) + '\n')
+        self.assertIsNone(session.claude_evidence(record, env))
+        with trace.open('a') as out:
+            out.write(json.dumps({'sessionId': requested, 'cwd': str(self.root)}) + '\n')
+        journal = self.root / 'runtime/activations' / record['intent_id'] / 'journal.json'
+        before = journal.read_bytes()
+        with mock.patch.object(session, 'claude_evidence', side_effect=AssertionError('unexpected Claude lookup')):
+            other = session.recover_activations(self.root, host='codex', env=env)
+        self.assertEqual(other, {'pinned': [], 'pending': []})
+        self.assertEqual(journal.read_bytes(), before)
+        result = session.recover_activations(self.root, host='claude', env=env)
+        self.assertEqual(result, {'pinned': [requested], 'pending': []})
+        pin = session.read_pin(self.root, 'claude', requested)
+        self.assertEqual(pin['evidence']['path'], str(trace))
+        self.assertEqual(session.restore_environment(pin, env)['CLAUDE_CONFIG_DIR'], str(profile))
+
+    def test_other_transcript_links_remain_pending_without_blocking_launch_recovery(self):
+        profile = self.root / 'profile'
+        profile.mkdir()
+        env = {'HOME': str(self.root), 'CLAUDE_CONFIG_DIR': str(profile)}
+        pending = session.prepare(self.root, 'claude', self.snapshot, [], self.root, env)
+        requested = '22222222-2222-4222-8222-222222222222'
+        pending['requested_session_id'] = requested
+        session.atomic_json(self.root / 'runtime/activations' / pending['intent_id'] / 'journal.json', pending)
+        foreign = self.root / 'other' / 'project' / f'{requested}.jsonl'
+        foreign.parent.mkdir(parents=True)
+        foreign.write_text(json.dumps({'sessionId': requested, 'cwd': str(self.root)}) + '\n')
+        link = profile / 'projects'
+        link.symlink_to(foreign.parent.parent, target_is_directory=True)
+        result = session.recover_activations(self.root, env=env)
+        self.assertEqual(result, {'pinned': [], 'pending': [pending['intent_id']]})
+        link.unlink()
+        link.mkdir()
+        (link / 'linked-project').symlink_to(foreign.parent, target_is_directory=True)
+        (link / 'own-project').mkdir()
+        (link / 'own-project' / foreign.name).symlink_to(foreign)
+        self.assertIsNone(session.claude_evidence(pending, env))
+        fresh = session.prepare(self.root, 'claude', self.snapshot, [], self.root, env)
+        fresh['requested_session_id'] = '33333333-3333-4333-8333-333333333333'
+        session.atomic_json(self.root / 'runtime/activations' / fresh['intent_id'] / 'journal.json', fresh)
+        other = link / 'own-project' / (fresh['requested_session_id'] + '.jsonl')
+        other.write_text(json.dumps({'sessionId': fresh['requested_session_id'], 'cwd': str(self.root)}) + '\n')
+        result = session.recover_activations(self.root, env=env)
+        self.assertEqual(result, {'pinned': [fresh['requested_session_id']], 'pending': [pending['intent_id']]})
 
     def test_pinned_snapshot_mutation_is_refused_before_resume(self):
         record = session.prepare(self.root, 'codex', self.snapshot, [])
