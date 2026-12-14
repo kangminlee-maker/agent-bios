@@ -1070,11 +1070,16 @@ def reconcile_codex(call_dir, ledger, clock=time.time, rejected=0):
     sends the provider refused before answering (`rejected_sends`), whose attempts ended at zero and are measured.
     Returns whether everything reconciled — never while any thread's attempt coverage is unknown."""
     c = gate.Call(call_dir)
-    unjoined, ambiguous, _leftover = gate.join_completions(c, gate.codex_responses(c))
+    responses = gate.codex_responses(c)
+    unjoined, ambiguous, _leftover = gate.join_completions(c, responses)
+    header_roles = {(r["id"], r["send"]["ts"]): r["role"] for r in responses
+                    if r["joined"] and (r["send"] or {}).get("type") == "text_write"}
     kept = []
     for r in ledger.requests:
         if r.get("otel_only"):
             continue
+        if "header_ts" in r:
+            r["role"] = header_roles.get((r.get("response_id"), r["header_ts"]), "unknown")
         if r.get("pre_otel") is not None and r.get("frame_usage") is None:
             r.update(r.pop("pre_otel"))
             r.pop("otel_usage", None)
@@ -1088,8 +1093,10 @@ def reconcile_codex(call_dir, ledger, clock=time.time, rejected=0):
     unmeasured = sum(1 for r in ledger.requests if r["state"] != "measured")
     for n in range(max(0, interrupted - unmeasured)):
         ledger.open(f"interrupted-{n + 1}", "unknown", None, clock())
-    return bool(ledger.requests) and all(r["state"] == "measured" for r in ledger.requests) \
-        and not unjoined and not ambiguous and interrupted == 0 and all(t["coverage"] == "complete" for t in attempts.values())
+    unbound_header = any("header_ts" in r and r["role"] == "unknown" for r in ledger.requests)
+    return (bool(ledger.requests) and not unmeasured and not unbound_header
+            and not unjoined and not ambiguous and interrupted == 0
+            and all(t["coverage"] == "complete" for t in attempts.values()))
 
 
 def rejected_sends(frames, ledger):
@@ -1295,6 +1302,10 @@ class Supervisor:
         it is reserved at the seed and only in a calibration tranche (CALIBRATION_PROVISIONAL). `_between` and
         `_locked` exist for the self-test's race control only: the unlocked variant is the check-then-reserve race."""
         host, klass = seat.partition(":")[0], class_key(stage, seat, case_type)
+        if self.realization == "live" and self.runner is runner_argv:
+            problems = gate.host_binary_problems(gate.seats(self.seats_path), (host,))
+            if problems:
+                raise Refused(problems[0])
         with self._lock() if _locked else contextlib.nullcontext():
             ledger = self.ledger()
             blocked = self._blocked(ledger)

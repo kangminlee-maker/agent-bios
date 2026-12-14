@@ -844,32 +844,61 @@ def read_pin(state_root, host, session_id):
     return record
 
 
-def claude_evidence(record, env):
-    requested = record.get('requested_session_id')
-    if not requested:
-        return None
-    validate_session_id(requested)
-    home = native_home('claude', restore_environment(record, env), recorded_cwd(record))
-    from instructions_store import _reject_symlink_path
-    _reject_symlink_path(home / 'projects')
-    for trace in (home / 'projects').glob(f'*/{requested}.jsonl'):
-        _reject_symlink_path(trace.parent)
-        _reject_symlink_path(trace)
+def _claude_trace_matches(trace, requested, cwd, *, require_cwd):
+    try:
         with trace.open(encoding='utf-8') as source:
             for line in source:
                 try:
                     event = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(event, dict) and event.get('sessionId') == requested:
-                    if event.get('cwd') and pathlib.Path(event['cwd']).resolve() != pathlib.Path(record['cwd']).resolve():
-                        continue
-                    return {'method': 'native-session-log', 'path': str(trace)}
+                if not isinstance(event, dict) or event.get('sessionId') != requested:
+                    continue
+                location = event.get('cwd')
+                if not location and not require_cwd:
+                    return True
+                if isinstance(location, str) and pathlib.Path(location).is_absolute():
+                    if pathlib.Path(location).resolve() == cwd:
+                        return True
+    except (OSError, RuntimeError, ValueError):
+        # A missing or unreadable transcript leaves the activation pending.
+        return False
+    return False
+
+
+def claude_evidence(record, env):
+    requested = record.get('requested_session_id')
+    if not requested:
+        return None
+    validate_session_id(requested)
+    cwd = pathlib.Path(recorded_cwd(record))
+    native_env = restore_environment(record, env)
+    projects = native_home('claude', native_env, cwd) / 'projects'
+    shared = projects.is_symlink()
+    if shared:
+        # A profile may share Claude's default transcript directory. Only read the
+        # known native path directly, never an arbitrary profile link target.
+        default = pathlib.Path(native_env.get('HOME') or pathlib.Path.home()) / '.claude' / 'projects'
+        try:
+            if (not default.is_absolute() or projects.readlink() != default
+                    or default.parent.is_symlink() or default.is_symlink()):
+                return None
+        except OSError:
+            return None
+        projects = default
+    for project in projects.glob('*'):
+        if project.is_symlink():
+            continue
+        trace = project / f'{requested}.jsonl'
+        if trace.is_symlink() or not trace.is_file():
+            continue
+        if _claude_trace_matches(trace, requested, cwd, require_cwd=shared):
+            return {'method': 'native-session-log', 'path': str(trace)}
     return None
 
 
 def recover_activations(state_root, command=None, host=None, env=None):
-    """Reconcile exact recorded ids against host evidence; retain unresolved intents."""
+    """Recover the launching host's records, or inspect both hosts when no host is specified."""
     env = dict(os.environ if env is None else env)
     intents, _ = session_paths(state_root)
     result = {'pinned': [], 'pending': []}
@@ -879,6 +908,8 @@ def recover_activations(state_root, command=None, host=None, env=None):
         record = json.loads(path.read_text())
         if not isinstance(record, dict) or record.get('intent_id') != path.parent.name or not re.fullmatch('[0-9a-f]{32}', path.parent.name):
             raise SessionError('activation journal identity does not match its owned directory')
+        if host is not None and record.get('host') != host:
+            continue
         if record.get('state') in ('PREPARED', 'HOST_OBSERVED'):
             try:
                 recorded_cwd(record)

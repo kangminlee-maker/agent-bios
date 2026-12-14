@@ -1992,7 +1992,12 @@ def fx_reader(root, name, answers_for, expanding=lambda m: False, resolve=lambda
     version = seats["hosts"]["claude"]["version"]
     entry = {"allowance_tokens": seats["hosts"]["claude"]["host_allowance"]["hermetic"]["allowance_tokens"],
              "host_version": version, "flag_set_sha256": gate.pinned_flags_sha256("claude", version, "hermetic")}
-    made = views.golden(root, name, overhead=100_000, allowance_entry=entry, **golden)
+    # The paired sessions need identical first four windows, with the outcome
+    # confined to the fifth. Keep the fixture's payload budget stable across
+    # host re-pins by varying only the simulated packet overhead.
+    window_bytes = 16_205
+    overhead = bound.INPUT_BOUND - entry["allowance_tokens"] - window_bytes
+    made = views.golden(root, name, overhead=overhead, allowance_entry=entry, **golden)
     run_dir = pathlib.Path(made["run_dir"])
     # the observations due are the ones S3 reads from the ledger the run pins, over the run's window
     due = (due_observations(golden["ledger_doc"], run_dir.resolve().name, golden.get("window") or views.FX_WINDOW)

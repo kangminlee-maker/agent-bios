@@ -3,8 +3,8 @@
   "schema": "DistillSeats/v1",
   "hosts": {
     "claude": {
-      "version": "2.1.317",
-      "path": "~/.local/share/claude/versions/2.1.317",
+      "version": "2.1.346",
+      "path": "~/.local/share/claude/versions/2.1.346",
       "profiles": {
         "hermetic": [
           "--safe-mode",
@@ -38,16 +38,16 @@
       ],
       "host_allowance": {
         "hermetic": {
-          "allowance_tokens": 3795,
+          "allowance_tokens": 4053,
           "measured": true,
-          "measured_version": "2.1.317",
-          "basis": "A-1 re-pin 2026-11-04 (WP-08 commit 6): observed main-request input tokens, max over 5 hermetic judge calls through dispatch (claude 2.1.317, claude-sonnet-5-5/high, stage S3, structured output; 3795, 3784, 3784, 3784, 3794); includes the packet, so it overstates the host's share. WP-03v measured 3886 the same way on 2.1.304 at /medium"
+          "measured_version": "2.1.346",
+          "basis": "2026-12-14, claude 2.1.346, checkout c1a41e92 with the updated trace readers. Maximum measured main-request input including the calibration packet, schema and cache tokens across accepted live structured calls through dispatch (claude-sonnet-5-5/high 3980, claude-opus-5-5/high 4053, claude-sonnet-5-5/high 3983)."
         }
       }
     },
     "codex": {
-      "version": "0.171.0",
-      "path": "/opt/homebrew/Caskroom/codex/0.171.0/bin/codex",
+      "version": "0.177.3",
+      "path": "/opt/homebrew/Caskroom/codex/0.177.3/bin/codex",
       "profiles": {
         "hermetic": [
           "--ignore-user-config",
@@ -59,9 +59,10 @@
       "auxiliary": [],
       "host_allowance": {
         "hermetic": {
-          "allowance_tokens": null,
-          "measured": false,
-          "basis": "unmeasured at 0.171.0 (re-pin 2026-11-24, D-20261124-ebb701): D13 measured 19167 on codex-cli 0.167.0 (the maximum main-request input over D7's four hermetic S6 calls, gpt-6-astra/xhigh and gpt-6-luna/medium, commit 6670341), kept here in prose only as the order of size, not as the slot's number. A run declares its own allowance, measured on its host (declare.py HOST_ALLOWANCE_STALE); re-measure it on 0.171.0 by session-distill/REPIN.md before a Codex seat takes S3, the one stage that reads view windows"
+          "allowance_tokens": 14980,
+          "measured": true,
+          "measured_version": "0.177.3",
+          "basis": "2026-12-14, codex 0.177.3, checkout c1a41e92 with the updated trace readers. Maximum measured main-request input including the calibration packet, schema and cache tokens across accepted live structured calls through dispatch (gpt-6.2-sol/xhigh 14980, gpt-6.2-sol/high 14977, gpt-6.2-sol/xhigh 14976)."
         }
       },
       "context": {
@@ -72,9 +73,8 @@
             "skill-creator",
             "skill-installer"
           ],
-          "observed_version": "0.167.0",
-          "basis": "the four built-in skills codex-cli loads under this profile, as its capture names them: observed at 0.163.0 (WP-04) and again at 0.167.0 in each of D7's four live calls on 2026-11-12 (commit 6670341), the same four; carried to 0.171.0 on 2026-11-24 without a capture, until the first 0.171.0 capture observes them (session-distill/REPIN.md): a capture that loads other skills is refused by the gate's effective-context check by name",
-          "carried": true
+          "observed_version": "0.177.3",
+          "basis": "All three live S6 calibration captures on 2026-12-14 reported these four built-in skills in the isolated Codex work directory."
         }
       }
     }
@@ -102,23 +102,23 @@
     "$comment": "The seat's context window, as the host states it: host-reported where the host reports one, else the host's own model catalogue at the pinned version, the basis saying which. A view-window call on a seat with no entry here is refused (CAPACITY_UNDECLARED): check (d) is about the context, and an invented capacity is a check about nothing. Every seat seat_tiers resolves to has an entry (gate.seats_problems, CAPACITY_UNDECLARED).",
     "claude:claude-sonnet-5-5/high": {
       "context_capacity": 1000000,
-      "host_version": "2.1.317",
-      "basis": "host-reported modelUsage.contextWindow, A-1 re-pin 2026-11-04 (claude 2.1.317, claude-sonnet-5-5/high: one standalone hermetic call and five judge calls through dispatch, all 1000000; maxOutputTokens 128000 in the same records)"
+      "host_version": "2.1.346",
+      "basis": "Claude Code 2.1.346 reported modelUsage.contextWindow of 1,000,000 tokens in a live structured call through Distill on 2026-12-14."
     },
     "claude:claude-opus-5-5/high": {
       "context_capacity": 1000000,
-      "host_version": "2.1.317",
-      "basis": "host catalogue, read 2026-11-06 for S4's bound (W review of WP-09 r1, F5): the model catalogue the installed claude caches under ~/.claude/cache/model-catalog gives claude-opus-5-5 runtime.max_input_tokens 1000000 (max_output_tokens 128000) in each of the three catalogue files that carry runtime, the freshest fetched 2026-11-06T01:08+09:00. The same catalogue gives claude-sonnet-5-5 1000000, which is that seat's measured modelUsage.contextWindow above. Not yet compared with a host-reported contextWindow of an opus call: the first live S4 call's result carries one. Compared 2026-11-12: D7's two live S6 judge calls (claude 2.1.317, claude-opus-5-5/high, commit 6670341) reported modelUsage.contextWindow 1000000, the catalogue's figure."
+      "host_version": "2.1.346",
+      "basis": "Claude Code 2.1.346 reported modelUsage.contextWindow of 1,000,000 tokens in a live structured call through Distill on 2026-12-14."
     },
     "codex:gpt-6.2-sol/xhigh": {
       "context_capacity": 500000,
-      "host_version": "0.171.0",
-      "basis": "host catalogue, read 2026-11-24 (re-pin D-20261124-ebb701): the model catalogue the pinned codex-cli 0.171.0 binary bundles (the versioned file at hosts.codex.path, read as bytes for its models list; no owner data, no network, ~/.codex not read) gives gpt-6.2-sol context_window 500000 and lists xhigh among its supported reasoning levels. The same entry carries max_context_window 872000, which is the entry's ceiling and is not what is declared. Codex captures report no context size (D7, codex-cli 0.167.0), so this is the host's catalogue, not a host-reported window; bound to 0.171.0 and re-read from the binary on a re-pin"
+      "host_version": "0.177.3",
+      "basis": "The host catalogue bundled with codex-cli 0.177.3 lists gpt-6.2-sol at 500,000 tokens of default context and supports xhigh effort. Read from the pinned binary on 2026-12-14."
     },
     "codex:gpt-6.2-sol/high": {
       "context_capacity": 500000,
-      "host_version": "0.171.0",
-      "basis": "host catalogue, read 2026-11-24 (re-pin D-20261124-ebb701): the model catalogue the pinned codex-cli 0.171.0 binary bundles (the versioned file at hosts.codex.path, read as bytes for its models list; no owner data, no network, ~/.codex not read) gives gpt-6.2-sol context_window 500000 and lists high among its supported reasoning levels. The same entry carries max_context_window 872000, which is the entry's ceiling and is not what is declared. Codex captures report no context size (D7, codex-cli 0.167.0), so this is the host's catalogue, not a host-reported window; bound to 0.171.0 and re-read from the binary on a re-pin"
+      "host_version": "0.177.3",
+      "basis": "The host catalogue bundled with codex-cli 0.177.3 lists gpt-6.2-sol at 500,000 tokens of default context and supports high effort. Read from the pinned binary on 2026-12-14."
     }
   }
 }

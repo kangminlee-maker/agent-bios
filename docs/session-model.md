@@ -87,7 +87,14 @@ immutable `ContentRef`; Codex startup preserves the effective native developer
 instructions, injects the private instructions and dynamic launch contract, creates and
 reads back a durable host thread, then records its pin. Claude uses the per-call
 append and requested session id and records a pin only after observing that id in the
-native session log. Real-host probes cover Codex and Claude first-turn delivery,
+native session log. Startup and resume check pending activations only for the
+host being launched. A Claude profile can point its `projects` directory directly at
+`~/.claude/projects`. In that case the launcher reads the default directory and
+requires the requested session ID and working directory in the same record. Other
+directory targets, linked project folders and linked logs supply no evidence. An
+unverified activation stays pending and the next session can start.
+
+Real-host probes cover Codex and Claude first-turn delivery,
 including instructions propagation to a launcher-generated Claude workhorse. Claude
 resume restores the pin's exact environment provenance rather than changing an unset
 config-home variable into an explicit default. Post-fix authenticated resume remains

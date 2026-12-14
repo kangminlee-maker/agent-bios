@@ -234,6 +234,10 @@ if [ -n "$multi_agent" ]; then
     [ "$multi_agent" = "on" ] && multi_agent_value=true || multi_agent_value=false
   fi
   args+=(-c "features.multi_agent=$multi_agent_value")
+  # Cover both model-selected V2 and a V2 runtime enabled in the caller's config.
+  if [ "$multi_agent_value" = false ]; then
+    args+=(-c "agents.enabled=false" -c "features.multi_agent_v2=false")
+  fi
 fi
 if [ "${#extra_c[@]}" -gt 0 ]; then
   for kv in "${extra_c[@]}"; do args+=(-c "$kv"); done

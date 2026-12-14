@@ -95,13 +95,11 @@ managed interpreter does not need to bootstrap again. The provisioner checks Pyt
 
 | CLI | Required by | Required capability | Verification |
 | --- | --- | --- | --- |
-| Claude Code | native Claude sessions, Claude worker/review routes and the session-distill driver's own calls (`session-distill/runlib/dispatch.py`) | `--model`, `--effort`, `--agents`, per-call `--append-system-prompt`, `--session-id`, `--resume`, `--mcp-config`, `--plugin-dir`, and the selected permission mode; native global/project loading remains native | 2.1.268 · 2026-09-12 |
-| Claude Code, hermetic profile | `wrappers/claude-run.sh --profile hermetic` and `wrappers/claude_hermetic_evidence.py` | `--safe-mode`, `--setting-sources ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--tools`, `--allowedTools`, `--permission-mode dontAsk`, `--json-schema`, `--session-id`, `--append-system-prompt-file`, `--output-format stream-json --verbose --include-partial-messages`; login through `CLAUDE_CODE_OAUTH_TOKEN` (`--bare` reads no token); `CLAUDE_CODE_MAX_OUTPUT_TOKENS`; session transcripts under `CLAUDE_CONFIG_DIR/projects` in the record shapes the helper reads | 2.1.317 versioned binary · `--help` · 2026-11-04 (A-1 re-pin: six hermetic calls, record kinds measured; earlier 2.1.304 · 2026-10-21); the isolation effect of the flag set measured on 2.1.304 · 2026-10-20; the producing profile's `dontAsk` refusal not yet measured |
-| Codex CLI | `compose/instructions_session.py`, launcher, Codex worker/review adapters and the session-distill driver's own calls (`session-distill/runlib/dispatch.py`) | per-call `-c`; cwd-aware `app-server --stdio` `config/read`; durable `thread/start`, `thread/inject_items`, `thread/read`; `codex resume`; `codex exec` and agent-config projection | local 0.153.4; isolated compatibility 0.154.0 · 2026-09-12 |
+| Claude Code | native Claude sessions, Claude worker/review routes and the session-distill driver's own calls (`session-distill/runlib/dispatch.py`) | `--model`, `--effort`, `--agents`, per-call `--append-system-prompt`, `--session-id`, `--resume`, `--mcp-config`, `--plugin-dir`, and the selected permission mode; native global/project loading remains native | 2.1.346 · launcher option parsing and native plugin validation · 2026-12-14 |
+| Claude Code, hermetic profile | `wrappers/claude-run.sh --profile hermetic` and `wrappers/claude_hermetic_evidence.py` | `--safe-mode`, `--setting-sources ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--tools`, `--allowedTools`, `--permission-mode dontAsk`, `--json-schema`, `--session-id`, `--append-system-prompt-file`, `--output-format stream-json --verbose --include-partial-messages`; login through `CLAUDE_CODE_OAUTH_TOKEN` (`--bare` reads no token); `CLAUDE_CODE_MAX_OUTPUT_TOKENS`; session transcripts under `CLAUDE_CONFIG_DIR/projects` in the record shapes the helper reads | 2.1.346 · 2026-12-14 · real structured Sonnet and Opus dispatch, usage, transcript kinds and S3 view-window bounds verified. The producing profile was checked at the argument parser only. |
+| Codex CLI | `compose/instructions_session.py`, launcher, Codex worker/review adapters and the session-distill driver's own calls (`session-distill/runlib/dispatch.py`) | per-call `-c`; cwd-aware `app-server --stdio` `config/read`; durable `thread/start`, `thread/inject_items`, `thread/read`; `codex resume`; `codex exec` and agent-config projection | 0.177.3 · local protocol, isolated thread lifecycle, tools and live structured dispatch · 2026-12-14 |
 
-The Claude row reports the installed command version. The Codex row distinguishes the
-installed runtime from the newer isolated compatibility check. Native protocol and
-execution evidence have narrower scope:
+The checks below describe what each installed CLI demonstrated.
 
 - Optional global-instruction exclusion requires Claude Code **2.1.263+**, enforced by
   `compose/instructions_session.py`. The adapter supplies `claudeMdExcludes` through one
@@ -114,14 +112,14 @@ execution evidence have narrower scope:
   discovery/removal, and user/project/session hook discovery. It does not claim hook
   execution or a model turn on that runtime.
 - The Claude SWEEP projection requires `--restricted`, `--tools`, `--strict-mcp-config`
-  and `--mcp-config`; parser/projection verification used 2.1.263. Its allowed tools and
+  and `--mcp-config`; parser/projection verification used 2.1.346. Its allowed tools and
   effort choices come from the launch bindings. A parser check is not a model-generation
   receipt.
 - Native instructions hooks use the common installed Python carrier and typed event/matcher.
-  Claude plugin delivery was exercised with 2.1.268; Codex inline hook discovery and
-  local-transport execution controls used 0.153.4. Existing host hooks, enablement and
+  Claude plugin validation ran on 2.1.346. Codex inline hook discovery and
+  local-transport execution controls used 0.177.3. Existing host hooks, enablement and
   native trust remain in force. Discovery alone does not prove execution.
-- Codex deep-review flag checks used 0.146.0. The Claude `ultracode` keyword trigger was
+- Codex deep-review flag checks used 0.177.3. The Claude `ultracode` keyword trigger was
   read from the 2.1.220 installed bundle. These feature observations are not refreshed
   by the current `--version` reports. Authenticated instructions-agent execution and post-fix
   authenticated resume remain unverified.
@@ -226,14 +224,21 @@ Agent-bios does not install credentials or infer a model account from dependency
   `codex-helm.sh` and `claude-run.sh` from the selected package. Their command paths,
   binding, reach and fallback are declared in the launch contract. An unavailable or
   unauthenticated opposite-family route is reported, not credited as a completed review.
+- **Codex delegation** — codex-cli 0.177.3 marks `-c` and `features.multi_agent` deprecated.
+  The launcher still needs per-session overrides for reasoning effort, instructions,
+  and agent definitions. The app server rejects named profiles. To disable delegation
+  the launcher and runner set `agents.enabled=false` and `features.multi_agent_v2=false`
+  alongside the legacy switch. Local request inspection on 2026-12-14 confirmed
+  that the agent creation tool disappears even with V2 enabled in the user configuration.
 - **Codex capture** — `codex-run --capture DIR` records one call's evidence through
   `wrappers/codex_frame_filter.py` (standard-library Python 3), resolved beside the adapter.
   It reads codex-cli's trace frames, which appear only under the caller's
   `RUST_LOG=tungstenite::protocol=trace,codex_otel.log_only=info,codex_core::responses_retry=warn`;
-  the channel is unsupported and version-bound, so a capture without it attests no model. The
-  frame shape was verified on codex-cli 0.163.0 and seen again in 0.167.0's live captures; session
-  distill pins 0.171.0 since 2026-11-24, and its first 0.171.0 capture is what confirms the shape
-  there. A capture refuses a codex whose
+  the channel is unsupported and version-bound, so a capture without it attests no model.
+  Distill pins codex-cli 0.177.3. Three live structured S6 calls on 2026-12-14 verified
+  the compact write format. It covers one root turn and an optional warmup. The CLI
+  events, write headers, request thread, server frames and token counts must agree.
+  Multiple generations in that format leave the roles unverified. A capture refuses a codex whose
   version is not `CODEX_RUN_VERSION` (`HOST_VERSION_MISMATCH`), and every exit the adapter takes
   before it starts codex names its code (`codex-run: CODE ...`), which the distill driver records
   as the call's `runner_refused`.

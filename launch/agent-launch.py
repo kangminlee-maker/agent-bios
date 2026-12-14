@@ -10576,6 +10576,10 @@ def project_args(plan: dict[str, Any], materialize_agents: bool = True) -> list[
             "-c", f"developer_instructions={json.dumps(contract)}",
             "-c", f"features.multi_agent={'true' if plan['delegation'] else 'false'}",
         ]
+        # A model can select V2 independently of the legacy switch. An explicitly
+        # enabled V2 runtime also takes precedence over agents.enabled.
+        if not plan["delegation"]:
+            args += ["-c", "agents.enabled=false", "-c", "features.multi_agent_v2=false"]
         policy = "read-only" if sweep_main(plan) else plan["codex_execution_policy"]
         if policy == "bypass":
             policy_args = ["--dangerously-bypass-approvals-and-sandbox"]

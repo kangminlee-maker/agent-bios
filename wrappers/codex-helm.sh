@@ -382,7 +382,11 @@ if [ -n "$run_home" ]; then args+=(--home "$run_home"); fi
 if [ -n "$cd_dir" ]; then args+=(--cd "$cd_dir"); fi
 if [ -n "$schema" ]; then args+=(--schema "$schema"); fi
 
-args+=(-c "features.multi_agent=$([ "$native_multi_agent" -eq 1 ] && printf true || printf false)")
+if [ "$native_multi_agent" -eq 1 ]; then
+  args+=(--multi-agent on)
+else
+  args+=(--multi-agent off)
+fi
 args+=(-c "agents.max_threads=$max_threads")
 args+=(-c "agents.max_depth=$max_depth")
 if [ "$fresh" -eq 1 ]; then

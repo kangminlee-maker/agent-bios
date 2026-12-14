@@ -107,7 +107,7 @@ except BaseException:
 STARTUP_WITHHELD = entry.WITHHELD
 
 try:
-    from runlib import census, coverage, declare, inventory, projection, records, sources, stage_delivery, \
+    from runlib import census, coverage, declare, gate, inventory, projection, records, sources, stage_delivery, \
         stage_form, stage_judge, \
         stage_adjudicate, stage_apply, stage_approvals, stage_close, stage_confirm, stage_propose, stage_render, stage_retrieve, \
         stage_review_korean, stage_review_proposals, \
@@ -359,6 +359,8 @@ def cmd_declare(args):
         filled = ", ".join(key + "=" + run["seats"][key] for key in (run.get("seat_resolution") or {}).get("filled") or {})
         say(f"declared {run_dir}: declaration_seq {run['declaration_seq']}"
             + (f", seats filled from launch-profile tiers: {filled}" if filled else ""))
+        for problem in gate.host_binary_problems(gate.seats()):
+            say(f"WARNING: {problem}", sys.stderr)
     elif args.set:
         declare.set_fields(run_dir, assignments_of(args))
         say(f"set {len(args.set)} field(s) in {run_dir}/run.json")

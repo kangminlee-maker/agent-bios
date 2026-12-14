@@ -14,6 +14,18 @@ Steps marked **(model call)** make live calls: they need the owner's leave, and 
 you. Reading the owner's sessions needs its own approval for each read (D-20261103-c2f013). Everything else
 here is offline.
 
+Check the files on this machine before a live run:
+
+```bash
+python3 session-distill/runlib/gate.py --check-hosts
+```
+
+This checks both versioned paths without starting a host. A missing, linked or
+non-executable file produces `HOST_BINARY_UNPINNED` and exit status 1. The parity
+suite and a new run declaration report the same issue as a warning. Live dispatch
+checks the selected host before reserving tokens. The adapter verifies the version
+reported by the executable when it runs.
+
 What a pin still lacks is stated in `seats.json` itself; list it rather than trusting a note:
 
 ```bash

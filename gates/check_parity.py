@@ -606,7 +606,7 @@ def codex_helm():
             if not expect_text(
                 result,
                 f"codex-helm {mode} dry-run",
-                ("--bypass-sandbox", "features.multi_agent=false"),
+                ("--bypass-sandbox", "--multi-agent off"),
                 ("explicitly selected Codex Ultra",),
             ):
                 continue
@@ -636,7 +636,7 @@ def codex_helm():
         expect_text(
             helm_dry(helm, "--effort", "ultra"),
             "codex-helm Ultra dry-run",
-            ("explicitly selected Codex Ultra", "features.multi_agent=true"),
+            ("explicitly selected Codex Ultra", "--multi-agent on"),
         )
         single_ultra = helm_dry(helm, "--mode", "single", "--effort", "ultra")
         if single_ultra.returncode == 0 or "Ultra requires fan-out" not in single_ultra.stderr:
@@ -1896,6 +1896,7 @@ def codex_run():
             if result.returncode != 0:
                 mark_fail("codex-run explicit sandbox fake runtime failed")
 
+            disable_agents = ("agents.enabled=false", "features.multi_agent_v2=false")
             for effort, multi_agent in (("max", "false"), ("ultra", "true")):
                 result, received = fake_call([
                     "bash", str(run), "--profile", "inherit", "--effort", effort, "--multi-agent", "auto",
@@ -1905,7 +1906,9 @@ def codex_run():
                 expect_args(
                     f"codex-run multi-agent auto {effort}",
                     received,
-                    (f'model_reasoning_effort="{effort}"', f"features.multi_agent={multi_agent}"),
+                    (f'model_reasoning_effort="{effort}"', f"features.multi_agent={multi_agent}",
+                     *(disable_agents if multi_agent == "false" else ())),
+                    disable_agents if multi_agent == "true" else (),
                 )
 
             for effort, multi_agent in (("xhigh", "false"), ("ultra", "true")):
@@ -1915,8 +1918,9 @@ def codex_run():
                 expect_args(
                     f"codex-helm {effort}",
                     received,
-                    ("--dangerously-bypass-approvals-and-sandbox", f'model_reasoning_effort="{effort}"', f"features.multi_agent={multi_agent}"),
-                    ("--sandbox",),
+                    ("--dangerously-bypass-approvals-and-sandbox", f'model_reasoning_effort="{effort}"',
+                     f"features.multi_agent={multi_agent}", *(disable_agents if multi_agent == "false" else ())),
+                    ("--sandbox", *(disable_agents if multi_agent == "true" else ())),
                 )
 
             # codex-helm reads stdin when it is the prompt's source: no prompt argument, or a `-` among them;
@@ -3083,9 +3087,9 @@ def claude_run_hermetic(run):
             mark_fail(f"required file missing: {required}")
             return
     seats = json.loads(seats_path.read_text(encoding="utf-8"))["hosts"]["claude"]
-    if seats.get("version") != "2.1.317" or "versions/2.1.317" not in seats.get("path", ""):
+    if seats.get("version") != "2.1.346" or "versions/2.1.346" not in seats.get("path", ""):
         mark_fail(f"seats.json pins claude {seats.get('version')!r} at {seats.get('path')!r}, not the "
-                  f"versioned 2.1.317 binary the hermetic flag set was measured on")
+                  f"versioned 2.1.346 binary the hermetic flag set was measured on")
     # The fake host below answers as the pinned version, so its captures meet the flag set and the record
     # kinds the checkout pins for it; only the line above names the version.
     pinned_version = seats.get("version")
@@ -6661,7 +6665,7 @@ def launcher_delegation_clause(fx):
             argv = launcher_module.project_args(plan, materialize_agents=False)
             child_in_argv = (
                 "--agents" in argv if host == "claude"
-                else any(a.startswith("agents.") for a in argv)
+                else any(a.startswith("agents.") and not a.startswith("agents.enabled=") for a in argv)
             )
             children = [t for t in plan["tiers"] if t != plan["main_tier"]]
             # The SUMMARY, from the same plan as the contract and the argv above. It did not
@@ -14251,7 +14255,8 @@ def backend_dispatch(fx):
                 # child agent configs argv registers.
                 if tier_host == "codex":
                     carried = {
-                        token.split(".", 2)[1] for token in argv if token.startswith("agents.")
+                        token.split(".", 2)[1] for token in argv
+                        if token.startswith("agents.") and not token.startswith("agents.enabled=")
                     }
                 elif "--agents" in argv:
                     carried = set(json.loads(argv[argv.index("--agents") + 1]))
