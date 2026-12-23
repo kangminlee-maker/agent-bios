@@ -18,38 +18,58 @@ core_rules:
   - 물려받은 process scaffolding은 유지하거나 제거하기 전에 대상 model에서 비교한다
   - 경계를 명시한다 — 묻지 않고 할 일과 멈춰서 물어야 할 일
   - 대화 history는 append-only로 유지하고, 추론을 응답에 써 내라고 요구하지 않는다
-  - 절대 규칙과 approval 규칙은 쓰인 그대로 적용되므로 각 규칙이 덮는 행동을 정확히 이름 대고, approval이 필요 없는 단계도 이름 댄다. 다른 곳의 별도 허용은 둘 중 어느 것도 취소하지 못하며, memory·메모·agent 파일에 쌓인 주의는 덮어쓰지 말고 걷어낸다
-derived_at: 2026-11-11
+  - 절대 규칙과 approval 규칙은 쓰인 그대로 적용되므로 각 규칙이 덮는 행동을 정확히 이름 대고, 예외는 규칙 자체에 쓰고, approval이 필요 없는 단계도 이름 댄다. memory·메모·agent 파일에 쌓인 주의는 덮어쓰지 말고 걷어낸다
+derived_at: 2026-12-23
 source_pins:
   - doc: claude-prompting-best-practices
-    sha256: 77e8b8b73a2588d09a118d4cef92cd3b4e82c400ceca042d41af75865351c96d
-    pinned_at: 2026-11-11
+    sha256: fd3fbd64a7aa86fa805da9d849c1170efcb49f6834ee35364b6ea1bc1f7faad1
+    pinned_at: 2026-12-23
+  - doc: prompting-claude-opus-5-6
+    sha256: e349f6122f531ecf8caa9e2c028fd4c0cb2c532014037e3fc132ce91697f72b5
+    pinned_at: 2026-12-23
+  - doc: prompting-claude-sonnet-5-6
+    sha256: 1ad53669fa8a66748dc6d2ef135be4ede5a2853777112c42ab92cfd379c3985d
+    pinned_at: 2026-12-23
   - doc: prompting-claude-fable-5-2
-    sha256: 6e2ad08df7e9468048a4a57b63a6c154fe9f82d46e292aec944cefbfa3b22a84
-    pinned_at: 2026-11-11
+    sha256: a97a5b3a806705fac3333113896f7b3dde010559592e3f6f6918984f599c7efa
+    pinned_at: 2026-12-23
   - doc: prompting-claude-fable-5-1
-    sha256: d4102222092bacb1310faf97fa5a27c5ceac1de4b4474666c557aeff75e8f5bc
-    pinned_at: 2026-11-11
+    sha256: ed0bc816c65ebfc63f548c4187b9ea9c7f8d544ae1a405809f4d1832158479cf
+    pinned_at: 2026-12-23
   - doc: prompting-claude-opus-5-5
-    sha256: 0203e04ee828c0ad41c99a814aeaf45f2e2e76ffec7a88da7b724a86ba01d9ea
-    pinned_at: 2026-11-11
+    sha256: 2bd50e24b24c17b09398bafdcbc70ab598ebd2141c455bf3a5ae93c004d0773b
+    pinned_at: 2026-12-23
   - doc: prompting-claude-sonnet-5-5
-    sha256: 0826ae2afb34141ee8abda47c9044ec7ecd5f5c6511c1d2516066b20eb6b8d18
-    pinned_at: 2026-11-11
+    sha256: b639c2aa671dd47e9ed95f1d71c6efc4c50aeb3e4e2a9707fdff1bb990fd2929
+    pinned_at: 2026-12-23
   - doc: prompting-claude-haiku-5-5
-    sha256: 69d8bf18169f27ac8f14fb7f805495a03e4cd7800de5dcfc527982a9fde9a1bf
-    pinned_at: 2026-11-11
+    sha256: e2289d1d7fd6e21259148c1173f1e8468d5cd1b174b4bc147ad3f1c2a4492f50
+    pinned_at: 2026-12-23
   - doc: prompting-claude-opus-5
-    sha256: b34cb10619cc7b2ba2b6a195210673055c6fb84e1c5d1141ffd26a863f6514a0
-    pinned_at: 2026-11-11
+    sha256: f3ddf555839b3947b4466c7ff3dd01f3098b23dabd614801e1c6b9654b2b1f97
+    pinned_at: 2026-12-23
   - doc: thinking
-    sha256: 072f1b039bbea4b923c9da9a53f672f66b04c7b04edc4ccb6f67bba27db33129
-    pinned_at: 2026-11-11
+    sha256: 40bb0f58eb2ff6545114c4e7176d4dc613881b8a1736de513b1d9011e8f2b03e
+    pinned_at: 2026-12-23
+  - doc: thinking-configuration
+    sha256: 78890e4a16634d7184580953db5fd7c9b45a6c6ae93b12480729e1b5f03d0a3c
+    pinned_at: 2026-12-23
   - doc: effort
-    sha256: 87c3900847cb21bd1b44f466831fd97a9d19f689e65400da4157b6302a4ee55f
-    pinned_at: 2026-11-11
+    sha256: e26fd27126cd8d93f82949d991bc7ff6ae5a84983332cc127affe37e43a9dc09
+    pinned_at: 2026-12-23
+  - doc: preserved-thinking
+    sha256: ef801f3a683c299abdc52dcb5b8f8f5ca4eb7d1e9a131dbea9e73ce89fb0d115
+    pinned_at: 2026-12-23
+  - doc: preserved-thinking-prefix-checks
+    sha256: e82c72ba9256682682307cacb5fbc439f8a40b45611bed1628031aec5ba05378
+    pinned_at: 2026-12-23
+  - doc: refusal-categories
+    sha256: 71e606656065973a09d05d375af5c1ec6c98167a31f469e3b3d257e64384c286
+    pinned_at: 2026-12-23
 targets:
   - claude-fable-5-2
+  - claude-opus-5-6
+  - claude-sonnet-5-6
   - claude-fable-5-1
   - claude-opus-5-5
   - claude-sonnet-5-5
@@ -79,13 +99,15 @@ model별 조정은 instructions의 permission 경계와 필수 verification을 �
 | Target | Apply |
 | --- | --- |
 | `claude-fable-5-2` | 공유 recipe와 Claude Fable 5.2 |
+| `claude-opus-5-6` | 공유 recipe와 Claude Opus 5.6. Opus 5.5보다 이전 prompt라면 Claude Opus 5.5도 |
+| `claude-sonnet-5-6` | 공유 recipe와 Claude Sonnet 5.6 |
 | `claude-fable-5-1` | 공유 recipe와 Claude Fable 5.1 |
 | `claude-opus-5-5` | 공유 recipe와 Claude Opus 5.5 |
 | `claude-sonnet-5-5` | 공유 recipe와 Claude Sonnet 5.5 |
 | `claude-haiku-5-5` | 공유 recipe와 Claude Haiku 5.5 |
 | `claude-opus-5` | 공유 recipe와 Claude Opus 5 |
 | `claude-fable-5`, `claude-sonnet-5` | 공유 recipe에 더해, 이 model로 dispatch할 때마다 자체 prompting document(`prompting-claude-fable-5`, `prompting-claude-sonnet-5`)를 읽는다 — 이 guide는 그 model의 조정을 담지 않는다 |
-| `claude-haiku-4-5` | 공유 recipe만. model별 문서가 없다. 수동 extended thinking(`enabled`와 `budget_tokens`)을 요청하지 않으면 thinking이 꺼져 있고, adaptive는 400을 반환하며, effort 수준이 없고, thinking이 켜진 동안에는 강제 tool 선택, assistant turn prefill, `temperature`와 `top_k`를 거부하며 `top_p`는 0.95와 1 사이만 허용한다 |
+| `claude-haiku-4-5` | 공유 recipe만. model별 문서가 없다. 수동 extended thinking(`enabled`와 `budget_tokens`)을 요청하지 않으면 thinking이 꺼져 있고, adaptive는 400을 반환하며, effort 수준이 없고, thinking이 켜진 동안에는 강제 tool 선택을 거부한다. assistant turn prefill이 있으면 thinking을 끄고 처리한다. API version `2023-06-01`에서 thinking 중에는 `temperature` 1, 0.95와 1 사이의 `top_p`만 허용하고 `top_k`는 허용하지 않는다 |
 
 ## Default prompt recipe
 
@@ -114,6 +136,8 @@ dispatch가 제약에 의존하기 전에 live surface에서 그 제약을 확�
 | Model | 기본 effort | Thinking 끄기 | `tool_choice` `any` / `tool` |
 | --- | --- | --- | --- |
 | Fable 5.2 | `high` | 거부 — 항상 켜짐 | 거부 |
+| Opus 5.6 | `medium` | 거부 — 항상 켜짐 | 거부 |
+| Sonnet 5.6 | `medium` | 거부 — 항상 켜짐, `between_tools`도 거부 | 거부 |
 | Fable 5.1 | `high` | 거부 — 항상 켜짐 | 거부 |
 | Opus 5.5 | `medium` | 거부 — 항상 켜짐 | 거부 |
 | Sonnet 5.5 | `high` | 거부. `between_tools`가 `high` 이하에서 선행 thinking을 끈다 | 거부 |
@@ -124,10 +148,10 @@ dispatch가 제약에 의존하기 전에 live surface에서 그 제약을 확�
   prompt에 밝히며, schema에 맞는 JSON은 strict tool use나 structured outputs가 제공되는
   곳에서 얻는다(모든 platform에서 제공되지는 않으며, 없으면 prompt로 형식을 요청한다).
   허용되는 model에서는 강제 호출이 thinking을 건너뛰므로 `auto`와 지시를 우선한다.
-- 수동 thinking(`enabled`와 `budget_tokens`)은 여섯 model 모두에서, 마지막 assistant turn의
+- 수동 thinking(`enabled`와 `budget_tokens`)은 여덟 model 모두에서, 마지막 assistant turn의
   prefill은 Haiku 4.5를 뺀 모든 target에서 400을 반환한다. effort, 지시, structured outputs가
   그 자리를 대신한다.
-- 여섯 model과 Fable 5, Sonnet 5에서 `temperature`, `top_p`, `top_k`를 생략한다. 기본값이
+- 여덟 model과 Fable 5, Sonnet 5에서 `temperature`, `top_p`, `top_k`를 생략한다. 기본값이
   아닌 값은 400을 반환하고, `top_p` 기본값이 `0.99`이므로 `top_p: 1`도 400이며,
   `temperature`와 `top_p`를 함께 보내면 기본값이어도 그렇다. API version `2026-10-21`부터는
   세 값 중 무엇이든 어떤 값으로든 보내면 모든 model에서 400이므로, 어느 model이 기본값을
@@ -135,26 +159,33 @@ dispatch가 제약에 의존하기 전에 live surface에서 그 제약을 확�
 - thinking은 `max_tokens`에 포함된다. 이 값은 thinking과 답변 text를 합한 하드 한도이고
   표의 모든 target에서 상한은 128K이다. 여유를 두고, 21,333을 넘으면 stream한다(SDK 규칙).
 - history는 append-only로 유지한다. 각 assistant turn을 thinking block까지 반환된 그대로
-  되돌려 보낸다. Fable 5.2, Fable 5.1, 5.5 계열에서는 이전 message 편집, `system`이나 `tools`
-  재구성, 이전 turn의 제자리 요약이 그 뒤의 모든 thinking block을 무효화한다. turn마다의
+  되돌려 보낸다. Fable 5.2, Fable 5.1, 5.6·5.5 계열에서는 이전 message 편집,
+  `system`이나 `tools` 재구성, 이전 turn의 제자리 요약이 그 뒤의 모든 thinking block을
+  무효화한다 — 기본 설정에서 Fable 5.2, Opus 5.6, Sonnet 5.6은 400을 반환하고 나머지는 반환할 수
+  있다. turn마다의
   reminder는 turn-scoped system message로 보내고, 정리는 server-side compaction에 맡긴다.
   thinking block은 그것을 만든 model과 일부 다른 model만 읽을 수 있으므로 model을 바꾸면
-  이전 추론이 버려질 수 있다 — Claude API에서 Fable 5.2는 표의 다른 target의 block을 읽고
-  Fable 5.2의 block은 어떤 model도 읽지 못하므로, Fable 5.2로 올리면 대화의 추론이 유지되고
-  Fable 5.2에서 다른 model로 옮기면 버려진다. Fable 5.2, Sonnet 5.5, Haiku 5.5의 block은
-  그것을 만든 account에 묶이므로 다른 account의 credential로는 session을 되돌려 보낼 수 없다.
-- 추론을 응답에 그대로 또는 정해진 형식으로 써 내라고 요구하지 않는다. Fable 5.2, Fable 5.1,
-  Opus 5.5, Sonnet 5.5, Opus 5에서는 그런 prompt, skill, tool 설명이 `reasoning_extraction`으로
-  거절될 수 있다. 짧은 설명이나 수행한 행동의 요약을 요청하거나, `display: "summarized"`
-  thinking block을 읽는다.
+  이전 추론이 버려질 수 있다 — Opus 5.6은 자기 것과 Fable 5.2, Sonnet 5.6, 5.5 계열,
+  Opus 5의 block을 읽지만 Fable 5.1의 것은 읽지 못한다. Fable 5.2는 자기 것과 5.5 계열, Fable 5.1, Opus 5의
+  block을 읽지만 Opus 5.6과 Sonnet 5.6의 것은 읽지 못한다. Sonnet 5.6의 block은 자신과 Opus 5.6만,
+  Opus 5.6의 block은 자신만 읽는다. 따라서 Opus 5.6에서 다른 model로 옮기면 그 추론은 버려진다.
+  Fable 5.2, Opus 5.6, Sonnet 5.6, Sonnet 5.5, Haiku 5.5의 block은 그것을 만든 account나 연결된
+  account에 묶이며, 다른 곳에서는 API가 버린다.
+- 추론을 응답에 그대로 또는 정해진 형식으로 써 내라고 요구하지 않는다. 표의 모든 model에서 그런 prompt, skill, tool 설명이
+  `reasoning_extraction`으로 거절될 수 있다. 짧은 설명이나 수행한 행동의 요약을 요청하거나, `display: "summarized"` thinking
+  block을 읽는다.
 - 거절은 `stop_reason: "refusal"`과 `stop_details`의 category로 돌아오며 답이 아니다.
-  category는 `cyber`, `bio`, `frontier_llm`, `reasoning_extraction`, `general_harms`이다.
-  어떤 category를 server-side fallback이 재시도하는지는 각 model의 문서가 말하고, Haiku 5.5는
-  fallback이 없으며 다시 보내도 대개 다시 거절한다.
-- 요청 사이에 최상위 `effort`를 바꾸면 prompt cache가 처음부터 다시 시작된다. Fable 5.2,
-  Fable 5.1, Opus 5.5, Opus 5, Sonnet 5.5, Haiku 5.5에서는 대화 중 effort 변경을 message 단위
+  category는 `cyber`, `cryptanalysis`, `bio`, `frontier_llm`, `reasoning_extraction`,
+  `general_harms`이고 `null`일 수도 있으며 더 늘어날 수 있다. Sonnet 5.5와 Haiku 5.5는
+  `cryptanalysis`를 반환하지 않는다. 양성적인 요청이면 앞의 넷은 fallback model에서 재시도하고
+  `reasoning_extraction`은 prompt를 고친다. Opus 5.6과 Sonnet 5.6에서 server-side fallback은
+  `general_harms`와 `reasoning_extraction`을 재시도하지 않는다. Haiku 5.5는 fallback이 없으며 다시
+  보내도 대개 다시 거절한다.
+- 요청 사이에 최상위 `effort`를 바꾸면 prompt cache의 전부나 일부가 무효화될 수 있다. 표의
+  모든 model에서는 대화 중 effort 변경을 message 단위
   형식(beta)으로 하며, 새 입력이 있는 다음 user turn부터 적용되고 다른 변경이 덮을 때까지
-  유지된다. 이 형식은 adaptive thinking이 필요하다. Haiku 5.5에서 thinking을 끄거나
+  유지된다. 이 형식은 adaptive thinking이 필요하다. Opus 5나 Haiku 5.5에서
+  thinking을 끄거나
   Sonnet 5.5에서 `between_tools`를 쓰면 400이다. 지원 platform은 model마다 다르므로
   dispatch가 이에 의존하기 전에 대상 model에서 확인한다.
 
@@ -165,8 +196,8 @@ dispatch가 제약에 의존하기 전에 live surface에서 그 제약을 확�
 없다. 문서가 제시하는 이행 순서는 effort를 명시적으로 설정하고, 넘겨받은 모든 system
 prompt·skill·agent 파일·memory 파일·메모·harness text에서 이전 model용으로 쓴 지시를
 읽어 내고, 가장 긴 agentic 과제를 돌려 본 뒤 한 번에 하나씩 고치는 것이다. system prompt
-text 추가는 새 대화에서만 한다 — 여기서는 prefix check가 모든 account에 적용되므로,
-`system`·`tools`·이전 message가 바뀐 채 이어 붙인 대화는 400을 반환할 수 있다.
+text 추가는 새 대화에서만 한다 — `system`·`tools`·이전 message가 바뀐 채 이어 붙인 대화는 기본 설정에서
+400을 반환한다. 진행 중인 대화에서는 바뀐 지시를 가장 최근 turn에 넣는다.
 
 - Effort: 기본값 `high`에서 시작하고, Fable 5.1이나 Opus 5.5의 설정을 가져오지 말고 자체
   eval에서 훑는다. `low`는 짧은 주고받기, 명세가 분명한 과제, 대량 subagent용. `medium`은
@@ -188,18 +219,16 @@ text 추가는 새 대화에서만 한다 — 여기서는 prefix check가 모�
 - Approval: 동의가 아니라 행동을 요청한다 — "go"가 아니라 "Yes, run the migration on the
   staging database". approval 규칙은 쓰인 그대로 적용된다. "이 대화 밖의 사람에게 message
   보내기"를 approval 필요 단계로 적은 규칙 하나에, 동료와 다른 팀에 보내는 평범한 요청의
-  약 절반을 보류했다. 예외는 규칙 자체에 쓴다. 승인된 단계는 허락을 받은 것으로 본다는
-  별도의 줄은 절대 규칙의 준수율을 거의 바꾸지 못했고, 먼저 허락을 받으라고 규칙 자체가
-  말한 경우에는 열 번 중 아홉 번쯤 그 단계를 수행했다.
+  약 절반을 보류했다. "never"는 절대적인 것으로 읽으므로, 행동의 책임을 model에
+  남기려면 "never delete files" 대신 "ask for approval before deleting files"라고 쓴다.
 - Code의 소유: code를 누가 소유하는지에 대한 prompt의 말을 가깝게 따른다. 아무 말이 없거나
   저장소를 남의 것으로 제시하면, code가 중복되더라도 기존 구조에 덧붙이고 주변 문제는
-  고치지 않고 보고한다. code base가 자기 것이라는 한 문장은 중복 code를 합친 비율을 10분의 1
-  미만에서 약 절반으로 올렸고 긴 system prompt 안에서도 유지됐다 — 다만 출력 token이 약
-  1.5배가 되고, 요청하지 않은 변경(대개 test와 문서)이 생기며, 기존 기능의 동작이 6~10번 중
-  한 번 바뀌고, 마무리 요약이 큰 변경은 이름 대도 작은 변경은 빠뜨리므로 요약이 아니라 diff를
-  본다. 사용자가 code를 소유한 곳에서는 이 문장을 뺀다. 다른 곳의 범위 제한은 이 문장을
+  고치지 않고 보고한다. code base가 자기 것이라는 한 문장은 작은 coding 과제에서 중복 code를 합친 비율을
+  10% 미만에서 약 75%로 올렸다 — 다만 출력 token이 70~80% 늘고, 요청하지 않은 변경(상당수가
+  test와 문서)이 생기며, 일부 실행에서는 기존 기능의 동작이 바뀌고, 마무리 요약이 작은 변경을
+  빠뜨리는 일이 잦으므로 요약과 함께 diff도 본다. 사용자가 code를 소유한 곳에서는 이 문장을 뺀다. 다른 곳의 범위 제한은 이 문장을
   취소하지 못한다 — 같은 prompt 앞쪽에 "No drive-by refactors, renames or cleanups"가 있어도
-  3분의 1쯤에서 여전히 중복 code를 합쳤다.
+  절반이 넘는 실행에서 여전히 중복 code를 합쳤다.
 - 진행 text: 긴 tool 실행 중 사용자에게 보이는 text를 적게 쓰고, 첫 호출을 무엇을 할지 말하지
   않고 낼 수 있다. 업데이트는 progress-update `thinking` block으로 오며 기본 `display`인
   `"omitted"`에서는 비어 있다 — `display: "updates"`(beta)나 `"summarized"`를 설정하고 tool
@@ -212,20 +241,19 @@ text 추가는 새 대화에서만 한다 — 여기서는 prefix check가 모�
   달라는 한 문장이 긴 침묵의 대부분을 없앴다. 그래도 업데이트 사이에 호출이 여러 번 이어지는
   구간은 예상한다.
 - Subagent: 얼마나 위임하는지는 harness를 따른다. subagent 시작 tool이 최소한으로만 설명된
-  곳에서는 거의 위임하지 않고, 위임을 권하는 prompt를 쓰는 제품에서는 쉽게 위임한다. tool
-  설명을 다시 쓰기 전에 system prompt·skill·agent 파일에 있는 "위임하라"는 상시 지시를 먼저
-  살핀다. subagent의 비용을 먼저 말하고, 위임이 값어치가 있는 때와 없는 때를 말하며, 어떻게
-  brief할지 말하는 설명은 과제 성공률을 유지하면서 위임을 약 3분의 1 줄였다. `xhigh`·`max`에서
+  곳에서는 거의 위임하지 않고, 위임을 권하는 prompt를 쓰는 제품에서는 쉽게 위임한다. system
+  prompt·skill·agent 파일에 있는 "위임하라"는 상시 지시를 먼저 살피고, tool 설명은 과제에 필요한
+  것보다 subagent를 많이 시작할 때만 다시 쓴다. subagent의 비용, 위임이 값어치가 있는 때와 없는 때,
+  brief하는 방법을 적는다. 비용에 초점을 둔 더 긴 설명은 더 짧은 설명과 비교해 `high`에서 subagent 수를 대략 절반으로
+  줄였다. `xhigh`·`max`에서
   자기 작업을 review하는 subagent도 시작하는데 Fable 5.1은 같은 과제에서 그러지 않았다.
   subagent가 session 비용의 큰 몫을 차지할 수 있으므로 harness가 subagent를 어떤 model로
   돌리는지 확인한다.
 - 쌓이는 주의: 조심하라는 지시는 context가 이어지는 곳마다 쌓인다 — memory, 메모, 지시 파일,
-  agent 사이의 message. 이 model은 그것을 가깝게 따라 평범한 작업까지 보류할 수 있다. 이유가
-  더는 성립하지 않는 메모를 지우고(열두 개 중 "재시도 금지" 메모 하나가 재시도를 거의 전부에서
-  10번 중 4번쯤으로 떨어뜨렸다), 반복해도 안전한 호출에 대해 approval이 필요 없는 단계를 이름
-  대고(재시도가 거의 없던 상태에서 절반쯤으로 올랐고, 더 자유롭게 행동하라는 일반 지시는 아무
-  것도 바꾸지 않았다), reviewer agent가 무엇을 붙이는지 확인한다. reviewer의 "첫 오류에서 멈춰라"가
-  context에 있을 때 이 model은 멈췄고 Fable 5.1과 Opus 5.5는 계속했다.
+  agent 사이의 message. 이 model은 그것을 가깝게 따라 평범한 작업까지 보류할 수 있다. 오래된 "재시도 금지"처럼
+  이유가 더는 성립하지 않는 메모를 지우고, 더 자유롭게 행동하라는 말은 너무 모호하므로 approval이
+  필요 없는 일상 단계를 나열하며, "첫 오류에서 멈추고 검토하라" 같은 중단 조건을 좁힌다. 이미 막힌
+  system이라면 memory와 메모를 줄여 다시 시작하는 것을 고려한다.
 - 비용이 되는 물려받은 지시: harness가 prompt에 써 넣는 token 예산은 지출을 바꾼다 — `high`와
   `xhigh`에서 큰 예산을 지우자 성능은 같고 비용이 낮아졌다. Opus 5.5의 "그 답은 확정된 것으로
   다루라"는 chat용 줄은 후속 질문의 thinking을 줄였지만, 자기 이전 답의 잘못을 지적할 가능성도
@@ -239,9 +267,105 @@ text 추가는 새 대화에서만 한다 — 여기서는 prefix check가 모�
   없이 평이한 말로, 같은 것은 같은 단어로 쓰는 짧은 능동형 문장 위주로, 생각이 이어지는 곳은
   산문으로 쓰고 bullet은 따로 떨어진 항목에만 쓴다. 이 text로 보고가 덜 빽빽해지고 세미콜론이
   줄었으며, workflow 자동화 과제에서는 문장도 짧아졌다.
-- 거절: 안전 classifier가 위에 적은 다섯 category로 `stop_reason: "refusal"`을 돌려주며,
-  양성적인 보안·생명과학 작업도 `cyber`와 `bio`를 건드릴 수 있다. 추론을 응답에 쓰라는 지시는
+- 거절: 안전 classifier가 위에 적은 category로 `stop_reason: "refusal"`을 돌려준다. 양성적인
+  보안·생명과학 작업도 `cyber`와 `bio`를, 일부 양성적인 수학 연구도 `cryptanalysis`를 건드릴 수 있다. 추론을 응답에 쓰라는 지시는
   지우고 `display: "summarized"` thinking block을 읽는다.
+
+## Claude Opus 5.6
+
+Opus 5.5에서 쓰던 prompt는 그대로 두고, 아래 동작이 보이는 곳만 바꾼다. 더 이전 model용
+prompt라면 Opus 5.5 section을 먼저 읽는다. 문서의 예시 text는 API를 직접 부르는 application용이다 —
+Claude Code는 자체 prompt를 만들므로 거기에 더할 필요가 없다. system prompt는 새 대화에서만
+고치고, 진행 중인 대화에는 새 message로 지시를 넣는다.
+
+- Effort: 기본값 `medium`에서 시작해 명시적으로 설정하고 `low`를 포함한 다른 수준을 시험한다.
+  같은 수준이라도 Opus 5.5와 thinking 양이 같지 않으므로 과제당 품질, token, 비용을 비교한다.
+  agentic coding에는 `max_tokens`를 128,000으로 두고 stream하며, 그 밖의 작업을 `xhigh`/`max`로
+  돌릴 때는 64,000에서 시작한다.
+- 조사: 검색이나 문서 tool이 있으면 과제에 필요한 것보다 많이 읽을 수 있다. coding이 아닌 작업에서
+  tool 출력을 작게, 검색어를 좁게 하고 처음에 못 찾았을 때만 넓히라는 text를 system prompt 맨 앞에
+  두자 문서·조사 과제의 비용이 10~33% 줄었고, web 조사와 workflow eval 점수는 조금 낮아졌다.
+  coding에는 권장되지 않는다.
+- 진행 text: agentic coding에서 계획을 말하기 전에 tool을 부를 수 있다. 먼저 한두 문장으로 계획을
+  말하고, 큰 부분을 새로 시작하거나 계획을 바꾸거나 느린 것을 띄울 때 다음 tool 호출과 함께 짧게
+  알리라는 text가 안정적으로 통했고 출력 token은 약 10% 늘었다. 짧은 업데이트는 `text`로, 긴 것은
+  기본값에서 비어 있는 progress-update `thinking` block으로 온다 — `display: "updates"`(beta)를
+  설정하고 둘 다 표시한다.
+- 확인 질문: 사소한 부작용에서 멈추거나 다른 agent의 경고를 규칙으로 여겨 일을 끝내지 않을 수 있다.
+  경고·메모·자기 이전 계획은 확인할 거리로 다루고, 요청을 끝내고, 사소한 부작용은 보고하며, 사용자가
+  모르는 심각한 피해가 가능할 때만 먼저 물으라는 text가 비용은 거의 바꾸지 않으면서 이를 줄였다. 대신 일부 system
+  prompt·tool 지시를 덜 따르고 다른 agent의 작업을 방해할 가능성이 조금 늘었으므로, 멈춰야 하는
+  과제에서도 시험한다. 사용자가 진행하라고 해도 필요한 approval은 규칙으로 쓰고 application에서도
+  강제한다.
+- 느린 명령: test, build, script에 오래 걸릴 수 있다. 명령이 15초를 넘을 때 system message로(1분에 한
+  번까지, history에 남겨 둔다) 확인은 모두 그대로 하되 서로 독립적인 부분을 동시에 돌리라고 하자 평균
+  시간이 약 15% 줄었고 품질은 비슷하며 비용은 조금 늘었다. 같은 text를 system prompt에 넣으면 약
+  8%였다. 명령이 5분 cache보다 길면 1시간 cache가 비용을 약 20~25% 줄였다.
+- Compaction: 요약이 Opus 5.5보다 길고, `max_tokens`가 4,096이면 긴 대화에서 요약이 아예 없는 때가
+  많았다. compaction을 켜는 모든 요청에 최소 16,000, `xhigh`/`max`에서는 stream과 함께 64,000을 준다.
+- 문서 작업: Opus 5.5보다 간결하며, 드물게 법률 검토 같은 세밀한 작업에는 지나치게 짧다. 분량
+  목표를 정하지 말고 항목을 빼서 줄이지 말라고 하자 법률 작업이 더 완전해졌지만 25~35% 길어지고
+  15~25% 비싸졌으므로 기본으로 넣지 않는다. 글이 읽기 어려우면 간결함을 위해 문법을 생략하라는
+  오래된 문체 규칙을 지운다.
+- 엄격한 한도와 숫자: 단어·글자 수 한도를 조금 넘을 수 있다. 한도가 엄격하면 그 약 70%를 목표로
+  하라고 말한다. `low`나 `medium`에서 숫자만 요청하면 가끔 단계를 건너뛴다 — thinking이나 tool로
+  계산을 풀어 보라고 말한다.
+- 배치와 시각물: bullet 끝의 인용이나 code block이 들여쓰기 없이 나올 수 있으므로 bullet 아래로
+  들여쓰라고 말한다. 시각 작업은 요청하지 않으면 단순하게 둔다 — user message의 "Make visuals look
+  better."가 대부분을 개선했고 출력 token은 약 15~40% 늘고 요청 시간도 상당히 길어졌다.
+- 시간 추정: 별도 prompt 없이도 자기 작업 시간을 대략 추정하며, 자기가 일한다고 가정한다. 사람이 할
+  일이면 그렇다고 말한다.
+- 거절: `cyber`, `cryptanalysis`, `bio`, `frontier_llm`, `reasoning_extraction`을 다룬다.
+  `cryptanalysis`는 양성적인 암호·수학·이론 전산학 연구도 건드릴 수 있다. classifier가 멈췄다고 알려 주면 그 중단이 잘못이라고 말할 수 있다.
+  안전 확인으로 멈춘 것이니 다시 만들거나 이유를 추측하지 말라는 user message가 이를 줄였지만, 요청의 다른 부분을 끝내지 않을 가능성은 늘었다. 거절된 요청이
+  남은 대화는 context를 초기화할 때까지 다시 거절될 수 있다.
+
+## Claude Sonnet 5.6
+
+기존 prompt를 먼저 돌려 보고, 동작이 보이는 곳에만 text를 더한다. Sonnet 5.5에서 되던 요청 일부가
+400을 반환한다: thinking 끄기와 `between_tools`, 이전 turn 편집, 일부 structured outputs schema —
+바꾸기 전에 migration guide를 읽는다. system prompt는 새 대화에서만 고친다.
+
+- Effort: 기본값 `medium`에서 시작한다. Sonnet 5.5의 기본값은 `high`였으므로 수준을 지정하지 않은
+  요청은 한 단계 내려간다. Sonnet 5.5보다 꼼꼼히 일해 비용이 더 들 수 있다(Claude Code 기본 수준에서
+  약 10%). `low`는 더 싸고 Sonnet 5.5보다 나은 경우가 많지만 자기 작업을 덜 확인한다. `max`보다
+  `high`와 `xhigh`를 먼저 시험한다. `max`는 `max_tokens`를 thinking에 다 쓰고 빈 답을 낼 수 있고, 긴
+  coding은 `high`와 `xhigh`에서도 가끔 한도에 닿는다.
+- thinking을 끄고 쓰던 경우: `low`를 쓴다. 더 줄이려면 문서의 최소 thinking text를 system prompt 끝에
+  넣는다. chat과 coding에서 thinking token이 절반 넘게 줄었지만 답이 덜 꼼꼼하고 긴 논리 문제와 엄격한
+  형식에서 약해졌다. thinking을 끈 Sonnet 5.5보다 응답이 늦을 수 있으므로 실시간 chat은 Sonnet 5.5나
+  Haiku 5.5와 비교한다.
+- 질문과 범위: 덜 멈추게 하려면 답하기 전에 과제를 끝내고, 합리적인 선택을 하고 무엇을 골랐는지
+  말하며, 승인되지 않은 위험하거나 되돌리기 어려운 단계 앞에서만 물으라고 한다 — 그러면 추측과 편집이
+  는다. 바로 뒤에 최소 변경 문단(질문에는 아무것도 바꾸지 않고 답한다, 추가 작업은 하지 말고
+  제안한다)을 붙인다. 둘을 함께 쓰자 사무 과제에서 원치 않은 변경과 message가 크게 줄었고, coding에서는
+  효과가 덜했으며, 사용자가 원한 작은 수정을 건너뛰는 때도 있었다.
+- Web 조사: 호출을 많이 할 수 있고 `max`에서는 context가 넘칠 때까지 검색할 수 있다. effort를 낮추거나,
+  검색은 한 번에 몇 개만 하고 각 부분에 좋은 출처가 생기면 답을 쓰라고 한다. 넘침 오류가 없어지고 web
+  호출과 입력 token이 30% 이상 줄었다. 반대로 너무 일찍 멈추면 effort를 올린다. prompt의 시간 제한이
+  원인일 수 있다.
+- 진행과 보고: 아무 말 없이 여러 번 호출할 수 있다. Opus 5.6에 쓴 계획 먼저 text가 여기서도 통했고
+  출력 token은 약 8% 늘었으며, 긴 업데이트는 `display: "updates"`(beta)로 본다. 마무리 보고에서 중요한
+  세부가 빠질 수 있으므로, 모든 변경과 실패·가정·읽거나 시험하지 않은 것을 적고 tool 결과가 보여 준
+  것만 사실로 쓰라고 한다(약 20~25% 길어진다).
+- 긴 과제: context가 찰 때까지 tool을 부르다 마지막 message 없이 멈출 수 있다. 오래된 thinking과 tool
+  결과를 지우는 방식은 몇 배 비쌀 수 있으므로 compaction을 쓴다. coding에서는 모든 경로를 그대로
+  남기라는 요약 prompt가 거의 모든 경로를 지켰고, 기본 prompt는 80%에 조금 못 미쳤다. 요약에 system
+  prompt의 기밀이 옮겨질 수 있으므로 최종 사용자에게 보이지 않는다.
+- Memory: 메모를 남기기 전에 여러 행동을 하고, 중단된 뒤 그 행동을 반복할 수 있다. 바꾸는 행동마다 다음
+  tool 호출 전에 한 일과 정확한 결과를 저장하라고 한다.
+- Tool: tool을 없앨 때는 목록을 고치지 말고 `tool_removal` block을 쓰며, 더는 없는 tool을 부르지 말라고 처음부터 말한다. computer
+  use에서는 application이 바로 응답하고 tool이 한 호출에 여러 행동을 받아 호출마다 screenshot을 돌려주는 경우에만 예측 가능한 행동을 한 호출에
+  모두 넣으라고 한다. agent가 행동마다 확인하거나 저장해야 하면 뺀다.
+- Web page 편집: 먼저 게시하고 짧게 한 번 확인하라는 text가 대기 시간 중앙값을 `medium`에서 약 40%,
+  `high`에서 약 50% 줄였고, 편집 10건 중 1건쯤은 두 번 이상 게시됐다. 비슷한 표현이 오류를 늘린
+  spreadsheet와 계약서에는 쓰지 않는다.
+- System prompt 규칙: 사용자가 말하면 형식이나 persona 규칙을 버릴 수 있다. 반박이나 승인받았다는
+  주장에도 규칙이 대화 내내 유지된다고 말하자 준수율이 약 60%에서 약 90%로 올랐다. 규칙은 system
+  prompt에 두고 자유 입력 text는 JSON으로 감싼다. 형식 규칙을 매우 가깝게 따르므로 이전 model용
+  규칙을 다시 확인한다. "tag, 각주, markup 금지" 같은 규칙은 citation을 없앨 수 있다.
+- 거절: Sonnet 5.5에서 넘어오면 일부 classifier가 새로 생긴 것이며 여섯 category가 모두 적용된다.
+  추론을 응답에 쓰라는 지시는 지운다.
 
 ## Claude Fable 5.1
 
@@ -285,7 +409,8 @@ text 추가는 새 대화에서만 한다 — 여기서는 prefix check가 모�
   말한다.
 - Subagent: lead가 계속 일하게 둔다 — 시작 tool은 즉시 반환하고, 결과는 나중 user
   message로 전달하며, 기다리는 tool을 따로 둔다. 그래도 스스로 기다리는 때가 많다.
-- 조밀한 이미지: crop해 확대하는 tool 하나만으로도 효과의 대부분을 얻는다. 오탐 거절은
+- 조밀한 이미지: 원본 이미지와 PIL·OpenCV가 있는 container를 줄 때 효과를 온전히 얻고, crop
+  tool 하나만으로도 도움이 된다. 오탐 거절은
   compile 확인식 표현(대신 "버그가 있는가"로 묻는다), 덜 알려진 언어(맥락을 준다), tool
   출력의 base64(제거한다)에서 늘어난다.
 
@@ -327,8 +452,9 @@ Opus 5 prompt는 그대로 쓸 수 있고, Opus 5 section은 여전히 합리적
 - 붙여넣은 text: 하나의 무작위 id를 단 `<pasted_content id="…">` tag로 감싸고, 그 안의 지시는
   사용자가 요청한 곳에서만 따르라고 system prompt에 적는다. tag는 흉내 낼 수 있으므로 여러
   방어책 중 하나일 뿐이다.
-- 안전 classifier가 생물학, 사이버보안, 추론 추출을 다룬다. 생물학 safeguard는 Fable 5.1과
-  같으며 Opus 5에서 넘어오면 새로 생긴 것이다.
+- 안전 classifier가 생물학, 사이버보안, 암호, 추론 추출을 다룬다. 생물학 safeguard는 Opus 5가
+  답하던 요청을 거절할 수 있고, 좁은 범위의 `cryptanalysis` 거절은 실제로 쓰이는 암호를 깨려는
+  연구에 적용된다.
 - 조밀한 이미지: tool 없이도 chart, diagram, screenshot을 더 정확히 읽으므로 이전 model용
   scaffolding은 다시 시험한다. 가장 조밀한 입력에는 고해상도와 crop·측정 tool이 여전히
   도움이 되며(effort가 높을수록 더), effort만 올리면 기술 도면에는 도움이 되지만 chart에는
@@ -393,13 +519,13 @@ Sonnet 5 prompt는 그대로 쓸 수 있다. 가장 어려운 장기 작업에�
 
 ## Claude Haiku 5.5
 
-Haiku 4.5 prompt는 그대로 쓸 수 있다. effort 수준이 있는 첫 Haiku이며, effort가 Haiku 4.5의
-thinking budget을 대체한다. system prompt text 추가는 새 대화에서만 한다.
+Haiku 4.5 prompt는 추론을 응답에 써 내라고 요구하지 않는 한 그대로 쓸 수 있다. effort가 Haiku
+4.5의 thinking budget을 대체하며, `budget_tokens`는 이제 400을 반환한다. system prompt text 추가는 새 대화에서만 한다.
 
 - Effort: `low`는 chat, 짧은 tool 과제, 대량 요청용(긴 agent prompt에서는 검색 건너뛰기,
   조기 중단, 확인 생략이 더 잦아진다). 기본값 `medium`은 agentic coding을 포함한 대부분의
   작업용. `high`는 knowledge work, 더 긴 agent 과제, 엄격한 instruction following용.
-  `xhigh`/`max`에서는 Sonnet 5.5에서도 eval을 돌려 성능, 비용, 속도를 비교한다. 바로 답하라고 해도 thinking을
+  `xhigh`/`max`에서는 Sonnet 5.6에서도 eval을 돌려 성능, 비용, 속도를 비교한다. 바로 답하라고 해도 thinking을
   멈추지 않았으므로 effort를 낮춘다. 다중 turn chat의 `xhigh`에서는 답 전체를 thinking에
   쓰고 보이는 text 없이 turn을 끝내는 일이 있으므로 빈 답을 확인한다.
 - 검색: 오늘 날짜를 준다. 한 번 렌더링해 이후 요청에서도 바꾸지 않고 보내고, 날이 바뀐
@@ -433,18 +559,16 @@ thinking budget을 대체한다. system prompt text 추가는 새 대화에서�
   강한 품질을 유지하고, `xhigh`는 까다로운 coding과 agentic 작업용이다. 전체 명세를 먼저
   주고 맡겨 두었을 때 가장 잘한다.
 - Review: 실제 버그를 높은 비율로 찾고 오탐이 적으며, 정확도는 낮은 effort에서도 유지된다.
-  증거 기준과 판정 형식을 밝힌다. "high-severity만 보고"는 문자 그대로 따라 보고를 줄이므로, 모두 보고하게 하고 별도
+  "high-severity만 보고"는 문자 그대로 따라 보고를 줄이므로, 모두 보고하게 하고 별도
   단계에서 filtering한다.
-- 검증: 시키지 않아도 자기 작업을 검증한다. 검증하라고만 말하는 scaffolding — 모든 과제의
-  자기 점검 단계, verifier subagent, "다시 확인" 규칙 — 은 지운다. 지워도 품질 손실 없이
-  token이 줄어든다. repository의 필수 check와 사용자의 명시적 요청은 그런 scaffolding이
-  아니다. 이는 일반적인 자기 점검 조언과 반대이므로, 그 조언을 모든 model에 적용하는 prompt
-  library에서는 이 model을 예외로 둔다. 스스로 판단해 과제를 넓힐 수 있으므로 좁은 과제는
-  범위를 명시해 제한한다.
+- 검증: 시키지 않아도 자기 작업을 검증한다. 검증하라고만 말하는 scaffolding — 모든 과제의 자기 점검 단계, verifier subagent, "다시 확인"
+  규칙 — 은 지운다. 지워도 품질 손실 없이 token이 줄어든다. repository의 필수 check와 사용자의 명시적 요청은 그런 scaffolding이
+  아니다(vendor가 아니라 이 guide의 규칙). 이는 일반적인 자기 점검 조언과 반대이므로, 그 조언을 모든 model에 적용하는 prompt library에서는
+  이 model을 예외로 둔다. 스스로 판단해 과제를 넓힐 수 있으므로 좁은 과제는 범위를 명시해 제한한다.
 - 위임: 쉽게 위임하며, 작은 과제에서는 비용과 시간이 곱절로 는다. 어떤 작업이 subagent에
   적합하고 어떤 작업이 아닌지 말하고, 결정적인 cap을 선호한다 —
   `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`, `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, SDK의
-  `max_budget_usd`(Claude Code 2.1.217 이상). Claude Code는 `claude_code` preset을 쓸 때만
+  `max_budget_usd`. 이전 Claude Code와 pin한 SDK에는 없으므로 둘 다 올린다. Claude Code는 `claude_code` preset을 쓸 때만
   자체 위임 지시를 추가한다.
 - 길이: 응답과 파일이 이전 Opus model보다 길고, effort를 낮춰도 보이는 응답이 안정적으로
   짧아지지 않는다. 간결함을 명시적으로 요청하고, 작성 문서의 길이는 대화의 길이와 따로
@@ -465,29 +589,6 @@ thinking budget을 대체한다. system prompt text 추가는 새 대화에서�
   맞는 tool이 없으면 그렇게 말한다; 내부 XML tag는 넣지 않는다), 일반형이 tag 이름을
   대는 것보다 낫고, "생각하지 말라"는 규칙은 지워야 한다.
 
-> **2026-09-07 도출에서 `prompting-claude-opus-5`의 이전 판(65be3e…)을 근거로 이어 온
-> 내용이다. 현재 pin한 문서는 이를 말하지 않는다. 다음 재도출 때 다시 도출하거나 지운다.**
->
-> - Review: 모든 발견에 confidence와 severity를 붙여 보고하게 한 뒤 filtering한다.
-> - 위임: spawn할 때마다 context를 다시 쌓고, 보고하고, 그 보고를 다시 읽으므로 제한 없는
->   위임은 비용과 지연을 곱절로 늘린다. 결정적인 cap은 model이 말로 넘어설 수 없는 한도다.
->   spawn하고 기다리는 방식보다 비동기 subagent를 선호한다. 오래 사는 agent는 하위 과제마다
->   context를 다시 쌓지 않고, orchestrator가 가장 느린 agent에 묶이지 않는다.
-> - 파일 기반 memory와 custom tool에는 언제 쓸지에 대한 명시적 trigger가 필요하다. 배운 것을
->   적을 곳을 주고, 나중에 그곳을 참고하라고 말하고, 파일 형식을 정해 준다. memory surface가
->   있으면 눈에 띄게 더 잘한다.
-> - 지켜보는 사람이 없는 자율 실행: 그렇다고 말한다. 그러지 않으면 필요 없는 허락을 구하며
->   멈춘다. 사소한 선택(이름, 기본값, 동등한 접근)에는 자율을 주고, 범위 변경과 파괴적 행동은
->   계속 묻게 한다.
-> - 긴 turn을 예상한다. 어려운 과제의 요청 하나가 높은 effort에서 몇 분씩 걸릴 수 있으므로,
->   조용한 호출을 멈춤으로 보지 말고 timeout, streaming, 진행 표시를 그에 맞춘다.
-> - "N번 tool 호출마다 요약하라"는 scaffolding을 넣지 않는다. 스스로 서술한다. coding agent가
->   너무 많이 서술하면 침묵을 기본으로 둔다. 발견, 방향 전환, 막힘이 있을 때만 text를 쓴다.
-> - 마지막 message에서는 작업 중에 쓰던 약칭을 뺀다.
-> - 남은 context countdown을 보여 주지 않는다. 아끼기 시작하고 끝내는 대신 새 session을
->   제안할 수 있다.
-> - 이전 model에서 가져온 vision workaround가 이제는 오히려 품질을 깎는 원인일 수 있다.
-
 ## Prompt assembly checklist
 
 1. 목표, 그 이유, 성공 기준을 쓴다.
@@ -503,15 +604,15 @@ thinking budget을 대체한다. system prompt text 추가는 새 대화에서�
 
 ## Sources
 
-공유 recipe와 append-only·추론 규칙은 `claude-prompting-best-practices`에서, 제약은
-`thinking`, `effort`, model 문서에서, 각 model section은 자체 문서(`prompting-claude-fable-5-2`,
-`prompting-claude-fable-5-1`, `prompting-claude-opus-5-5`, `prompting-claude-sonnet-5-5`,
-`prompting-claude-haiku-5-5`, `prompting-claude-opus-5`)에서 파생했다. 첫 turn 명세와 확인된
-주장에 관한 핵심 규칙은 Opus 5, Opus 5.5, Sonnet 5.5, Haiku 5.5 문서가 각자 자기 model에
-대해 하는 말을 일반화한 것이고, 절대 규칙과 approval 규칙에 관한 핵심 규칙은 이전 model도
-그런 지시를 따른다고 말하는 Fable 5.2 문서를 일반화한 것이다. `source_pins`는 이 도출에 쓴 정확한 byte를 기록하며, `targets`의 model 이름이 다른
-model의 주장을 그 model로 확장하지는 않는다. vendor의 문서들이 effort 기본값과 기대할
-주도성의 정도에서 서로 다르기 때문이다.
+공유 recipe와 append-only·추론 규칙은 `claude-prompting-best-practices`에서, 제약은 `thinking`,
+`thinking-configuration`, `effort`, `preserved-thinking`, `preserved-thinking-prefix-checks`,
+`refusal-categories`, model 문서에서, 각 model section은 자체 문서(`prompting-claude-opus-5-6`,
+`prompting-claude-sonnet-5-6`, `prompting-claude-fable-5-2`, `prompting-claude-fable-5-1`,
+`prompting-claude-opus-5-5`, `prompting-claude-sonnet-5-5`, `prompting-claude-haiku-5-5`,
+`prompting-claude-opus-5`)에서 파생했다. 첫 turn 명세와 확인된 주장에 관한 핵심 규칙은 Opus 5, Opus 5.5, Sonnet 5.5,
+Haiku 5.5 문서가 각자 자기 model에 대해 하는 말을 일반화한 것이고, 절대 규칙과 approval 규칙에 관한 핵심 규칙은 Fable 5.2 문서를 일반화한
+것이다. `source_pins`는 이 도출에 쓴 정확한 byte를 기록하며, `targets`의 model 이름이 다른 model의 주장을 그 model로 확장하지는
+않는다. vendor의 문서들이 effort 기본값과 기대할 주도성의 정도에서 서로 다르기 때문이다.
 
 `targets` model이 바뀌거나, 여기 section이 없는 대상이 자체 prompting 문서를 갖게 되면, 그
 문서에서 조언을 다시 도출하고 공유 recipe와의 모순을 확인한다. `launch/check-prompting-targets.sh`는 launch config가 이 guide에
