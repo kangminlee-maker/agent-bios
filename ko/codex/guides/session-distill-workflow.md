@@ -84,9 +84,7 @@ session-distill 실행을 위한 runbook: 최근 main-context 세션을 mining�
 
 ## Stage 1 — 드라이버를 실행한다 (`session-distill/distill.py`)
 
-한 run, 한 run 디렉터리, stage마다 subcommand 하나. 여기 있던 v1 pipeline — 세션별 digest,
-batch, provider별 screener 둘, union, consolidation, bundle — 은 WP-22 cutover에서 삭제됐고
-드라이버가 그 자리를 대신한다. 모든 stage는 `<run root>/<run-id>/` 아래에 쓴다. run root는
+한 run, 한 run 디렉터리, stage마다 subcommand 하나. 모든 stage는 `<run root>/<run-id>/` 아래에 쓴다. run root는
 `--out`이고, 주지 않으면 드라이버가 XDG state 디렉터리로 해석한다. **이 checkout 안을 run
 root로 주면 거부된다** — `inventory`는 checkout을 무조건 보호하고, 아무것도 쓰기 전에
 `PROTECTED_OVERLAP`으로 끝낸다. 그것이 보호가 작동하는 모습이다: run은 소유자의 세션 기록
@@ -137,11 +135,8 @@ stage)와 모듈 suite `python3 session-distill/runlib/<name>.py --self-test`다
 census), `plain-asks.py`, `update-state.py --window-end <date>`(launcher의 nudge baseline).
 `migrate-ledger.py`는 ledger의 schema 1 → 2 이행이며, 한 번 수행하고 그 뒤로는 멱등이다.
 
-`merge-ledger.py`는 v1 window 흐름에 속하고 **이 workflow의 일부가 아니다.** 그것은 schema 1의
-필드 — 최상위 `window`, 항목별 `strength`와 `supporting_sessions` — 를 쓰는데 schema 2에는 그런
-필드가 없다. 그래서 이행된 ledger에 돌리면 schema가 더는 설명하지 않는 문서를 남긴다. 지금은
-schema 1이 아닌 ledger를 이름을 대고 거부한다(`LEDGER_SCHEMA_UNSUPPORTED`), 읽기도 쓰기도 전에.
-이행 뒤의 window는 lifecycle intake가 접어 넣는다.
+window는 lifecycle intake가 ledger에 접어 넣는다. `merge-ledger.py`는 schema 1 ledger만 다루며,
+다른 ledger는 읽거나 쓰기 전에 이름을 대고 거부한다(`LEDGER_SCHEMA_UNSUPPORTED`).
 
 **Stage 2~5는 드라이버가 아니라 작성자가 직접 하는 일이다.** release 1에서 드라이버는 library 파일을
 바꾸지 않는다(D-20261116-7853bc). 소유자가 run의 발견으로 library를 바꾸기로 정하면, 작성자가 Stage 3에
