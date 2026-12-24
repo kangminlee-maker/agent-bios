@@ -15,71 +15,78 @@ core_rules:
   - 포괄적인 ALWAYS/NEVER 대신 각 선택이 적용되는 조건을 명시한 결정 규칙을 쓴다
   - effort를 올리기 전에 prompt를 고친다 — 먼저 성공 기준, 의존 규칙, tool 라우팅 규칙, 또는 검증 루프가 빠졌는지 확인한다
   - 구세대 gpt model에서 가져온 prompting 습관은 token을 쓰고 정확도까지 해칠 수 있다
-derived_at: 2026-12-13
+derived_at: 2026-12-23
 source_pins:
   - doc: model-guidance-gpt-6p3
     sha256: a48c75fc37493033c36fad902bbbaf249e618638607bf10e95785b25bd9df709
-    pinned_at: 2026-12-13
+    pinned_at: 2026-12-23
   - doc: model-gpt-6p3-astra
-    sha256: 7589e60720ede6414e2bd41992c65ad3dcaffd1eb187bd08d5818e5c9ae832eb
-    pinned_at: 2026-12-13
+    sha256: 80500627f25b9deb1b49d732b50323a97fa3f43eb8969d459e8037ec4d20c45a
+    pinned_at: 2026-12-23
   - doc: model-guidance-gpt-6p2
     sha256: d51a271ccee79b94428bc1d1a1591f9f98c424f2d9d084a37ccc4358dada40c0
-    pinned_at: 2026-11-24
+    pinned_at: 2026-12-23
   - doc: prompt-guidance-gpt-5p6
-    sha256: fbf38652350fee866f46d888e6a0e83537cf5a5a148818271332260cd3e439f7
-    pinned_at: 2026-11-24
+    sha256: a70b454d61224494fdbc73ad860902afbfc55a852cc1498f78d417046f8a5fd1
+    pinned_at: 2026-12-23
   - doc: model-guidance-gpt-5p6
     sha256: bcbc002991e3ff6491ba5c4d38d8f5c497fa785c0b11ea27d92c9d34676ab460
-    pinned_at: 2026-11-24
+    pinned_at: 2026-12-23
   - doc: upgrading-to-gpt-5p6-sol
     sha256: 59484b7370078d3482d972dfeb7f79fe862e410571881f9983e1bca7dea89ebe
-    pinned_at: 2026-11-24
+    pinned_at: 2026-12-23
   - doc: model-gpt-6p2-astra
-    sha256: b12e61471fed60c843626fdee3dea09c86babae84ea779a5f5eb9193cb62720f
-    pinned_at: 2026-11-24
+    sha256: febc8a004499a8566c05cf6251922cc905c66531d5b33b4970e100b9c7a78ace
+    pinned_at: 2026-12-23
   - doc: model-gpt-6p2-sol
-    sha256: 551d09dbb7e6f64a1af314446b8d5a72ab9bf66daa4407060007d11ce54acf43
-    pinned_at: 2026-11-24
+    sha256: ebd7db535c5f8c88a11a0dd4cf87f22ab4fa8527d5ce53b0c7c1d8ae33cc7a11
+    pinned_at: 2026-12-23
   - doc: model-guidance-gpt-6-astra
     sha256: b12f5dde985df0ac1e03ea5eaa40dfcdb0e4620a1bf1ae4d78cdd81f8c7f4c3a
-    pinned_at: 2026-11-24
+    pinned_at: 2026-12-23
   - doc: model-gpt-6-astra
-    sha256: 31d55873985379d2b4e129fd41f974e8511b9de1a5105dc4e0692b53b504a8cb
-    pinned_at: 2026-11-24
+    sha256: 00102d1e23258124cc870f5215d85335c54b5f62ce90f26d9c2d598489f9bac3
+    pinned_at: 2026-12-23
   - doc: model-gpt-6p1-sol
-    sha256: 02dff9ef937bbc97fb24ba7c936269a549563cfb8a49b91a6ba1c1575d2b77c0
-    pinned_at: 2026-11-24
+    sha256: 2e2fc3ea4d5f7d5cb89ebf93e5445275d43d97db5aceecf8cf0d0c5cd52342f3
+    pinned_at: 2026-12-23
+  - doc: model-gpt-6p1-terra
+    sha256: 3eb28c6585b046ab96d4349f2bd828ed0e2caf050417f450bcd8d0c0f1935ad0
+    pinned_at: 2026-12-23
   - doc: model-gpt-6-sol
-    sha256: 8e3cd3378f0686313dd489ed37347d481d24d4b791e7bd28b1538c4df7762fc4
-    pinned_at: 2026-11-24
+    sha256: ba1dfacd4d5a2725cceb6aa7ef5b353b5fdc6bc54194c793f274e39476a2d21d
+    pinned_at: 2026-12-23
   - doc: model-gpt-6-luna
-    sha256: dacc9870e67c0d68e4272f8394d4296ffe7cf70f18d3f4675ee6bd4c666966b7
-    pinned_at: 2026-11-24
+    sha256: d9ca7ed2544fb392016a6527e404ccf1148c593ef79d91511665164e6c48cde8
+    pinned_at: 2026-12-23
   - doc: reasoning
-    sha256: f0c480788b035a289f34aef88a58cb48abead8abd82194ae8f68b110d5971bfa
-    pinned_at: 2026-11-24
+    sha256: 210340506cc4ea09308930057ce6f9d3230166d85ced2bcffdd5f7da84ffdd4a
+    pinned_at: 2026-12-23
+  - doc: persistent-reasoning
+    sha256: b13ee9c2215b58c4b3bc04c6ba18745abfe511b805285753fca43a365389be45
+    pinned_at: 2026-12-23
   - doc: codex-models
-    sha256: 06a26a7b5cceb379316b3acee52f7df074326d3f08fcd14a4846bf29803ddf19
-    pinned_at: 2026-12-13
+    sha256: 56d3b7ae1dac1e8545cc143a48ccb1422c38939953afd160f6adec44e0e81aab
+    pinned_at: 2026-12-23
   - doc: prompt-caching
-    sha256: 41fd5ad72dc74045ffb0fbe33e8213a879cc018a473b1e022b7be8fa04057625
-    pinned_at: 2026-11-24
+    sha256: 68fb0a314e92aa6deabcb9411963cc3fb126b4c252dadaf9e9c911ced46b9c14
+    pinned_at: 2026-12-23
   - doc: responses-multi-agent
-    sha256: 1bb6554687059202a4c92486d39fb2ea42730fb20a85880c33258186872012f8
-    pinned_at: 2026-11-24
+    sha256: 3e8b35551f2e7f935d4e7309708033d48ac1250831dcb5a895456104cf7042e9
+    pinned_at: 2026-12-23
   - doc: structured-outputs
-    sha256: fbabb4598029cba47f3b19e173371da9950e6c9050b5380460b0256b8a08d9fe
-    pinned_at: 2026-11-24
+    sha256: 20466938d5d6b7c080773521620b60a5f48966ab33025820fa51e0eb627daa0c
+    pinned_at: 2026-12-23
   - doc: tools-programmatic-tool-calling
-    sha256: cd5027c76f0d5c9473c0333b69dc89af27bf45c356760e2b1628172ef54923a9
-    pinned_at: 2026-11-24
+    sha256: 875b7a26e3f58dfe457ffca570c992572af8a7871a700c7501032622145e8b90
+    pinned_at: 2026-12-23
 targets:
   - gpt-6.3-astra
   - gpt-6.2-astra
   - gpt-6.2-sol
   - gpt-6-astra
   - gpt-6.1-sol
+  - gpt-6.1-terra
   - gpt-6-sol
   - gpt-6-luna
   - gpt-5.6-sol
@@ -106,9 +113,9 @@ permission policy 안에서 prompt를 조정할 뿐, tool permission이나 appro
 | Target | Apply | Pinned source |
 | --- | --- | --- |
 | `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` | GPT-5.6 | `prompt-guidance-gpt-5p6`, `model-guidance-gpt-5p6` |
-| `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6-sol`, `gpt-6-luna` | GPT-6 family | `model-guidance-gpt-6-astra`와 해당 model의 page |
+| `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna` | GPT-6 family | `model-guidance-gpt-6-astra`와 해당 model의 page |
 | `gpt-6.2-astra`, `gpt-6.2-sol` | GPT-6.2 | `model-guidance-gpt-6p2`와 해당 model의 page |
-| `gpt-6.3-astra` | GPT-6.3 Astra | `model-guidance-gpt-6p3`, `model-gpt-6p3-astra` |
+| `gpt-6.3-astra` | GPT-6.3 Astra | `model-guidance-gpt-6p3`, `model-gpt-6p3-astra`, `persistent-reasoning` |
 
 ## Per-model facts
 
@@ -119,9 +126,10 @@ permission policy 안에서 prompt를 조정할 뿐, tool permission이나 appro
 | --- | --- | --- | --- |
 | `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` | `none`, `low`, `medium`(기본값), `high`, `xhigh`, `max` | reasoning과 tool을 함께 쓰려면 Responses API; Chat Completions의 function tool은 유효 effort가 `none`일 때만 — effort를 생략하면 `medium`이 되어 이 조합이 깨진다 | Sol은 최상위 성능, Terra는 지능과 비용의 균형, Luna는 효율적인 고용량 작업 |
 | `gpt-6.2-astra`, `gpt-6.2-sol` | API는 `none`을 거부하며 허용 목록과 기본값은 문서에 없다. 공급사는 새 integration을 `medium`에서 시작하고 `none`이나 `minimal`은 `low`로 옮기라고 한다. Codex catalog는 `low`부터 `max`와 `ultra`까지 제공한다 | Responses API; Chat Completions는 tool 없는 요청만; Flex processing 미지원 | Astra는 가장 까다로운 과제, Sol은 더 낮은 비용의 복잡한 작업이자 Codex의 일상 model |
-| `gpt-6.3-astra` | API에서 고정 추론 수준은 `low`, `medium`, `high`, `xhigh`, `max`. Responses API의 지속 추론 모드를 사용할 때는 고정 값을 생략한다 | 영상 이해를 포함한 도구 작업에는 Responses API를 쓴다. Chat Completions도 지원한다 | 난도가 높은 코딩, 시각 디자인, 연구 |
+| `gpt-6.3-astra` | API에서 고정 추론 수준은 `low`, `medium`, `high`, `xhigh`, `max`. Responses API의 지속 추론 모드를 사용할 때는 고정 값을 생략한다 | 영상 이해를 포함한 도구 작업에는 Responses API를 쓴다. Chat Completions도 지원한다. 음성 입력을 받는다 | 난도가 높은 코딩, 시각 디자인, 연구 |
 | `gpt-6-astra` | `low`, `medium`, `high`, `xhigh`, `max`; `none` 미지원; 문서화된 기본값 없음 | Responses API; Chat Completions는 tool 없는 요청만 | 가장 까다로운 reasoning, 코딩, computer use, 전문 업무 |
 | `gpt-6.1-sol` | `low`, `medium`(기본값), `high`, `xhigh`, `max`; `none`과 `minimal` 미지원 | Responses API; Chat Completions는 tool 없는 요청만 | 더 낮은 비용으로 Astra에 가까운 성능 |
+| `gpt-6.1-terra` | `none`, `low`, `medium`(기본값), `high`, `xhigh`, `max` | Responses API; Chat Completions는 tool 없는 요청만 | 빠르고 효율적인 시각 추론, computer use, 글쓰기 |
 | `gpt-6-sol` | `none`, `low`, `medium`(기본값), `high`, `xhigh`, `max` | reasoning과 tool을 함께 쓰려면 Responses API; Chat Completions의 function calling은 `none`에서만 | 복잡한 코딩과 agentic workflow; 해당 page는 더 새로운 Sol로 6.1 Sol을 가리킨다 |
 | `gpt-6-luna` | `none`, `low`, `medium`(기본값), `high`, `xhigh`, `max` | `gpt-6-sol`과 같음 | 집중된 고용량 과제 |
 
@@ -151,7 +159,7 @@ OpenAI의 GPT-6 prompting document("Using GPT-6")는 GPT-6.2보다 먼저 나왔
 별도 document를 갖는다(다음 section). 그 best practice는 GPT-6
 Astra에서 관찰된 동작을 다루고, 계열 전체의 출발점으로 제시되며, 선택한 model과
 workload에서 평가하라고 되어 있다. 따라서 아래 다섯 동작 항목은 Astra 관찰이다.
-`gpt-6.1-sol`, `gpt-6-sol`, `gpt-6-luna`에 대해 공급사는 model별 prompting 동작을
+`gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna`에 대해 공급사는 model별 prompting 동작을
 밝히지 않는다. model마다 다른 것은 위 표의 API 사실이며, 각 model page에서 가져왔다.
 Astra가 아닌 GPT-6 model이 자체 prompting document를 갖게 되면 이 section을 다시 도출한다.
 
@@ -188,37 +196,30 @@ Astra가 아닌 GPT-6 model이 자체 prompting document를 갖게 되면 이 se
 
 ### Reasoning effort
 
-- model이 받아들이는 한 현재 유효 effort를 보존한다. `none`으로 돌던 prompt는 Astra나
-  6.1 Sol에서 `low`로 옮기고, `minimal`로 돌던 prompt는 `low`에서 시작해 대표 과제로
-  비교한다. effort가 `none`이 아니면 `temperature`, `top_p`, 그리고 log-probability
-  옵션(`top_logprobs`; Chat Completions의 `logprobs`; Responses `include`의
-  `message.output_text.logprobs`)을 뺀다. 응답 사이에 effort를 바꾸려면
-  `configuration_update` item을 넣고(GPT-6 이후 model, 표준 단일 agent 요청, effort와
-  response format(`json_schema` 또는 `text`)을 바꾼다) 요청 수준 effort는 그대로 두어
-  cache된 prefix를 살린다. 응답은 계속 요청 수준 effort를 보고한다. 그런 history는
-  `context_management`로 자동 compaction을 쓸 수 있지만, 자동 truncation과
-  `/responses/compact`는 이를 거부한다. 직접 compact하려면 `/responses` 요청에
-  `compaction_trigger` item을 넣은 뒤, 다음 user message 전에 바꾼 설정을 format까지
-  모두 다시 적은 새 `configuration_update`를 추가한다. effort를 높이기 전에 빠진 성공
-  기준, 의존 규칙, 또는 검증 루프를 고친다(GPT-5.6 guidance). effort는 조정 손잡이이지
-  품질을 되찾는 주된 수단이 아니다.
-- **Codex에서.** `ultra`는 API 값이 아니라 Codex의 effort다 — API의 effort 목록은
-  `max`에서 끝난다. 다음 단계가 아니라 다른 mode다. client catalog는 이를 자동 과제
-  위임을 곁들인 최대 추론으로 설명하며, 과제를 subagent로 나눠 실행하므로 의미 있는
-  부분으로 나뉘는 작업에 맞는다. catalog는 목록에 있는 모든 Astra, Sol, Terra model에
-  이를 제공하며 GPT-6.2도 포함된다. Luna는 Max까지 지원하고 Ultra는 거부하며, 대부분의
-  과제에는 둘 다 필요 없다. seat가 지원하는 수준은 API 단계표가 아니라 host의 catalog에서
-  가져온다. 둘은 서로 다르고, GPT-6.2는 catalog에만 수준 목록이 있다. effort를 생략한
-  실행은 client의 기본값을 물려받는데, 이는 API 기본값과 다를 수 있으므로(client catalog는
-  `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-astra`, `gpt-6.1-sol`을 `low`로 두고, 6.1 Sol의
-  API 기본값은 `medium`이다) launch config에 고정한다. client의 model catalog는 model별
-  instruction도 prompt 아래에 깔아 둔다. GPT-6.2 Astra와 Sol은 공급사의 GPT-6.2 coding
-  sample을 담는데, 이 sample은 요청받았거나 repository가 요구하거나 기존 test가 놓칠
-  regression을 잡는 데 필요할 때가 아니면 새 test를 만들지 않으므로, test를 추가해야 하는
-  6.2 실행은 그 요구를 명시해야 한다. GPT-6 Astra, 6.1 Sol, 6 Sol은 위 GPT-6 testing
-  조정을 담고 있고, GPT-6 Luna는 요청받지 않으면 test를 추가하거나 실행하지 말라고
-  지시받으므로, 검증이 필요한 Luna 실행은 prompt에 check를 명시해야 한다(Codex client
-  catalog, codex-cli 0.171.0, 2026-11-24에 읽음; 공개 document가 아니다).
+- model이 받아들이는 한 현재 유효 effort를 보존한다. `none`으로 돌던 prompt는 Astra나 6.1 Sol에서 `low`로 옮기고, `minimal`로
+  돌던 prompt는 `low`에서 시작해 대표 과제로 비교한다. effort가 `none`이 아니면 `temperature`, `top_p`, 그리고
+  log-probability 옵션(`top_logprobs`; Chat Completions의 `logprobs`; Responses `include`의
+  `message.output_text.logprobs`)을 뺀다. 응답 사이에 effort를 바꾸려면 `configuration_update` item을 넣고(GPT-6
+  이후 model, 표준 단일 agent 요청, effort와 response format(`json_schema` 또는 `text`)을 바꾼다) 요청 수준 effort는
+  그대로 두어 cache된 prefix를 살린다. 응답은 계속 요청 수준 effort를 보고한다. 그런 history는 `context_management`로 자동
+  compaction을 쓸 수 있고 이때 API가 compaction item 뒤에 최신 설정을 다시 넣어 주지만, 자동 truncation과
+  `/responses/compact`는 이를 거부한다. 직접 compact하려면 `/responses` 요청에 `compaction_trigger` item을 넣은 뒤,
+  다음 user message 전에 바꾼 설정을 format까지 모두 다시 적은 새 `configuration_update`를 추가한다. effort를 높이기 전에 빠진
+  성공 기준, 의존 규칙, 또는 검증 루프를 고친다(GPT-5.6 guidance). effort는 조정 손잡이이지 품질을 되찾는 주된 수단이 아니다.
+- **Codex에서.** `ultra`는 API 값이 아니라 Codex의 effort다 — API의 effort 목록은 `max`에서 끝난다. 다음 단계가 아니라 다른
+  mode다. client catalog는 이를 자동 과제 위임을 곁들인 최대 추론으로 설명하며, 과제를 subagent로 나눠 실행하므로 의미 있는 부분으로 나뉘는
+  작업에 맞는다. catalog는 목록에 있는 모든 Astra, Sol, Terra model에 이를 제공하며 GPT-6.2도 포함된다. Luna는 Max까지 지원하고
+  Ultra는 거부하며, 대부분의 과제에는 둘 다 필요 없다. seat가 지원하는 수준은 API 단계표가 아니라 host의 catalog에서 가져온다. 둘은 서로 다르고,
+  GPT-6.2는 catalog에만 수준 목록이 있다. effort를 생략한 실행은 client의 기본값을 물려받는데, 이는 API 기본값과 다를 수 있으므로(client
+  catalog는 `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6.1-terra`를 `low`로 두고, 6.1 Sol과
+  6.1 Terra의 API 기본값은 `medium`이다) launch config에 고정한다. client의 model catalog는 model별
+  instruction도 prompt 아래에 깔아 둔다. GPT-6.2 Astra와 Sol은 공급사의 GPT-6.2 coding sample을 담는데, 이 sample은
+  요청받았거나 repository가 요구하거나 기존 test가 놓칠 regression을 잡는 데 필요할 때가 아니면 새 test를 만들지 않으므로, test를 추가해야
+  하는 6.2 실행은 그 요구를 명시해야 한다. GPT-6 Astra, 6.1 Sol, 6.1 Terra, 6 Sol은 위 GPT-6 testing 조정과 같은 취지의
+  지시를 담고 있다. GPT-6.3 Astra와 GPT-6 Luna에는 test 지시가 없으므로, 두 model의 실행이 마쳐야 할 check를 prompt에 명시한다.
+  Codex는 대부분의 사용자에게 GPT-5.6 Sol과 Terra를 model picker에서 제거했고, 해당 thread를 각각 6.2 Sol과 6.1 Terra로
+  옮긴다(`codex-models`). 이 변경은 API model에는 영향이 없다. (catalog 사실의 출처: 로컬 Codex model cache,
+  `client_version` 0.179.0, 2026-12-23에 읽음; 공개 document가 아니다.)
 
 ## GPT-6.2
 
@@ -235,7 +236,7 @@ OpenAI의 GPT-6.2 document("Using GPT-6.2")는 그 prompt를 GPT-6.2 계열 전�
   약어를 최종 답변에 옮겨 올 수 있다. 진행 보고를 건너뛴 독자도 따라갈 수 있게 그 독자를
   위해 새로 쓴 최종 답변을 요청한다.
 - **과제 완료.** 의도가 불분명하면 model은 다음 단계를 제안하고 기다릴 수 있다. 감독
-  없이 진행할 수 있는 작업이면 완료할 결과와 사용자가 정할 결정을 밝힌다. 범위 안에서
+  없이 진행할 수 있는 작업이면 완료할 결과와 사용자가 정할 결정을 밝힌다. 애플리케이션에 비동기 질문 tool이 있으면 그것으로 묻고 독립적인 작업은 계속하게 한다. 범위 안에서
   되돌릴 수 있는 합리적 가정을 하고, 그 가정을 밝히고, 계속하게 한다. 멈추는 것은 큰 범위
   변경, 구체적인 막힘, 사용자가 내려야 할 결정, 되돌릴 수 없거나 파괴적인 행동일 때뿐이다.
   끝내기 전에 요청의 모든 부분이 끝났는지 확인하게 한다. 더 높은 effort는 그 마지막 확인을
@@ -251,27 +252,27 @@ OpenAI의 GPT-6.2 document("Using GPT-6.2")는 그 prompt를 GPT-6.2 계열 전�
 
 GPT-6.2부터 API에서 달라지는 것:
 
-- **prefix를 고치면 reasoning이 빠진다.** 이전 history를 고치거나(앞선 developer message나
-  tool result를 다시 쓰는 것), 일부 model 변경(downgrade 포함), 다른 end user나
-  organization(`safety_identifier`)이 있으면 Responses API는 그 뒤의 reasoning item을
-  버린다. 답의 질이 떨어지고 model이 작업을 반복할 수 있다. item 전체를 지우거나 새 item을
-  덧붙이는 것은 이런 편집이 아니다. 응답 사이의 설정 변경은 prefix를 다시 쓰지 말고
-  `configuration_update`로 하고, 제거 여부는 응답의 `input_transformations`로 확인한다.
+- **prefix를 고치면 reasoning이 빠진다.** 이전 history를 고치거나(앞선 developer message나 tool result를 다시 쓰는 것),
+  일부 model 변경(downgrade 포함), 다른 end user나 organization(`safety_identifier`)이 있으면 Responses API는
+  그 뒤의 reasoning item을 버린다. 답의 질이 떨어지고 model이 작업을 반복할 수 있다. 앞선 message를 지우는 것도 이런 편집이다.
+  reasoning 뒤에 새 item을 덧붙이는 것은 아니다. 응답 사이의 설정 변경은 prefix를 다시 쓰지 말고 `configuration_update`로 하고,
+  제거 여부는 응답의 `input_transformations`로 확인한다.
 - **top-level `instructions`가 `input` 뒤로 간다.** 모든 cache breakpoint 뒤에 놓이고,
   cache hit여도 비캐시 요금이 붙고, `previous_response_id`로 이어지지 않는다. 재사용할
   지시는 `input`의 첫 `developer` message에 넣고, top-level `instructions`는 현재 요청에만
   해당하는 지침에 쓴다.
-- **caching parameter.** `prompt_cache_options.ttl`이 `prompt_cache_retention`을 대신한다.
-  기본은 `"30m"`이고 Responses API에서는 `"12h"`도 된다. cache 쓰기는 30분이 비캐시 입력
-  요금의 1.25배, 12시간이 2.5배이고, 6.2 Astra와 Sol의 읽기는 0.05배다.
+- **caching parameter(GPT-5.6 이후).** GPT-5.5 이하에서 옮겨 올 때 `prompt_cache_options.ttl`이
+  `prompt_cache_retention`을 대신한다. 기본은 `"30m"`이고 Responses API에서는 `"12h"`도 된다. cache 쓰기는 30분이 비캐시
+  입력 요금의 1.25배, 12시간이 2.5배다. 읽기는 이 model들 대부분에서 0.1배이고, 6.3 Astra, 6.2 Astra와 Sol, 6.1 Sol과
+  Terra에서는 0.05배다.
 - **처리 방식.** Flex processing은 없다. background mode는 긴 요청에 할인된 2시간·8시간
   완료 창을 제공한다.
-- **Multi-agent beta.** 6.2 Astra와 Sol(그리고 6.1 Sol과 GPT-5.6)에서 쓸 수 있다. 켜면
-  `/responses/compact`를 쓸 수 없고, 자동 compaction이 켜지고, `reasoning.summary`와
-  `max_tool_calls`를 지원하지 않으며, 기본으로 subagent 셋이 동시에 돈다.
-- **Codex에서.** 클라이언트 모델 목록의 기본 문맥 크기는 6.2 Astra가 272,000 토큰,
-  6.2 Sol이 500,000 토큰이다. 사용할 클라이언트와 계정에서 모델을 선택할 수 있는지
-  확인한다.
+- **Multi-agent beta.** 6.3 Astra, 6.2 Astra와 Sol, 6.1 Sol, GPT-5.6에서 쓸 수 있다. API가 root agent와
+  모든 subagent에 delegation에 관한 자체 developer message를 넣으며 이를 고칠 수 없으므로, 직접 쓰는 지시는 거기에 더하는 형태로 쓴다.
+  켜면 `/responses/compact`를 쓸 수 없고, 자동 compaction이 켜지고, `reasoning.summary`와 `max_tool_calls`를
+  지원하지 않으며, 기본으로 subagent 셋이 동시에 돈다.
+- **Codex에서.** 기본 문맥 크기는 6.2 Astra가 272,000 토큰, 6.2 Sol이 500,000 토큰이다(`codex-models`). 사용할
+  클라이언트와 계정에서 모델을 선택할 수 있는지 확인한다.
 
 ## GPT-6.3 Astra
 
@@ -280,19 +281,21 @@ GPT-6.2부터 API에서 달라지는 것:
   유지한다. 실제 운영과 같은 추론 수준에서 동일한 대표 과제로 결과를 비교한다.
 - **독립적인 판단을 요청한다.** 리뷰어에게 의도한 동작, 근거, 판단 기준을 준다.
   새 의견을 근거에 비추어 검토하고, 근거가 달라지면 결론도 다시 판단하게 한다.
-- **완료 기준과 막혔을 때의 대응을 정한다.** 확인할 수 있는 완료 조건을 주고 범위
-  안에서 다른 방법을 시도하게 한다. 산출물을 바꾸기 전에 사용자에게 확인한다.
-  일부가 막히면 진행할 수 있는 작업을 끝내고 막힌 이유를 밝힌다. 진행 상황이
-  사용자에게 보이면 의미 있는 발견이나 방향 전환을 알린다. 같은 상태로 기다릴 때는
-  반복 안내를 생략한다.
+- **완료 기준과 막혔을 때의 대응을 정한다.** 확인할 수 있는 완료 조건을 주고 범위 안에서 다른 방법을 시도하게 한다. 산출물을 바꾸기 전에 사용자에게 확인한다.
+  일부가 막히면 진행할 수 있는 작업을 끝내고 막힌 이유를 밝힌다. 진행 상황이 사용자에게 보이면 얼마나 자주, 무엇을 알릴지 정해 준다. 먼저 계획을 알리고, 이후 의미
+  있는 발견이나 방향 전환을 알리며, 같은 상태로 기다릴 때는 반복 안내를 생략한다. 공급사 예시는 약 60초마다 짧게 알리도록 요청한다.
 - **읽을 사람을 기준으로 쓴다.** 대상 독자와 목적, 독자에게 필요한 사실을 준다.
   내부 문제 해결 과정은 작업 기록에 남긴다. 움직임을 만드는 작업에서는 원하는
   동작을 설명하고, 확인할 수 있다면 주요 프레임을 살핀다.
-- **Codex 설정을 명시한다.** 로컬 Codex 0.177.3 모델 목록에서 Astra의 기본 문맥
-  크기는 272,000 토큰이며 `high`, `max`, `ultra`를 지원한다. Codex의 `ultra`는
-  리뷰 프로세스 안에서 작업을 위임할 수 있다. Codex 추론 수준, API 추론 모드,
-  서비스 등급을 구분한다. 공개 API는 Fast를 지원하며 Pro와 Ultrafast는 지원하지
-  않는다.
+- **스스로 확인할 수 있는 작업에는 지속 추론을 쓴다.** Responses API 베타 기능이며, 제약 조건을 풀거나 수정 결과를 시험하는 것처럼 한 과제를 최대
+  24시간 동안 계속 개선하게 한다. `reasoning.experimental.persistent.deadline`을 `"24h"`로 두고 `clock` 도구를 넣으며
+  추론 수준은 비워 둔다. background mode를 쓰면 클라이언트 시간 초과를 피할 수 있다. 도구를 기다리는 시간도 기한에 포함되고, 기한을 넘긴 실행은
+  `incomplete`로 끝난다. multi-agent, `truncation`, Conversations API와 함께 쓸 수 없다.
+- **Codex 설정을 명시한다.** 로컬 Codex 모델 목록(`client_version` 0.179.0, 2026-12-23에 읽음)에서 Astra는 `low`부터
+  `max`, `ultra`, `persistent`를 지원하고 기본값은 `medium`이다. 기본 문맥 크기는 272,000 토큰이다. `ultra`는 과제의 여러
+  부분을 subagent로 나눠 병렬로 실행하고, `persistent`는 여러 단계로 이루어진 작업에 쓴다. Codex 추론 수준, API 추론 모드, 서비스 등급을
+  구분한다. 공개 API는 Fast를 지원하며 Pro와 Ultrafast는 지원하지 않는다. 그래서 6.2 Astra에서 옮기는 요청은 `mode: "pro"`를 빼고
+  `"ultrafast"` 서비스 등급을 바꾼다.
 
 ## Shared prompt recipe
 
@@ -307,10 +310,10 @@ GPT-6.2부터 API에서 달라지는 것:
   shape에 넣거나 아예 넣지 않는다.
 - `Tools` — 과제에 필요한 것만 둔다. 각 설명은 무엇을 하는지, 언제 쓰는지, 중요한 반환
   field, 오류 동작을 밝힌다.
-- `Output` — 산출물 형태. schema로 강제한 출력에서는 model이 schema의 key 순서대로
-  field를 쓰고 모든 field가 필수다. 그래서 이 저장소는 verdict field보다 그것을 뒷받침하는
-  근거 field를 앞에 두고(eval로 확인할 설계 선택이다), 값을 억지로 채우는 대신 맞지 않는
-  입력을 보고할 명시적 방법을 준다. `Stop rules` — 언제 loop를 멈추고 답할지.
+- `Output` — 산출물 형태. schema로 강제한 출력에서는 model이 schema의 key 순서대로 field를 쓰고 모든 field가 필수다. 그래서 이
+  저장소는 verdict field보다 그것을 뒷받침하는 근거 field를 앞에 두고(eval로 확인할 설계 선택이다), 값을 억지로 채우는 대신 맞지 않는 입력을 보고할
+  명시적 방법을 준다. null을 허용하는 field는 type만으로는 빈 문자열도 허용되므로 언제 `null`을 돌려줄지 말한다. Agents API에서는 key 순서가
+  달라질 수 있으므로 field를 이름으로 읽고 순서에 기대지 않는다. `Stop rules` — 언제 loop를 멈추고 답할지.
 
 ## When to add blocks
 
@@ -319,9 +322,9 @@ GPT-6.2부터 API에서 달라지는 것:
   render해 점검. 편집 전 선행 조회를 요구한다. validation을 실행할 수 없으면 그 이유와
   차선의 check를 요구한다.
 - Review: 일반 규칙을 포함하고 근거 기준과 verdict 형태를 명확히 한다.
-- Research and grounded work: 검색해 얻은 source만 인용하고, 인용은 그것이 뒷받침하는
-  주장에 붙이며, 추론은 뒷받침된 사실과 구분해 표시한다. 추측하지 말고 답을 좁히거나
-  근거 부족을 보고하라고 말한다. 근거가 없다는 것이 사실로서의 "아니오"는 아니다.
+- Research and grounded work: 검색해 얻은 source만 인용하고, 인용은 그것이 뒷받침하는 주장에 붙이며, 추론은 뒷받침된 사실과 구분해 표시한다.
+  추측하지 말고 답을 좁히거나 근거 부족을 보고하라고 말한다. 근거가 없다는 것이 사실로서의 "아니오"는 아니다. 검색량은 필요에 맞춰 정한다. 결과가 비었거나 의심스러울
+  만큼 적으면 의미 있는 다른 방법을 한두 번 시도하고, 추가 검색은 필요한 사실이 빠졌을 때만 하며 표현을 다듬으려고 하지는 않는다.
 - Write-capable work: 안전한 행동(파일 읽기, 코드 편집, test 실행)을 명시한다. 확인은
   session이 아직 승인하지 않은 외부 쓰기, 파괴적 행동, 범위 확장에만 요구하고, 작업을
   준비한 뒤 마지막 단계로 요청한다. 앞서 주어졌거나 과제에서 분명히 암시된 승인은
@@ -340,19 +343,16 @@ GPT-6.2부터 API에서 달라지는 것:
   독립적인 읽기를 병렬화하고 의존 단계는 순차로 둔다.
 - 표와 대상 model의 section에서 reasoning effort를 고른다. API dispatch에서는
   reasoning과 보이는 출력이 출력 한도를 나눠 쓰고, reasoning이 보이는 출력이 나오기 전에
-  한도를 소진할 수 있다. reasoning과 산출물을 합쳐 출력 용량을 잡고, effort 수준을
+  한도를 소진할 수 있다. reasoning과 산출물을 합쳐 출력 용량을 잡고(공급사는 처음에 최소 25,000 token을 남겨 두라고 권한다), effort 수준을
   비교할 때 그렇게 소진된 실행을 함께 센다.
-- 안정적인 지시와 공유 참조 자료를 앞에, 요청마다 다르거나 바뀌는 내용을 뒤에 두고, 그
-  prefix를 자주 바꾸지 않는다. 순서만으로는 아무것도 cache되지 않는다. prefix가 최소
-  cache 길이에 이르고 breakpoint에서 끝나야 하며, implicit caching은 바뀌는 뒷부분까지
-  함께 기록하므로, GPT-5.6 이후 model에서는 implicit breakpoint가 안정 경계를 놓칠 때
-  명시적 breakpoint로 그 경계를 표시한다. 추가 전후로 보고된 `cached_tokens`와 비용을
-  확인하고, 그것이 나아지는 곳에만 breakpoint를 남긴다. GPT-6.2에서는 안정적인 지시를
-  top-level `instructions`가 아니라 첫 `developer` message에 둔다(GPT-6.2 section). 여러
-  turn에 걸친 과제를 이어갈 때는 이전 message와 tool 결과를 고치지 않고 유지해 이후 turn이
-  전체 prefix를 재사용하게 한다. 범위가
-  정해진 새 과제를 시작할 때는 그 과제에 필요 없는 context를 담은 긴 history를 이어가지
-  말고 자기완결적 packet을 보낸다.
+- 안정적인 지시와 공유 참조 자료를 앞에, 요청마다 다르거나 바뀌는 내용을 뒤에 두고, 그 prefix를 자주 바꾸지 않는다. 순서만으로는 아무것도 cache되지 않는다.
+  prefix가 최소 cache 길이(GPT-5.6 이후 1,024 token)에 이르고 breakpoint에서 끝나야 하며, implicit caching은 바뀌는
+  뒷부분까지 함께 기록하므로, GPT-5.6 이후 model에서는 implicit breakpoint가 안정 경계를 놓칠 때 명시적 breakpoint로 그 경계를
+  표시한다(`mode`를 `explicit`으로 두고 breakpoint를 하나도 넣지 않으면 아무것도 cache되지 않는다). 추가 전후로 보고된
+  `cached_tokens`와 비용을 확인하고, 그것이 나아지는 곳에만 breakpoint를 남긴다. GPT-6.2부터는 안정적인 지시를 top-level
+  `instructions`가 아니라 첫 `developer` message에 둔다(GPT-6.2 section). 여러 turn에 걸친 과제를 이어갈 때는 이전
+  message와 tool 결과를 고치지 않고 유지해 이후 turn이 전체 prefix를 재사용하게 한다. 범위가 정해진 새 과제를 시작할 때는 그 과제에 필요 없는
+  context를 담은 긴 history를 이어가지 말고 자기완결적 packet을 보낸다.
 
 ## Programmatic tool calling
 
@@ -387,10 +387,9 @@ GPT-6.2부터 API에서 달라지는 것:
   점검을 모든 대상에 저장소 관행으로 적용한다.
 - 오래 가는 과제에서는 현재 작업 layer — research, design, implementation, review,
   external coordination — 를 명시해 model이 layer를 조용히 넘나들지 않게 한다.
-- 지속된 reasoning은 공짜 최적화가 아니다. 목표와 우선순위가 유지되는 동안에는 도움이
-  되지만, 바뀌고 나면 낡은 reasoning은 token을 더하고 model을 폐기된 접근에 붙잡아
-  둔다. model이 `reasoning.context`를 지원하면(GPT-5.6 계열은 `all_turns`가 기본값이고
-  GPT-6.1 Sol도 지원한다. GPT-6.2에 대해서는 문서에 없다) 이전 reasoning이 더는 관련 없을 때 `current_turn`으로 둔다.
+- 지속된 reasoning은 공짜 최적화가 아니다. 목표와 우선순위가 유지되는 동안에는 도움이 되지만, 바뀌고 나면 낡은 reasoning은 token을 더하고
+  model을 폐기된 접근에 붙잡아 둔다. model이 `reasoning.context`를 지원하면(GPT-5.6 계열은 `all_turns`가 기본값이고 GPT-6.1
+  Sol도 지원한다. GPT-6.1 Terra, 6.2, 6.3에 대해서는 문서에 없다) 이전 reasoning이 더는 관련 없을 때 `current_turn`으로 둔다.
   매 turn이 아니라 milestone에서 compact하고 compacted item은 불투명한 것으로 취급한다.
 - 명시적인 사용자 값을 보존한다. 올바른 값이 암시적일 때는 보편적 기본값이나 keyword
   map을 설치하지 말고 결정 기준을 주어 model이 context나 schema에서 추론하게 한다.
@@ -418,24 +417,20 @@ workload에서 보장되는 이득이 아니다.
 
 ## Sources
 
-GPT-5.6 section은 `prompt-guidance-gpt-5p6`에서 파생했고, 그 사실 행은
-`model-guidance-gpt-5p6`과 `upgrading-to-gpt-5p6-sol`에서 가져왔다. GPT-6 family
-section은 `model-guidance-gpt-6-astra` — GPT-6 prompting document "Using
-GPT-6"로, Astra URL이 제공한다 — 에서 파생했고, model별 사실은 `model-gpt-6-astra`,
-`model-gpt-6p1-sol`, `model-gpt-6-sol`, `model-gpt-6-luna`에서 가져왔다 — 그 document는
-자신의 prompt를 GPT-6 계열 전체의 출발점이라고 부르므로 이 section은 Astra에 한정되지
-않는다. effort 의미, `configuration_update` 제한, reasoning item 제거 규칙은 `reasoning`에서,
-Codex 전용 effort 값은 `codex-models`에서 가져왔다. GPT-6.2 section은
-`model-guidance-gpt-6p2`("Using GPT-6.2")에서 파생했고, 사실은 `model-gpt-6p2-astra`와
-`model-gpt-6p2-sol`에서, caching 변경은 `prompt-caching`에서, multi-agent 제한은
-`responses-multi-agent`에서 가져왔다. GPT-6.3 Astra 절은 `model-guidance-gpt-6p3`과
-`model-gpt-6p3-astra`에 근거한다. Codex의 추론 수준과 문맥 크기는 각 버전의 로컬
-모델 목록에서 확인했다. 공유 작성법은 GPT-5.6의 과제, 근거, 도구, 검증 지침을 이
-가이드의 대상 모델에 적용한다. prompt 배치는 `prompt-caching`, 실행 형태는
-`responses-multi-agent`, schema로 강제한 출력은 `structured-outputs`, programmatic stage의
-선행 조건은 `tools-programmatic-tool-calling`에서 가져왔다.
-model behavior 주장은 오직 각자의 section에만 둔다. `source_pins`는 이 도출에 쓴 정확한
-byte를 기록하므로 이후 공급사 편집을 감지할 수 있다.
+GPT-5.6 section은 `prompt-guidance-gpt-5p6`에서 파생했고, 그 사실 행은 `model-guidance-gpt-5p6`과
+`upgrading-to-gpt-5p6-sol`에서 가져왔다. GPT-6 family section은 `model-guidance-gpt-6-astra` — GPT-6
+prompting document "Using GPT-6"로, Astra URL이 제공한다 — 에서 파생했고, model별 사실은 `model-gpt-6-astra`,
+`model-gpt-6p1-sol`, `model-gpt-6p1-terra`, `model-gpt-6-sol`, `model-gpt-6-luna`에서 가져왔다 — 그
+document는 자신의 prompt를 GPT-6 계열 전체의 출발점이라고 부르므로 이 section은 Astra에 한정되지 않는다. effort 의미,
+`configuration_update` 제한, reasoning item 제거 규칙은 `reasoning`에서, Codex 전용 effort 값은
+`codex-models`에서 가져왔다. GPT-6.2 section은 `model-guidance-gpt-6p2`("Using GPT-6.2")에서 파생했고, 사실은
+`model-gpt-6p2-astra`와 `model-gpt-6p2-sol`에서, caching 변경은 `prompt-caching`에서, multi-agent 제한은
+`responses-multi-agent`에서 가져왔다. GPT-6.3 Astra 절은 `model-guidance-gpt-6p3`,
+`model-gpt-6p3-astra`, `persistent-reasoning`에 근거한다. Codex의 기본 문맥 크기는 `codex-models`에서, 추론 수준
+목록과 기본값, model별 지시는 해당 위치에 적은 로컬 모델 목록에서 확인했다. 공유 작성법은 GPT-5.6의 과제, 근거, 도구, 검증 지침을 이 가이드의 대상 모델에
+적용한다. prompt 배치는 `prompt-caching`, 실행 형태는 `responses-multi-agent`, schema로 강제한 출력은
+`structured-outputs`, programmatic stage의 선행 조건은 `tools-programmatic-tool-calling`에서 가져왔다. model
+behavior 주장은 오직 각자의 section에만 둔다. `source_pins`는 이 도출에 쓴 정확한 byte를 기록하므로 이후 공급사 편집을 감지할 수 있다.
 
 `targets` model이 바뀌면 그 model의 section을 맞는 현재 document에서 다시 도출하고,
 공유 규칙의 모순을 점검하며, 다른 model의 behavior 주장을 확장하지 말고 대표 eval을

@@ -84,7 +84,7 @@ chk "S1 bullets match the manifest ($BB_BULLETS)" "[ \$(grep -c '^- ' $CD/centra
 # expectation is derived, and absence contrasts cannot either — dropping the whole
 # universal tier satisfies every "is not present" check in this file.
 chk "S1 core tier still delivered" "grep -q 'Keep file changes within the requested scope' $CD/central/bundle.md"
-chk "S1 env-personal excluded" "! grep -q 'Prefer concise Korean' $CD/central/bundle.md"
+chk "S1 env-personal excluded" "! grep -q 'Respond in Korean with polite speech' $CD/central/bundle.md"
 chk "S1 unselected domain excluded" "! grep -q 'Use the LLM for semantic work' $CD/central/bundle.md"
 chk "S1 guide refs rewritten" "grep -q 'central/guides/coding-staged-workflow.md' $CD/central/bundle.md"
 chk "S1 guides count matches the manifest ($BB_GUIDES: builder-base + infra, less author-only)" \

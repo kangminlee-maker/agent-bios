@@ -102,10 +102,7 @@ Everything durable lives in the agent-bios repo.
 
 ## Stage 1 — Run the driver (`session-distill/distill.py`)
 
-One run, one run directory, one subcommand per stage. The v1 pipeline that used to
-stand here — the per-session digests, the batches, the two provider screeners, the
-union, the consolidation and the bundles — was deleted at the WP-22 cutover; the
-driver replaces it. Every stage writes into `<run root>/<run-id>/`, the run root
+One run, one run directory, one subcommand per stage. Every stage writes into `<run root>/<run-id>/`, the run root
 being `--out` or, unset, the XDG state directory the driver resolves. **A run root
 inside this checkout is refused** — `inventory` protects the checkout
 unconditionally and exits `PROTECTED_OVERLAP` before writing anything, which is
@@ -161,13 +158,9 @@ Author-side window tools that are not stages of the driver and still run:
 --window-end <date>` (the launcher's nudge baseline). `migrate-ledger.py` is the
 ledger's schema 1 → 2 migration, performed once and idempotent after.
 
-`merge-ledger.py` belongs to the v1 window flow and **is not part of this
-workflow any more.** It writes schema 1 fields — a top-level `window` and
-per-entry `strength` and `supporting_sessions` — which schema 2 does not have, so
-against the migrated ledger it would leave a document the schema no longer
-describes. It now refuses a ledger that is not schema 1 by name
-(`LEDGER_SCHEMA_UNSUPPORTED`) before reading or writing anything. After the
-migration a window is folded in by the lifecycle intake.
+The lifecycle intake folds a window into the ledger. `merge-ledger.py` handles schema 1
+ledgers only and refuses any other by name (`LEDGER_SCHEMA_UNSUPPORTED`) before reading
+or writing anything.
 
 **Stages 2 to 5 are the author's own work, not the driver's.** In release 1 the
 driver changes no library file (D-20261116-7853bc). Where the owner decides that a

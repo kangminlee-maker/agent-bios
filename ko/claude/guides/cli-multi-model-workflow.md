@@ -243,11 +243,11 @@ Dispatch packet:
 | Target | Required packet / default |
 |---|---|
 | GPT-6.3 Astra FRONTIER | outcome, evidence, decision boundary, stop/verification; max default; read-only |
-| GPT-5.6 Terra WORKHORSE | outcome, frozen scope/input, authority, done-when, evidence/report, escalation; xhigh |
-| GPT-5.6 Luna SWEEP | exact search space, 항목마다 규칙 하나, ambiguity behavior, stop, output; max; 읽기 전용; architecture/debugging 제외 |
-| Claude Opus 5 HELM | agentic work xhigh; sensitive judgment high 이상; bounded/cost-led일 때만 낮춤 |
-| Claude Sonnet 5 WORKHORSE | exact scope, apply-to-all rule, tool, verification, report; xhigh 기본 |
-| Claude Haiku 4.5 SWEEP | 항목마다 명시적 규칙 하나를 적용하는 읽기 전용 작업; effort 파라미터 생략; 모호함은 exception으로 반환 |
+| GPT-6.2 Sol WORKHORSE | outcome, frozen scope/input, authority, done-when, evidence/report, escalation; high |
+| GPT-6 Luna SWEEP | exact search space, 항목마다 규칙 하나, ambiguity behavior, stop, output; max; 읽기 전용; architecture/debugging 제외 |
+| Claude Opus 5.5 HELM | high 기본; bounded/cost-led일 때만 낮춤 |
+| Claude Sonnet 5.5 WORKHORSE | exact scope, apply-to-all rule, tool, verification, report; high 기본 |
+| Claude Haiku 5.5 SWEEP | 항목마다 명시적 규칙 하나를 적용하는 읽기 전용 작업; medium; 모호함은 exception으로 반환 |
 
 Task-relevant tool만 노출하고 독립 call을 병렬화한다. Worker report: `status`, `files_or_items_touched`, `evidence`, `verification`, `risks_or_escalations`. 공식 근거: OpenAI [model](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-5.6), [migration](https://developers.openai.com/api/docs/guides/upgrading-to-gpt-5p6-sol), [prompting](https://developers.openai.com/api/docs/guides/prompt-guidance-gpt-5p6), [Codex models](https://learn.chatgpt.com/docs/models); Anthropic [subagents](https://code.claude.com/docs/en/sub-agents), [model effort](https://code.claude.com/docs/en/model-config).
 
