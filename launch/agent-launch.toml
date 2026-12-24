@@ -192,8 +192,8 @@ sweep = "${CODEX_HOME}/agents/sweep.toml"
 # somewhere — both directions are gated, so this table cannot quietly outlive its bindings.
 [models]
 "claude-fable-5-2" = { display = "Claude Fable 5.2" }
-"claude-opus-5-5" = { display = "Claude Opus 5.5" }
-"claude-sonnet-5-5" = { display = "Claude Sonnet 5.5" }
+"claude-opus-5-6" = { display = "Claude Opus 5.6" }
+"claude-sonnet-5-6" = { display = "Claude Sonnet 5.6" }
 "claude-haiku-5-5" = { display = "Claude Haiku 5.5" }
 "gpt-6.3-astra" = { display = "GPT-6.3 Astra" }
 "gpt-6.2-sol" = { display = "GPT-6.2 Sol" }
@@ -201,7 +201,7 @@ sweep = "${CODEX_HOME}/agents/sweep.toml"
 
 [hosts.claude]
 provider = "anthropic"
-models = ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+models = ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"]
 
 # Rebound from Fable 5.1 on 2026-11-11, and Fable 5.1 is RETIRED rather than kept beside
 # it: `models` is the selectable catalogue, and a listed model no tier binds would be a
@@ -212,16 +212,15 @@ models = ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-ha
 model = "claude-fable-5-2"
 effort = "max"
 
-# One step below the seats the 5.x generation used. The vendor's Opus 5.5 guidance
-# states the model thinks MORE per turn at a given level than Opus 5 did, defaults to
-# `medium`, and asks that `xhigh`/`max` be reserved for work with a measured gain — so
-# carrying the old `xhigh` forward would have bought longer turns rather than more depth.
+# Opus 5.6 and Sonnet 5.6 both default to `medium`, and the vendor asks for a fresh sweep
+# because a level does not buy the same thinking as on 5.5. No sweep has run here, so both
+# seats keep the `high` their predecessors used. `xhigh` and `max` wait for a measured gain.
 [hosts.claude.tiers.helm]
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
 effort = "high"
 
 [hosts.claude.tiers.workhorse]
-model = "claude-sonnet-5-5"
+model = "claude-sonnet-5-6"
 effort = "high"
 
 # Haiku 4.5 had no effort vocabulary at all, so this row carried no `effort` key and the

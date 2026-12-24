@@ -240,8 +240,8 @@ Binding (2026-10-21):
 | Slot | Binding | Notes |
 |---|---|---|
 | FRONTIER | Claude Fable 5.2 · GPT-6.3 Astra (read-only; max default; launcher may explicitly select Ultra) | bounded hardest decisions and verdicts |
-| HELM | Claude Opus 5.5 (high) · GPT-6.2 Sol (xhigh) — main Ultra requires explicit selection; bounded FRONTIER Ultra allowed | standing main; Codex defaults bypass, explicit sandbox narrows |
-| WORKHORSE | Claude Sonnet 5.5 (high) · GPT-6.2 Sol (high) | implementation and per-item judgment; the Codex seat shares HELM's model, so it differs by effort alone and buys no cross-model perspective |
+| HELM | Claude Opus 5.6 (high) · GPT-6.2 Sol (xhigh) — main Ultra requires explicit selection; bounded FRONTIER Ultra allowed | standing main; Codex defaults bypass, explicit sandbox narrows |
+| WORKHORSE | Claude Sonnet 5.6 (high) · GPT-6.2 Sol (high) | implementation and per-item judgment; the Codex seat shares HELM's model, so it differs by effort alone and buys no cross-model perspective |
 | SWEEP | Claude Haiku 5.5 (medium) · GPT-6 Luna (max) | read-only; one explicit rule per item; not a rebind candidate |
 | VERIFIER-A | plain `codex exec` deep pass — GPT-6.2 Sol at ultra effort, packet on stdin (`-c service_tier="fast"` as explicit fast opt-in) | strongest single reader; cross-family from a Claude main |
 | VERIFIER-B | Claude Code ultracode workflow (keyword-opened, many-agent) | code/execution kind; fan-out counterpart |
@@ -267,8 +267,8 @@ Dispatch packets:
 | GPT-6.3 Astra FRONTIER | outcome, evidence, decision boundary, stop/verification; max default; read-only |
 | GPT-6.2 Sol WORKHORSE | outcome, frozen scope/inputs, authority, done-when, evidence/report, escalation; high |
 | GPT-6 Luna SWEEP | exact search space, one rule per item, ambiguity behavior, stop, output; max; read-only; no architecture/debugging |
-| Claude Opus 5.5 HELM | high default; lower only when bounded/cost-led |
-| Claude Sonnet 5.5 WORKHORSE | exact scope, apply-to-all rules, tools, verification, report; high default |
+| Claude Opus 5.6 HELM | high default; lower only when bounded/cost-led |
+| Claude Sonnet 5.6 WORKHORSE | exact scope, apply-to-all rules, tools, verification, report; high default |
 | Claude Haiku 5.5 SWEEP | one explicit rule per item, read-only; medium; ambiguity returned as an exception |
 
 Use only task-relevant tools; parallelize independent calls. Worker report: `status`, `files_or_items_touched`, `evidence`, `verification`, `risks_or_escalations`. Official basis: OpenAI [model](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-5.6), [migration](https://developers.openai.com/api/docs/guides/upgrading-to-gpt-5p6-sol), [prompting](https://developers.openai.com/api/docs/guides/prompt-guidance-gpt-5p6), [Codex models](https://learn.chatgpt.com/docs/models); Anthropic [subagents](https://code.claude.com/docs/en/sub-agents), [model effort](https://code.claude.com/docs/en/model-config).
