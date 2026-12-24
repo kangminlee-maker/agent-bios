@@ -305,6 +305,13 @@ never survives. Naming, redundancy, and abstraction concerns count only when
 they change runtime behavior or enforced semantics; ask for them on that
 condition or not at all.
 
+A structural review is a different request, not a wider defect review. It asks
+whether another shape meets the same requirements with clearer ownership and
+fewer dependencies, and its output is an alternative judged against those
+requirements rather than a finding with a severity. Send it as its own packet:
+mixed into a defect review, its proposals have no stop condition and its
+defects get filtered as style.
+
 The inverse failure is worth watching for: when no perspective owns the real
 risk, a reviewer files a governance gap instead of a defect — *"this is a
 review-governance gap, not a design defect in the target."* That is the review

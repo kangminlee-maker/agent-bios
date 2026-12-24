@@ -49,6 +49,8 @@ the depth first:
   and compare that against the premise the batch rests on, halting to re-diagnose when the
   distribution contradicts it. A probe validates the path; only the census validates that the
   population is what the plan assumes. A cheap idempotent batch over a few items needs none.
+- Re-run a broad check only for a reason: a new change, a new failure, or an open concern. The
+  same suite over the same bytes yields the same answer and buys nothing.
 
 The failure this prevents is not under-testing. It is spending the verification budget on the
 cheap half of the risk and having nothing left for the part that could actually hurt.
@@ -97,6 +99,15 @@ Recording the verdict is common practice; deriving the space is the half usually
 hand-written, and a suite can have every expectation derived and still cover a set
 someone typed once.
 
+- Say which layer an expectation judges: a requirement's own guarantee, a policy value someone
+  may choose, a reference model's accuracy, or a real external connection's behavior. Mixing
+  them pins a policy choice as if it were required, or reports a reference model's error as a
+  product defect. Judge candidate designs and implementations by the same cases and expected
+  results, and never pin one implementation's internal state names or function shapes as the
+  answer — but a shared expectation must not erase a difference in authority, timing, external
+  effect, or required evidence.
+- Never change an expectation to make an implementation pass. When a requirement change, a
+  policy decision, or an expectation that was wrong moves it, record the reason with the change.
 - Make the criterion falsifiable before you make it green. Prefer a signal that fails when
   the mechanism is wrong — a negative or contrast control. Where no existing gate can judge
   a criterion, build the executable judge or do not claim the criterion met: a criterion
@@ -147,6 +158,9 @@ produce a green with no evidence behind it:
   the same client that will parse it, never a rendered listing or a hand-written payload; a gated
   feature's E2E must run with the gate in its production setting, on the state its real upstream
   leaves. Replay against the live producer once, then probe every sibling built the same way.
+- **The edit that half-applied.** A patch or replacement that matched some sites and not
+  others reports success for the ones it touched. Re-read the edited result before reporting it,
+  and report a partial application as partial.
 - **The permissive fallback in the checker.** A `a || b` inside a gate absorbs a wrong assumption
   and keeps passing. Checker code must assert the shape it expects and fail loud.
 - **The suspiciously fast or empty run.** When a check goes green unexpectedly quickly, or reports
@@ -195,9 +209,9 @@ produce a green with no evidence behind it:
   copy the whole tree, or plant in place with a snapshot-restore. The tell is a result identical
   to the unmutated run; a script taking its subject as an argument is safe to copy.
 
-The discipline that covers every shape above: after adding a check, revert the fix it guards and
-watch the check fail. A control that survives a faithful revert was never testing the thing it
-names. Prove the plant landed: assert the altered input differs from the original and that the
+The discipline that covers every shape above: after adding a check, or changing the condition of
+one, revert the fix it guards and watch the check fail. A control that survives a faithful revert
+was never testing the thing it names. Prove the plant landed: assert the altered input differs from the original and that the
 control's cases reach the mutated branch before asserting rejection. Construct corruption
 deterministically: scanning for a flip site yields no-op mutations reporting a rejection nothing
 exercised.
@@ -226,7 +240,10 @@ and a suite that people re-run until it passes has been switched off without any
 For non-trivial designs and high-risk changes, run independent adversarial review across distinct
 lenses — ideally on the design, before implementation, when a finding is still cheap to act on.
 Then re-verify each finding against real code before acting on it: a reviewer reasons from what it
-was shown, and what it was shown may be wrong.
+was shown, and what it was shown may be wrong. When the point is an independent comparison, write
+down your own judgment before reading the reviewer's; read first, and the comparison is gone.
+Adopt, reject, or defer each finding against the requirements and real code or experiment, and
+keep the reason for the ones that matter.
 
 Apply the **convergence heuristic by reviewer kind** — judge the result by reviewer kind, not by count:
 
@@ -245,3 +262,9 @@ nothing — cheaper is not another perspective.
 
 Before calling the work done, state the checks that ran, their results, and any risk left
 unverified. "Unverified" is a legitimate outcome and a useful one; silence about it is not.
+
+Keep the outcomes apart: passed, failed, not run, needs a decision, and excluded — and give each
+exclusion its reason. Keep the stages apart too: a plan, an implementation, a synthetic-environment
+check, a real-environment check, and a deployment each succeed on their own evidence, and one does
+not stand in for the next. An intentionally unwired preparatory stage reports its scope and its
+verified refusal behavior, never as the finished feature.

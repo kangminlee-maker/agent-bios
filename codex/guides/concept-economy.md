@@ -87,6 +87,9 @@ audit/replay requirements · authority · persistence · user control · failure
 Not triggers: a different call site, a different caller, a longer function, or a reviewer's
 discomfort. Those are reasons to add a property, a parameter, or a comment.
 
+The triggers also block a merge. Two things that differ on one of them stay separate even when
+joining them would shorten the code or let them share one function.
+
 When a split is necessary, three things ship with it or the split leaves debt:
 
 1. **Name the parent.** The concept being split from, explicitly, in the change.
