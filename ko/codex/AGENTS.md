@@ -2,7 +2,7 @@
 
 ## Global Preferences
 
-- 사용자가 달리 요청하지 않는 한, 간결한 한국어와 존댓말로 답한다. (private)
+- 사용자가 달리 요청하지 않는 한, 한국어 존댓말로 답한다. (private)
 - 파일 변경은 요청된 범위 안에서만 한다.
 
 ## Problem Solving
@@ -66,7 +66,7 @@
 ## Verification Discipline
 
 - review 요청·packet·reviewer role을 작성할 때 — 근거 기준, verdict 형태, 그리고 review가 noise나 무결과나 깨끗한 판정을 낸 이유 — `${CODEX_HOME:-$HOME/.codex}/guides/review-request.md`를 이 섹션의 범위 확장으로 읽고 사용한다.
-- 의미 있는 코드, ontology, config, 데이터, spreadsheet, 문서 변경 뒤에는 commit이나 handoff 상태와 무관하게 verification loop을 돌린다.
+- 의미 있는 코드, ontology, config, 데이터, spreadsheet, 문서 변경 뒤에는 commit이나 handoff 상태와 무관하게, 변경이 틀렸다면 실패할 가장 좁고 신뢰할 수 있는 check를 실행한다. 새 수정, 실패, 남은 우려가 있을 때만 반복하거나 넓힌다. repo가 요구하는 gate는 항상 실행한다.
 - verification 깊이, 도메인별 mix, 케이스 공간, 완료 기준을 falsifiable하게 만드는 것, E2E를 안정적으로 유지하는 법, 또는 green 결과의 값어치를 정할 때는 `${CODEX_HOME:-$HOME/.codex}/guides/verification-discipline.md`를 이 섹션의 scoped extension으로 읽고 사용한다 — 도메인별 mix는 그 문서의 Verification Menus에 있다.
 - 작업 완료를 선언하기 전에 실행한 check, 결과, 검증되지 않은 위험을 보고한다.
 - green check는 그것이 real dispatch와 real call을 통해 실제로 바뀐 코드를 지났을 때(mock, dry-run, bypass가 아니라)만 신뢰하고, "돌아갔다"가 "품질이 충족됐다"가 아님을 기억한다 — fallback, floor, mock run은 done이 아니다; zero-findings 판정은 harness가 조용히 죽은 게 아니라 실제로 돌았음을 확인하기 전까지 의심하고, PASS는 real path의 real 출력에 대한 구체적 assertion을 뜻하게 한다.
@@ -85,11 +85,12 @@
 ## Multi-Model Workflow
 
 - Codex-only standing authorization: root/main local task에서 `When To Spawn` gate가 발동하면 ordinary subagent dispatch를 상시 허용한다. Explicit no-fan-out이 우선하며 delegated agent는 role이 허용할 때만 재위임한다. 이는 destructive, remote, credential, install, OAuth, push, live-network-expanding, broader-sandbox authority를 주지 않는다.
-- Standing spawn policy: work-unit boundary마다 spawn gate를 확인한다 — 판단의 재량은 gate 안에서만 적용되고, gate를 확인할지 여부에는 적용되지 않는다. Independence: load-bearing 결론을 제시하거나 irreversible한 단계를 밟기 전에 요청받지 않아도 cross-check를 먼저 제안한다; 사용자가 그것을 요청해야 하는 일이 되어서는 안 된다. independence는 dispatch하는 seat에서 나오므로, seat을 지정한다. Parallelism: 독립적인 item 두 개 이상은 병렬로 spawn한다 — 각 item이 하나의 명시적 규칙을 적용하고 ambiguity를 exception으로 반환하면 SWEEP, 아니면 WORKHORSE. Residual context: main이 필요로 하는 결론보다 log가 훨씬 큰 작업은 bounded report contract와 함께 spawn한다. Escalation: irreversible하거나 authority를 바꾸는 action을 앞두었거나, 두 번의 실패한 시도, 또는 두 개의 지속되는 design 대안이 있으면 blind packet(evidence, constraint, rubric, neutral alternative — 자신의 draft 결론은 절대 포함하지 않음)과 pre-noted change condition을 갖춘 bounded FRONTIER judgment를 spawn한다. Specifiability/de-minimis: 자신의 live context가 필요하거나, verification이 추론을 반복하게 되거나, packet이 작업보다 큰 작업은 inline에 남는다.
+- Standing spawn policy: work-unit boundary마다 spawn gate를 확인한다 — 판단의 재량은 gate 안에서만 적용되고, gate를 확인할지 여부에는 적용되지 않는다. Independence: load-bearing 결론을 제시하거나 irreversible한 단계를 밟기 전에 요청받지 않아도 cross-check를 먼저 제안한다; 사용자가 그것을 요청해야 하는 일이 되어서는 안 된다. independence는 dispatch하는 seat에서 나오므로, seat을 지정한다. Parallelism: 독립적인 item은 각각이 subagent의 초기 읽기 비용을 회수할 만큼 클 때 병렬로 spawn한다 — 각 item이 하나의 명시적 규칙을 적용하고 ambiguity를 exception으로 반환하면 SWEEP, 아니면 WORKHORSE. 더 작은 item은 inline에 남긴다. Residual context: main이 필요로 하는 결론보다 log가 훨씬 큰 작업은 bounded report contract와 함께 spawn한다. Escalation: irreversible하거나 authority를 바꾸는 action을 앞두었거나, 두 번의 실패한 시도, 또는 두 개의 지속되는 design 대안이 있으면 blind packet(evidence, constraint, rubric, neutral alternative — 자신의 draft 결론은 절대 포함하지 않음)과 pre-noted change condition을 갖춘 bounded FRONTIER judgment를 spawn한다. Specifiability/de-minimis: 자신의 live context가 필요하거나, verification이 추론을 반복하게 되거나, packet이 작업보다 큰 작업은 inline에 남는다.
 - Down-spawn은 decision-complete work에 — staged output(외부 irreversible action 없음)이고 dispatch 전에 tier가 pin되어 있을 때 — machine-checkable done-when을 동반한다. gate 결정마다 한 줄을 기록한다 — `SpawnGate: <gate> <tier> spawn|inline — <why>` — FRONTIER는 이후에 disposition(무엇이 바뀌었는지, 또는 왜 아무것도 바뀌지 않았는지)을 기록한다. launch contract의 `Delegation=off`는 spawn 의무를 해제하지만 기록 의무는 해제하지 않는다; 사용자의 명시적 no-fan-out이 항상 우선한다.
 - 여러 model이나 CLI agent, context reset과 handoff, 무인 LLM batch(orchestrated subagent fleet 포함), 병렬 worktree branch에 걸치는 작업에서는 `${CODEX_HOME:-$HOME/.codex}/guides/cli-multi-model-workflow.md`를 이 섹션의 scoped extension으로 읽고 사용한다.
 - 특정 model 계열을 겨냥한 prompt·packet·tool 설명을 작성할 때 — cross-family review dispatch, 구세대 model용 prompt 이식, 또는 model 계열의 reasoning-effort 수준 선택 포함 — gpt 계열 대상에는 `${CODEX_HOME:-$HOME/.codex}/guides/gpt-prompting.md`를, claude 계열 대상에는 `${CODEX_HOME:-$HOME/.codex}/guides/claude-prompting.md`를 이 섹션의 scoped extension으로 읽고 사용한다.
 - model은 phase 이름이 아니라 난이도 × blast radius로 배정한다; 구현이 더 싼 tier에서 돌았으면 reviewer effort를 올리거나 reviewer kind를 추가해 보상한다 — 구현과 verification을 동시에 아끼지 않는다.
+- review는 실제로 확보한 독립성으로 판단한다. reviewer마다 다음 순서로 본다: 다른 provider, 다른 model, 엄격히 더 높은 effort, 마지막으로 두 관점의 최소선. 더 낮은 effort는 아무것도 더하지 않는다 — 더 싼 것은 다른 관점이 아니다. 격리는 등급이 아니라 gate다: 새 context에서 돌았음을 보일 수 없는 reviewer는 약한 review가 아니라 review가 아니므로, 낮게 평가하지 말고 제외한다. 준비된 방법이 여럿이라는 것은 coverage이지 관점이 달랐다는 증거가 아니다. 깨끗한 판정은 선언한 packet이 정확한 seat에 새로 dispatch됐음을 receipt가 증명하기 전까지 PROPOSED다. model echo는 증거가 아니다.
 - 사용자가 설계를 요청했고 두 개 이상의 provider가 frontier tier로 접근 가능하면 dual-provider frontier design drafts를 실행한다: 동일한 blind packet에서 provider별로 독립 초안 2개를 만들어 비교·종합해 작업 초안을 만든다. 승인 게이트는 fan-out 자체가 아니라 metered spend에 관한 것이다: OAuth 세션으로 도달하는 provider(구독 커버, 한계비용 없음)는 묻지 않고 진행한다 — 메인 컨텍스트 외의 OAuth frontier provider가 존재하면 질문 없이 그대로 dual-provider 설계를 실행한다. 명시적 건별 승인(상시 아님)은 오직 metered API key로만 도달하는 provider에 dispatch하기 직전에만 필요하며, 그 지출을 승인하는 것이다. 승인되지 않은 API 지출을 보류해 provider가 둘 미만이 되면 설계를 승인에 막지 말고 single-provider로 진행한다. 모든 dispatched design packet에는 instructions의 설계 원칙(concept economy, LLM/capability boundary, staged workflow)을 주입한다 — 외부 model은 이 instructions를 로드하지 않는다.
 - live rate limit에 retry-storm을 하지 않는다: 자신이 작성한 무인 batch에는 per-item completion tracking을 갖춘 code-level circuit breaker를 준다(threshold, backoff, dead-letter 규칙은 가이드에); third-party dispatcher는 동등한 보호가 있는지 확인하거나 run을 지켜본다.
 - resume되거나 clear되거나 옮겨진 세션에서는, prior-session 가정에 따라 행동하기 전에 자신이 어디에 있는지(pwd; repo면 branch와 HEAD)를 — pinned handoff 상태가 있으면 그것에 대해 — 다시 확인한다.
