@@ -50,6 +50,12 @@ Define the success criteria before multi-step work starts, then verify against t
 
 When simplifying a pipeline, moving processing downstream and dropping captured source fields are separate decisions: relocation is free simplification, but reducing captured information is riskier and needs explicit confirmation — "no current consumer" is not evidence of no future value.
 
+## Before You Design
+
+**Requirements are not design choices.** Before designing, inventory what already exists — the code, related branches, prior work's results, and deployment evidence — reuse what is implemented, and design only the difference; a plan document is not evidence of implementation or deployment. Replacing a requirement or changing a support promise is a decision that states its grounds and impact, never a design preference applied silently. When two requirements contradict each other, tell the user the conditions and the impact. A design's cost or the current implementation's shortfall is not a contradiction between requirements.
+
+**Judge simplicity by responsibility and dependency, not by count.** When comparing design alternatives, ask of each: how few other parts must be understood to understand one part; whether the owner of each rule and state is clear; whether the co-change scope of a likely change is right-sized; whether a failure stays where it starts; whether each part can be verified, replaced, or optimized on its own; and whether its security, performance, and operating cost fit the actual purpose. A concept or state that makes ownership and dependency clearer is worth adding.
+
 ## Making the change
 
 Deciding what to build and building it are different disciplines. This one is about leaving a
@@ -104,6 +110,24 @@ an isolated item failure, a tripped breaker, an exhausted budget — warn and co
 done stays valid, work not done is recorded as not done, and the next run picks it up. This
 default assumes recoverable state kept in artifacts rather than only in the running process. The
 system's owner can redefine it. In no stage does a problem pass silently.
+
+## When Something Unexpected Breaks
+
+Classify the problem before responding to it: check the goals and guarantees it touches, the facts
+confirmed so far, the conditions that reach it, its impact, and the cost of each response. A safe
+block of imminent harm does not wait for classification.
+
+| Class | Default response |
+|---|---|
+| Design problem — a premise, ownership, trust, or consistency boundary does not hold | Stop adding exception handling on that path and re-review the smallest relevant design. |
+| Local implementation problem — the contract is right and the code broke it | Pin the failing case and fix narrowly. |
+| External connection or configuration problem — auth, version, settings, or an external capability does not match | Resolve it at that boundary; do not change the internal design by default. |
+| Low support value — the burden outweighs the effect on the goal | Safe refusal, a narrowed scope, the existing manual route, or deferral is a legitimate outcome. |
+
+When the evidence cannot decide the class, name the smallest investigation that would and its
+stop condition before starting; investigation and exception handling do not grow without bound.
+A low occurrence rate does not by itself lower a problem's importance. Time and code already
+spent are not a reason to keep a design the evidence says is wrong.
 
 ## Review Loop
 

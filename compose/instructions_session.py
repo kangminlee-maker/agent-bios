@@ -897,6 +897,27 @@ def claude_evidence(record, env):
     return None
 
 
+def _claude_transcript_may_exist(record, env):
+    """Whether any entry is named for the requested session, including one claude_evidence refuses."""
+    cwd = pathlib.Path(recorded_cwd(record))
+    projects = native_home('claude', restore_environment(record, env), cwd) / 'projects'
+    try:
+        entries = list(projects.iterdir())
+    except FileNotFoundError:
+        return projects.is_symlink()
+    except OSError:
+        return True
+    for project in entries:
+        try:
+            (project / f"{record['requested_session_id']}.jsonl").lstat()
+            return True
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            return True
+    return False
+
+
 def recover_activations(state_root, command=None, host=None, env=None):
     """Recover the launching host's records, or inspect both hosts when no host is specified."""
     env = dict(os.environ if env is None else env)
@@ -1044,8 +1065,21 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
                 if evidence:
                     observe_and_pin(state_root, record, requested_id, evidence)
             if child.poll() is not None:
-                if record['state'] != 'PINNED':
-                    print(f"agent-bios: no host session evidence; activation {record['intent_id']} retained for recovery.", file=sys.stderr)
+                if record['state'] == 'PREPARED':
+                    # The transcript may land between the last poll and the exit.
+                    evidence = claude_evidence(record, env)
+                    if evidence:
+                        observe_and_pin(state_root, record, requested_id, evidence)
+                if record['state'] == 'PREPARED':
+                    if _claude_transcript_may_exist(record, env):
+                        print(f"agent-bios: no host session evidence; activation {record['intent_id']} retained for recovery.", file=sys.stderr)
+                    else:
+                        # Claude writes no transcript for a session closed before its first
+                        # turn, and nothing writes one after the host exits, so this
+                        # activation can never be resumed or recovered.
+                        shutil.rmtree(intents / record['intent_id'])
+                        print(f"agent-bios: Claude exited without creating session {requested_id}; "
+                              f"activation {record['intent_id']} closed.", file=sys.stderr)
                 return child.returncode
             time.sleep(0.15)
     finally:

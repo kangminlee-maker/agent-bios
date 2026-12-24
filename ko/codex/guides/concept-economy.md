@@ -86,6 +86,9 @@ audit/replay 요구 · authority · persistence · 사용자 제어 · failure h
 트리거가 아닌 것: 다른 call site, 다른 caller, 길어진 함수, reviewer의 불편함. 이것들은
 property, parameter, comment를 추가할 이유다.
 
+트리거는 합치기도 막는다. 그중 하나라도 다른 두 대상은, 합치면 코드가 짧아지거나 함수 하나를
+공유할 수 있더라도 따로 둔다.
+
 split이 필요하면 세 가지가 함께 나가야 하며, 아니면 그 split은 부채를 남긴다:
 
 1. **parent를 명명한다.** 무엇에서 갈라져 나왔는지를 그 변경 안에 명시적으로.

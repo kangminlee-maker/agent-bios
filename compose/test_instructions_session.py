@@ -442,6 +442,80 @@ class PinTests(unittest.TestCase):
         result = session.recover_activations(self.root, env=env)
         self.assertEqual(result, {'pinned': [fresh['requested_session_id']], 'pending': [pending['intent_id']]})
 
+    def _launch_fresh_claude(self, command, env):
+        with mock.patch.object(session, 'compose_argv', return_value=[]), \
+                mock.patch.object(session, 'validate_claude_plugins'), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            status = session.launch(command, [], self.root, 'claude', self.snapshot, self.root, env)
+        return status, err.getvalue()
+
+    def test_claude_exit_without_transcript_closes_its_activation(self):
+        native = self.root / 'native'
+        env = {'CLAUDE_CONFIG_DIR': str(native), 'PATH': os.environ.get('PATH', '')}
+        fake = self.root / 'fake-claude'
+        fake.write_text('#!/bin/sh\nexit 0\n')
+        fake.chmod(0o755)
+        status, err = self._launch_fresh_claude(str(fake), env)
+        self.assertEqual(status, 0)
+        self.assertIn('exited without creating session', err)
+        self.assertEqual(list((self.root / 'runtime/activations').glob('*/journal.json')), [])
+        self.assertEqual(session.recover_activations(self.root, env=env), {'pinned': [], 'pending': []})
+        self.assertTrue(self.path.is_dir())
+
+    def test_claude_exit_with_a_refused_transcript_retains_its_activation(self):
+        fake = self.root / 'fake-claude'
+        fake.write_text('#!/bin/sh\nmkdir -p "$CLAUDE_CONFIG_DIR/projects/project"\n'
+                        'printf \'{"sessionId":"%s","cwd":"%s"}\\n\' "$2" "$TRACE_CWD" '
+                        '> "$CLAUDE_CONFIG_DIR/projects/project/$2.jsonl"\n')
+        fake.chmod(0o755)
+        for name, trace_cwd in (('foreign-cwd', '/'), ('linked-projects', str(self.root))):
+            with self.subTest(name):
+                native = self.root / name
+                native.mkdir()
+                if name == 'linked-projects':
+                    target = self.root / 'elsewhere'
+                    target.mkdir()
+                    (native / 'projects').symlink_to(target, target_is_directory=True)
+                env = {'HOME': str(self.root), 'CLAUDE_CONFIG_DIR': str(native), 'TRACE_CWD': trace_cwd,
+                       'PATH': os.environ.get('PATH', '')}
+                before = set((self.root / 'runtime/activations').glob('*/journal.json'))
+                status, err = self._launch_fresh_claude(str(fake), env)
+                self.assertEqual(status, 0)
+                self.assertEqual(len(list(native.glob('projects/*/*.jsonl'))), 1)
+                self.assertIn('retained for recovery', err)
+                self.assertNotIn('exited without creating session', err)
+                after = set((self.root / 'runtime/activations').glob('*/journal.json'))
+                self.assertEqual(len(after - before), 1)
+
+    def test_claude_transcript_written_at_exit_is_pinned_not_closed(self):
+        native = self.root / 'native'
+        env = {'CLAUDE_CONFIG_DIR': str(native), 'PATH': os.environ.get('PATH', '')}
+        real_evidence = session.claude_evidence
+        calls = []
+
+        def evidence_after_first_poll(record, env):
+            calls.append(record['requested_session_id'])
+            return None if len(calls) == 1 else real_evidence(record, env)
+
+        class ExitedChild:
+            def __init__(self, args, cwd, env):
+                session_id = args[args.index('--session-id') + 1]
+                trace = native / 'projects/project' / f'{session_id}.jsonl'
+                trace.parent.mkdir(parents=True)
+                trace.write_text(json.dumps({'sessionId': session_id, 'cwd': str(cwd)}) + '\n')
+                self.returncode = 0
+
+            def poll(self):
+                return 0
+
+        with mock.patch.object(session, 'claude_evidence', side_effect=evidence_after_first_poll), \
+                mock.patch.object(session.subprocess, 'Popen', ExitedChild):
+            status, err = self._launch_fresh_claude('fake-claude', env)
+        self.assertEqual(status, 0)
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn('exited without creating session', err)
+        self.assertEqual(session.read_pin(self.root, 'claude', calls[0])['content_ref'], self.snapshot['content_ref'])
+
     def test_pinned_snapshot_mutation_is_refused_before_resume(self):
         record = session.prepare(self.root, 'codex', self.snapshot, [])
         session.observe_and_pin(self.root, record, 'snapshot-session', {'method': 'test-control'})
