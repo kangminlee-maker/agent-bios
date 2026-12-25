@@ -90,7 +90,7 @@ in its ancestry (`claude-run.sh --help`, `--cell-root`):
 root=$(mktemp -d /private/tmp/repin.XXXXXX); chmod 700 "$root"; mkdir "$root/capture"
 printf 'CALL-ID: repin-<version>\nAnswer OK.\n' |
   REVIEW_CAPTURE_DIR="$root/capture" bash wrappers/claude-run.sh --profile hermetic \
-    --model claude-sonnet-5-5 --effort medium --cell-root "$root" --call-id repin-<version> \
+    --model claude-sonnet-5-6 --effort medium --cell-root "$root" --call-id repin-<version> \
     --claude-bin ~/.local/share/claude/versions/<version> --host-version <version> --max-output-tokens 4096
 ```
 

@@ -1,7 +1,7 @@
 ---
 name: workhorse
 description: WORKHORSE tier — bounded implementation, fixes, tests, and per-item judgment. Spawn decision-complete work with frozen scope/interfaces and a machine-checkable done-when; independent items large enough to repay a subagent's start-up reading spawn in parallel.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: high
 ---
 

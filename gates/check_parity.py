@@ -171,8 +171,8 @@ expected_launch_tiers = {
 }
 expected_claude_tiers = {
     "frontier": ("claude-fable-5-2", "max"),
-    "helm": ("claude-opus-5-5", "high"),
-    "workhorse": ("claude-sonnet-5-5", "high"),
+    "helm": ("claude-opus-5-6", "high"),
+    "workhorse": ("claude-sonnet-5-6", "high"),
     "sweep": ("claude-haiku-5-5", "medium"),
 }
 

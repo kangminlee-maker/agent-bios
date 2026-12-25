@@ -218,8 +218,8 @@ Binding (2026-10-21):
 | Slot | Binding | Notes |
 |---|---|---|
 | FRONTIER | Claude Fable 5.2 · GPT-6.3 Astra (read-only; max default, task-fit effort including Ultra) | bounded hardest decision/verdict |
-| HELM | Claude Opus 5.5 (high) · GPT-6.2 Sol (xhigh) — main Ultra는 명시 선택 필요; bounded FRONTIER Ultra allowed | standing main; Codex 기본 bypass, explicit sandbox로 축소 |
-| WORKHORSE | Claude Sonnet 5.5 (high) · GPT-6.2 Sol (high) | implementation/per-item judgment; Codex seat은 HELM과 같은 model이므로 effort만으로 구분되고 cross-model perspective를 사지 않는다 |
+| HELM | Claude Opus 5.6 (high) · GPT-6.2 Sol (xhigh) — main Ultra는 명시 선택 필요; bounded FRONTIER Ultra allowed | standing main; Codex 기본 bypass, explicit sandbox로 축소 |
+| WORKHORSE | Claude Sonnet 5.6 (high) · GPT-6.2 Sol (high) | implementation/per-item judgment; Codex seat은 HELM과 같은 model이므로 effort만으로 구분되고 cross-model perspective를 사지 않는다 |
 | SWEEP | Claude Haiku 5.5 (medium) · GPT-6 Luna (max) | 읽기 전용; 항목마다 명시적 규칙 하나 적용; 리바인드 후보 아님 |
 | VERIFIER-A | plain `codex exec` deep pass — GPT-6.2 Sol, ultra effort, packet은 stdin(`-c service_tier="fast"`는 명시적 fast opt-in) | 가장 강한 single reader; Claude main에서 cross-family |
 | VERIFIER-B | Claude Code ultracode workflow (keyword로 열리는 many-agent) | code/execution kind; fan-out 대응물 |
@@ -245,8 +245,8 @@ Dispatch packet:
 | GPT-6.3 Astra FRONTIER | outcome, evidence, decision boundary, stop/verification; max default; read-only |
 | GPT-6.2 Sol WORKHORSE | outcome, frozen scope/input, authority, done-when, evidence/report, escalation; high |
 | GPT-6 Luna SWEEP | exact search space, 항목마다 규칙 하나, ambiguity behavior, stop, output; max; 읽기 전용; architecture/debugging 제외 |
-| Claude Opus 5.5 HELM | high 기본; bounded/cost-led일 때만 낮춤 |
-| Claude Sonnet 5.5 WORKHORSE | exact scope, apply-to-all rule, tool, verification, report; high 기본 |
+| Claude Opus 5.6 HELM | high 기본; bounded/cost-led일 때만 낮춤 |
+| Claude Sonnet 5.6 WORKHORSE | exact scope, apply-to-all rule, tool, verification, report; high 기본 |
 | Claude Haiku 5.5 SWEEP | 항목마다 명시적 규칙 하나를 적용하는 읽기 전용 작업; medium; 모호함은 exception으로 반환 |
 
 Task-relevant tool만 노출하고 독립 call을 병렬화한다. Worker report: `status`, `files_or_items_touched`, `evidence`, `verification`, `risks_or_escalations`. 공식 근거: OpenAI [model](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-5.6), [migration](https://developers.openai.com/api/docs/guides/upgrading-to-gpt-5p6-sol), [prompting](https://developers.openai.com/api/docs/guides/prompt-guidance-gpt-5p6), [Codex models](https://learn.chatgpt.com/docs/models); Anthropic [subagents](https://code.claude.com/docs/en/sub-agents), [model effort](https://code.claude.com/docs/en/model-config).

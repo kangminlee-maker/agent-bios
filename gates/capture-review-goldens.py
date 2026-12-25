@@ -58,14 +58,14 @@ COMPOSABLE_PRESET = "golden-composable"
 # scenario names one path through the schema. `outcome` is asserted by a control, so a
 # branch that silently stops failing is caught rather than re-baselined.
 #
-# Grade scenarios pin host=claude, whose main seat here is helm = claude-opus-5-5/high;
+# Grade scenarios pin host=claude, whose main seat here is helm = claude-opus-5-6/high;
 # stating the grade only makes sense against a known main.
 #
 # Those literals MEAN "the main's own seat", so a rebind changes what they test without
 # changing a character: `grade-same-seat` quietly becomes a model-difference case and the
 # golden re-baselines around it. The assertion below turns that into a loud failure naming
 # this file. It is a stopgap for the copy, not a replacement for removing it.
-_HELM_SEAT = ("claude-opus-5-5", "high")
+_HELM_SEAT = ("claude-opus-5-6", "high")
 
 
 def _assert_helm_seat() -> None:
@@ -269,11 +269,11 @@ tier = "frontier"
 [presets.PRESET.review]
 hosts = {}
 """},
-    # -- grades, claude only (main seat = helm = claude-opus-5-5/high) -------
+    # -- grades, claude only (main seat = helm = claude-opus-5-6/high) -------
     {"id": "grade-same-seat", "outcome": "ok", "hosts": ("claude",), "review": """
 [presets.PRESET.review.base]
 provider = "anthropic"
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
 effort = "high"
 """},
     {"id": "grade-model-difference", "outcome": "ok", "hosts": ("claude",), "review": """
@@ -285,20 +285,20 @@ effort = "high"
     {"id": "grade-higher-effort", "outcome": "ok", "hosts": ("claude",), "review": """
 [presets.PRESET.review.base]
 provider = "anthropic"
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
 effort = "max"
 """},
     # Different is not better: a lower effort must earn no credit and land on the floor.
     {"id": "grade-lower-effort", "outcome": "ok", "hosts": ("claude",), "review": """
 [presets.PRESET.review.base]
 provider = "anthropic"
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
 effort = "medium"
 """},
     {"id": "advisory-service-tier", "outcome": "ok", "hosts": ("claude",), "review": """
 [presets.PRESET.review.base]
 provider = "anthropic"
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
 effort = "high"
 service_tier = "fast"
 """},

@@ -41,7 +41,7 @@
           "allowance_tokens": 4053,
           "measured": true,
           "measured_version": "2.1.346",
-          "basis": "2026-12-14, claude 2.1.346, checkout c1a41e92 with the updated trace readers. Maximum measured main-request input including the calibration packet, schema and cache tokens across accepted live structured calls through dispatch (claude-sonnet-5-5/high 3980, claude-opus-5-5/high 4053, claude-sonnet-5-5/high 3983)."
+          "basis": "2026-12-14, claude 2.1.346, checkout c1a41e92 with the updated trace readers. Maximum measured main-request input including the calibration packet, schema and cache tokens across accepted live structured calls through dispatch (claude-sonnet-5-5/high 3980, claude-opus-5-5/high 4053, claude-sonnet-5-5/high 3983). The seats moved to claude-sonnet-5-6 and claude-opus-5-6 on 2026-12-24; the allowance has not been re-measured on either."
         }
       }
     },
@@ -100,6 +100,16 @@
   },
   "seat_capacity": {
     "$comment": "The seat's context window, as the host states it: host-reported where the host reports one, else the host's own model catalogue at the pinned version, the basis saying which. A view-window call on a seat with no entry here is refused (CAPACITY_UNDECLARED): check (d) is about the context, and an invented capacity is a check about nothing. Every seat seat_tiers resolves to has an entry (gate.seats_problems, CAPACITY_UNDECLARED).",
+    "claude:claude-sonnet-5-6/high": {
+      "context_capacity": 1000000,
+      "host_version": "2.1.346",
+      "basis": "Claude Code 2.1.346 reported modelUsage.contextWindow of 1,000,000 tokens in a live print-mode call to this model at high effort on 2026-12-24, outside Distill's dispatch."
+    },
+    "claude:claude-opus-5-6/high": {
+      "context_capacity": 1000000,
+      "host_version": "2.1.346",
+      "basis": "Claude Code 2.1.346 reported modelUsage.contextWindow of 1,000,000 tokens in a live print-mode call to this model at high effort on 2026-12-24, outside Distill's dispatch."
+    },
     "claude:claude-sonnet-5-5/high": {
       "context_capacity": 1000000,
       "host_version": "2.1.346",

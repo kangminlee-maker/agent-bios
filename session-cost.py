@@ -33,16 +33,19 @@ from datetime import datetime, timezone
 # hit is 0.025x base input, which is why it reads cheaper per cached token than Opus 5.5 on
 # a dearer model. The page prices Mythos 5.2 identically; no Mythos row past `claude-mythos-5`
 # is carried here, so a Mythos session reports unpriced rather than at a guessed rate.
+# The 5.6 rows were added 2026-12-24 from the same page, at the 5.5 rates.
 PRICES = {
     "claude-fable-5":  (10.0, 50.0, 1.00, 12.50, 20.0),
     "claude-fable-5-2": (8.0, 40.0, 0.20, 10.0, 16.0),
     "claude-fable-5-1": (10.0, 50.0, 0.25, 12.50, 20.0),
     "claude-mythos-5": (10.0, 50.0, 1.00, 12.50, 20.0),
+    "claude-opus-5-6": (4.0, 20.0, 0.20, 5.0, 8.0),
     "claude-opus-5-5": (4.0, 20.0, 0.20, 5.0, 8.0),
     "claude-opus-5":   (5.0, 25.0, 0.50, 6.25, 10.0),
     "claude-opus-4-8": (5.0, 25.0, 0.50, 6.25, 10.0),
     "claude-opus-4-7": (5.0, 25.0, 0.50, 6.25, 10.0),
     "claude-opus-4-6": (5.0, 25.0, 0.50, 6.25, 10.0),
+    "claude-sonnet-5-6": (2.0, 10.0, 0.10, 2.50, 4.0),
     "claude-sonnet-5-5": (2.0, 10.0, 0.10, 2.50, 4.0),
     "claude-sonnet-5": (2.0, 10.0, 0.20, 2.50, 4.0),
     "claude-sonnet-4-6": (3.0, 15.0, 0.30, 3.75, 6.0),

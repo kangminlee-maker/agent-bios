@@ -1,7 +1,7 @@
 {
   "name": "agent-bios",
-  "version": "0.21.3",
-  "releaseDate": "2026-12-14",
+  "version": "0.21.4",
+  "releaseDate": "2026-12-24",
   "description": "A thin, low-level instruction layer for LLM CLI agents: one set of principles and behavior whichever model you run. Stores private, editable instructions for explicitly activated sessions.",
   "bin": {
     "agent-bios": "install.sh"
