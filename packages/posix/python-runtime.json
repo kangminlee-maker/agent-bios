@@ -1,28 +1,28 @@
 {
-  "version": "3.14.10",
-  "build": "20261124",
+  "version": "3.14.11",
+  "build": "20261215",
   "flavor": "install_only_stripped",
-  "base_url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124",
+  "base_url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215",
   "assets": {
     "aarch64-apple-darwin": {
-      "name": "cpython-3.14.10+20261124-aarch64-apple-darwin-install_only_stripped.tar.gz",
-      "size": 26957069,
-      "sha256": "81fca81fcc8a715288fd12286b66bbdaaf4a0db6818bc91826ddbcffae2ac2cf"
+      "name": "cpython-3.14.11+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz",
+      "size": 24151264,
+      "sha256": "31560ea435133f1f81691492e56a84471e618ce242a835eb87e24c79c57c993c"
     },
     "x86_64-apple-darwin": {
-      "name": "cpython-3.14.10+20261124-x86_64-apple-darwin-install_only_stripped.tar.gz",
-      "size": 27077714,
-      "sha256": "8198777467d9d3900417dc1cfd9d512956deaebabe293d08aea5cfa5c70d6957"
+      "name": "cpython-3.14.11+20261215-x86_64-apple-darwin-install_only_stripped.tar.gz",
+      "size": 24054998,
+      "sha256": "9e108fdb39f20ebcd1e618c3ece8d34e9b98731429e5f81729c867e94604b191"
     },
     "x86_64-unknown-linux-gnu": {
-      "name": "cpython-3.14.10+20261124-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
-      "size": 36887544,
-      "sha256": "73ee0629c19e9f87077f318cd50d7e703137c274479ce8e8fd5723e75c86c9bc"
+      "name": "cpython-3.14.11+20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+      "size": 32766168,
+      "sha256": "af8720bd1e0d71d84f3da6cbf0d8ac93fc1bc381e868f173c880a3f134bd0b19"
     },
     "aarch64-unknown-linux-gnu": {
-      "name": "cpython-3.14.10+20261124-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz",
-      "size": 30790703,
-      "sha256": "2f5df923b202f9054b665c4b4c6ee3fc08bf1ec46cc640bb68ec52aecc658d30"
+      "name": "cpython-3.14.11+20261215-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz",
+      "size": 28284866,
+      "sha256": "0d5e1d3b73331d78d11d2d8653f20fb6efb1ac2fac62845cd7fdd87dc2da2758"
     }
   }
 }
