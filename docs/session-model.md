@@ -94,7 +94,9 @@ requires the requested session ID and working directory in the same record. Othe
 directory targets, linked project folders and linked logs supply no evidence. An
 unverified activation stays pending and the next session can start. When Claude exits
 and no transcript entry exists for the requested session, the launcher closes that
-activation, so a session opened and closed untouched leaves nothing behind.
+activation, so a session opened and closed untouched leaves nothing behind. The activation
+stays pending where the configuration folder is reached through a link that led elsewhere
+when the session started, and where the activation cannot be removed.
 
 Real-host probes cover Codex and Claude first-turn delivery,
 including instructions propagation to a launcher-generated Claude workhorse. Claude
