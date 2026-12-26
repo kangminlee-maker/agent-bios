@@ -900,7 +900,12 @@ def claude_evidence(record, env):
 def _claude_transcript_may_exist(record, env):
     """Whether any entry is named for the requested session, including one claude_evidence refuses."""
     cwd = pathlib.Path(recorded_cwd(record))
-    projects = native_home('claude', restore_environment(record, env), cwd) / 'projects'
+    home = native_home('claude', restore_environment(record, env), cwd)
+    if str(home) != record.get('config_home'):
+        # The configuration folder is reached through a link that led elsewhere when the
+        # session started, so a transcript may be in the folder this check does not see.
+        return True
+    projects = home / 'projects'
     try:
         entries = list(projects.iterdir())
     except FileNotFoundError:
@@ -926,7 +931,13 @@ def recover_activations(state_root, command=None, host=None, env=None):
     for path in sorted(intents.glob('*/journal.json')):
         if path.is_symlink() or path.parent.is_symlink():
             raise SessionError('symlink activation journal')
-        record = json.loads(path.read_text())
+        try:
+            text = path.read_text()
+        except FileNotFoundError:
+            # Another launcher closed this activation between the listing and this read:
+            # `launch` removes the activation of a Claude session that ended untouched.
+            continue
+        record = json.loads(text)
         if not isinstance(record, dict) or record.get('intent_id') != path.parent.name or not re.fullmatch('[0-9a-f]{32}', path.parent.name):
             raise SessionError('activation journal identity does not match its owned directory')
         if host is not None and record.get('host') != host:
@@ -1076,10 +1087,18 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
                     else:
                         # Claude writes no transcript for a session closed before its first
                         # turn, and nothing writes one after the host exits, so this
-                        # activation can never be resumed or recovered.
-                        shutil.rmtree(intents / record['intent_id'])
-                        print(f"agent-bios: Claude exited without creating session {requested_id}; "
-                              f"activation {record['intent_id']} closed.", file=sys.stderr)
+                        # activation can never be resumed or recovered. Removing it is
+                        # housekeeping: where that fails the activation stays as it was
+                        # before, and the host's own status is still what comes back.
+                        try:
+                            shutil.rmtree(intents / record['intent_id'])
+                        except OSError as exc:
+                            print(f"agent-bios: Claude exited without creating session {requested_id}; "
+                                  f"activation {record['intent_id']} could not be removed and "
+                                  f"stays pending: {exc}", file=sys.stderr)
+                        else:
+                            print(f"agent-bios: Claude exited without creating session {requested_id}; "
+                                  f"activation {record['intent_id']} closed.", file=sys.stderr)
                 return child.returncode
             time.sleep(0.15)
     finally:

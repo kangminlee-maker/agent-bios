@@ -454,3 +454,33 @@ Alternatives:
 - Read the active package's `package.json`. This also starts the daily registry lookup for every private
   installation, which is the owner's call.
 - Show the version only, and leave the lookup to an explicit `agent-bios update --check`.
+
+## F-62 — a Claude session started in the background is not tied to the instructions its launch chose
+
+`launch` in `compose/instructions_session.py` starts Claude with `--session-id <id>` ahead of the
+forwarded arguments, waits for that process, and pins the activation once a transcript for that id
+appears. With `--bg` (`--background`) among the forwarded arguments, Claude Code 2.1.358 returns in
+about a second with exit 0, prints "--bg manages the session id; ignoring --session-id", and runs the
+session under an id of its own. No transcript ever carries the requested id, so the launch removes the
+activation and prints that Claude exited without creating a session, while that session runs with the
+instructions the launch composed. Nothing pins it: `launch` reads the pin of a session it is asked to
+resume, so a later `--resume` of the background session through the launcher is refused, and the
+snapshot it runs from is retained for no session. Before the removal was added the activation stayed
+pending on every later launch instead, with the same missing pin.
+
+Run once on macOS, hooks and tool servers off; the background session was stopped and removed
+afterwards. Not run: `--tmux`, a session dispatched from `claude agents`, and a foreground session
+moved to the background before its first turn, whose transcript could appear after the launch has
+closed the activation. The number is out of sequence because F-51 to F-61 are taken on a branch
+under review.
+
+Alternatives:
+
+1. **Refuse the option.** `launch` stops when `--bg` or `--background` is among the forwarded Claude
+   arguments and says a background session cannot be tied to the chosen instructions. Risk: a list of
+   host options the launcher has to keep current.
+2. **Pin the id the host reports.** Read the short id Claude prints, resolve the full one through
+   `claude agents --json`, and pin that session. Risk: two host output formats become a contract.
+3. **Keep the activation and recover by transcript.** Leave the activation pending when the host
+   returned at once, and let recovery match a transcript by working directory and start time. Risk:
+   the match is a judgement, and F-18's orphan case widens.
