@@ -102,7 +102,7 @@ private instructions. Capture preserves the user's global instruction files and 
 running session's snapshot. Upload runs after local storage when transport is configured.
 The private root is `$AGENT_BIOS_INSTRUCTIONS_DIR`, defaulting to
 `~/.config/agent-bios/corpus`; native host-home settings do not relocate it.
-`--config-dir` is restricted to explicit legacy mode. Use `--no-upload` for
+Use `--no-upload` for
 local-only capture or `--dry-run` to validate without writes or uploads.
 
 **Never** hand-author `learning_id` / `created` / `schema_version`, and never

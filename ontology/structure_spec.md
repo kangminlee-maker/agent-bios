@@ -122,9 +122,8 @@ prior version exists. — **unguarded**.
 computed from the thing it advertises, never copied.
 *Breaks:* the copy goes stale on the first rename and advertises a name that
 selects something else.
-*Verification:* the `--with help matches the capability table` assertion does exactly this for `--with`, comparing the
-help text against `capability_table`. The subcommand advertisement and private,
-early, and compatibility dispatch sites must also agree; enumerate those sites
+*Verification:* `ontology/check-ontology.py` compares the subcommand advertisement
+with the private, early, and `case` dispatch sites; enumerate those sites
 from `install.sh` rather than maintaining line-number copies.
 — **partially gated**.
 

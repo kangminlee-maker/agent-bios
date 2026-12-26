@@ -59,7 +59,7 @@ These are the seed's real boundary, named rather than left absent. Each is a que
 the ontology *should* answer and currently cannot.
 
 - **CQ-D-01** (dynamic / context) — Under which condition does install take a different path, and what changes about what verify may assert?
-  *Gap:* Private setup, machine install and explicit legacy routes are named, but their input-mode preconditions and verification outcomes are not represented as traversable branch predicates
+  *Gap:* Private setup and machine install routes are named, but their input-mode preconditions and verification outcomes are not represented as traversable branch predicates
 - **CQ-D-02** (dynamic / context) — Which UI/runtime failures block the selected route, and which retained compatibility paths may degrade?
   *Gap:* Code and tests anchor the bundled and compatibility outcomes; the graph does not enumerate their failure/recovery transitions
 - **CQ-E-01** (dynamic / external) — Which external systems does the service depend on, and at which boundary does its authority stop?

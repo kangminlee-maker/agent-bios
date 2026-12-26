@@ -286,9 +286,10 @@ def _remove_spans(body: str) -> tuple[str | None, list[str]]:
 def _strip_codex_config_additions(body: str) -> tuple[str | None, bool]:
     """Remove only the exact legacy config block and tagged feature line."""
     begin, end, tag = "# >>> agent-bios additions >>>", "# <<< agent-bios additions <<<", "# agent-bios"
-    starts = body.count(begin)
-    ends = body.count(end)
-    if starts != ends or starts > 1:
+    marks = [line.strip() for line in body.splitlines() if begin in line or end in line]
+    # Whole marker lines, one pair, in order. A marker the user edited would otherwise start a block that
+    # nothing closes, and everything after it is theirs.
+    if marks not in ([], [begin, end]):
         return None, False
     skipping = False
     changed = False
@@ -1476,10 +1477,16 @@ class InstructionsInstaller:
         native = (
             ("wrappers/codex-run.sh", self.codex_root / "bin" / "codex-run"),
             ("wrappers/codex-helm.sh", self.codex_root / "bin" / "codex-helm"),
+            ("wrappers/codex_frame_filter.py", self.codex_root / "bin" / "codex_frame_filter.py"),
+            ("wrappers/codex_protocol.py", self.codex_root / "bin" / "codex_protocol.py"),
             ("wrappers/claude-run.sh", self.claude_root / "bin" / "claude-run"),
+            ("wrappers/claude_hermetic_evidence.py", self.claude_root / "bin" / "claude_hermetic_evidence.py"),
+            ("wrappers/jsonl_lines.py", self.claude_root / "bin" / "jsonl_lines.py"),
             ("launch/agent-launch.py", self.bin_root / ("agent-launch.cmd" if WINDOWS else "agent-launch")),
             ("launch/agent-launch.toml", self.launch_root / "profiles.toml"),
             ("launch/agent-launch.zsh", self.launch_root / "shell.zsh"),
+            ("launch/claude_subcommands.py", self.launch_root / "claude_subcommands.py"),
+            ("compose/host_platform.py", self.launch_root / "host_platform.py"),
         )
         owned.update(destination for source, destination in native if source_file(source) is not None)
         i18n = source_root / "launch" / "i18n"
@@ -1526,6 +1533,7 @@ class InstructionsInstaller:
         """The pinned release plus bounded native edits define replay authority."""
         return self._legacy_manifest_destinations(release) | {
             self.state_root / "manifest.txt",
+            self.state_root / "selection.json",
             self.claude_root / "CLAUDE.md",
             self.claude_root / "personal" / "learnings.md",
             self.claude_root / "settings.json",
@@ -1741,11 +1749,31 @@ class InstructionsInstaller:
                 if not projection.is_symlink() and read(projection) is not None:
                     deletes.append(projection)
         remove_hooks = self._legacy_hook_registration_needed(needs_action, read)
+        # What the global installer was told to install. Without it the private install that follows would
+        # take the default, every domain, and widen what the user chose.
+        selection_file = self.state_root / "selection.json"
+        chosen: list[str] | None = None
+        if not selection_file.is_symlink() and read(selection_file) is not None:
+            deletes.append(selection_file)
+            if self._old_record() is None:
+                try:
+                    saved = json.loads(read(selection_file) or b"")["domains"]
+                    known = set(_read_json(self.repo / "compose" / "domains.json").get("domains") or {})
+                    if not isinstance(saved, list) or not all(isinstance(name, str) for name in saved):
+                        raise ValueError("domains is not a list of names")
+                    if set(saved) - known:
+                        raise ValueError(f"unknown domains {', '.join(sorted(set(saved) - known))}")
+                    chosen = sorted(set(saved))
+                except (ValueError, KeyError, TypeError) as exc:
+                    needs_action.append(f"cannot read the saved domain selection {selection_file}: {exc}; "
+                                        "delete it to install every domain")
         if not needs_action:
             for path in deletes:
                 read(path)
         plan = {"schema_version": SCHEMA_VERSION, "writes": writes, "deletes": sorted({str(p) for p in deletes}),
                 "events": events, "remove_hook_registrations": remove_hooks, "needs_action": needs_action}
+        if chosen is not None:
+            plan["selection"] = chosen
         return plan, inputs
 
     def _backup(self, root: Path, path: Path) -> Path:
@@ -1757,7 +1785,7 @@ class InstructionsInstaller:
         if not path.is_absolute() or ".." in path.parts:
             raise InstallError(f"unsafe migration target: {path}")
         roots = (self.claude_root, self.codex_root, self.launch_root, self.bin_root)
-        if path in {self.state_root / name for name in ("manifest.txt", "version.json")}:
+        if path in {self.state_root / name for name in ("manifest.txt", "version.json", "selection.json")}:
             root = self.state_root
         elif path in {self.zdotdir / name for name in (".zshrc", ".zshenv", ".zprofile")}:
             root = self.zdotdir
@@ -1969,7 +1997,8 @@ class InstructionsInstaller:
                         # A lost parent receipt must not publish a second installation.
                         installer.verify()
                     else:
-                        installer.install()
+                        chosen = plan.get("selection")
+                        installer.install(None if chosen is None else ",".join(chosen) or "none")
                     data["phase"] = "verify"
                     self._journal_write(journal, data)
                 self._verify_migration_native_state(release, data, child_required=True)
@@ -2085,7 +2114,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command in {"install", "onboard"}:
             if args.with_capabilities:
-                raise InstallError("use --interactive to select dependency installation; --with is legacy-only")
+                raise InstallError("--with is not an option here; use --interactive to select dependency installation")
             interactive = not args.non_interactive
             if args.select and args.instructions != "selected":
                 raise InstallError("--select requires --instructions selected")

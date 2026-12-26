@@ -25,7 +25,7 @@ cd "$REPO"
 if [ "${1:-}" = "--self-test" ]; then
   [ $# -eq 1 ] || { echo "check-package: --self-test takes no arguments" >&2; exit 2; }
   T=$(mktemp -d "${TMPDIR:-/tmp}/pkg-selftest-XXXXXX") || exit 1
-  trap 'rm -rf "$T"' EXIT
+  trap 'wait; rm -rf "$T"' EXIT   # a stop midway leaves cases running in $T
   # Copied in python rather than through `git ls-files | rsync`: a pipeline hides
   # the exit status of every stage but the last, so a git that listed nothing
   # would have produced an empty copy and blamed the positive control. This also
@@ -48,9 +48,29 @@ if not gate.is_file():
     sys.exit(f"check-package --self-test: {gate} is missing from the copy")
 print(f"check-package --self-test: {len(rels)} tracked files copied per case")
 PY
-  bad=0 ran=0 W="$T/w"
-
-  fresh() { rm -rf "$W"; cp -R "$T/pristine" "$W"; }
+  bad=0 ran=0 n=0 JOBS="${AGENT_BIOS_PACKAGE_CASE_JOBS:-6}"
+  [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "check-package --self-test: AGENT_BIOS_PACKAGE_CASE_JOBS must be a positive integer, not $JOBS" >&2; exit 2; }
+  mkdir "$T/r"
+  # Each case plants its mutation in a copy of its own, so the gates of several cases run at once and
+  # none sees another's. The next few copies are made ahead. `cp -c` clones on APFS; elsewhere, copy.
+  copy_tree() { cp -cR "$T/pristine" "$1" 2>/dev/null || { rm -rf "$1"; cp -R "$T/pristine" "$1"; }; }
+  copy_ahead() { [ -n "${copied[$1]:-}" ] || { copy_tree "$T/w.$1" & copied[$1]=$!; }; }
+  copied=()
+  fresh() {
+    local k
+    n=$((n + 1)); W="$T/w.$n"
+    for k in 0 1 2 3; do copy_ahead $((n + k)); done
+    wait "${copied[$n]}" || { echo "check-package --self-test: could not copy the tree for case $n" >&2; exit 1; }
+  }
+  # Runs the current case's gate in the background, at most JOBS at a time.
+  start() {
+    local dir="$W" id="$n"
+    printf '%s\0%s\0%s\0' "$1" "$2" "${3:-}" >"$T/r/$id.case"
+    while [ "$(ls "$T/r" | grep -c '\.run$')" -ge "$JOBS" ]; do sleep 0.05; done
+    : >"$T/r/$id.run"
+    ( set +e; "$dir/gates/check-package.sh" >"$T/r/$id.out" 2>&1; echo $? >"$T/r/$id.rc"
+      rm -rf "$dir"; rm -f "$T/r/$id.run" ) &
+  }
   # Edit a file in the copy by literal substring, failing loudly when the target
   # text is gone: a mutation that silently applies to nothing plants no violation
   # and the case then "passes" over an unmutated tree.
@@ -90,44 +110,35 @@ p.write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
 PY
   }
 
-  case_ok() {   # name: the planted text is no violation, so the gate still passes
-    local name="$1" out rc
-    ran=$((ran + 1))
-    set +e; out=$("$W/gates/check-package.sh" 2>&1); rc=$?; set -e
-    if [ "$rc" -ne 0 ]; then
-      echo "check-package --self-test: FAIL: $name — the gate failed on text that is no violation" >&2
-      printf '%s\n' "$out" | sed 's/^/    got: /' >&2
-      bad=1
-    fi
-  }
-  case_is() {   # name, expected substring in the failure output
-    local name="$1" want="$2" out rc
-    ran=$((ran + 1))
-    set +e; out=$("$W/gates/check-package.sh" 2>&1); rc=$?; set -e
-    if [ "$rc" -eq 0 ]; then
-      echo "check-package --self-test: FAIL: $name — the planted violation passed" >&2
-      bad=1
-    # a here-string, not a pipe: under pipefail a match that stops grep early SIGPIPEs the
-    # printf of a long failure report, and the planted case would read as "not by name"
-    elif ! grep -qF -- "$want" <<<"$out"; then
-      echo "check-package --self-test: FAIL: $name — failed, but not by name" >&2
-      echo "    wanted: $want" >&2
-      printf '%s\n' "$out" | sed 's/^/    got: /' >&2
-      bad=1
-    fi
+  case_ok() { start ok "$1"; }        # the planted text is no violation, so the gate still passes
+  case_is() { start is "$1" "$2"; }   # name, expected substring in the failure output
+
+  # Judged after every case ran, in the order written.
+  judge() {
+    local id kind name want out rc
+    wait
+    for ((id = 1; id <= n; id++)); do
+      ran=$((ran + 1))
+      { IFS= read -r -d '' kind; IFS= read -r -d '' name; IFS= read -r -d '' want; } <"$T/r/$id.case"
+      rc="$(cat "$T/r/$id.rc" 2>/dev/null)" || rc=""
+      out="$(cat "$T/r/$id.out" 2>/dev/null)" || out=""
+      if [ -z "$rc" ]; then
+        echo "check-package --self-test: FAIL: $name — its gate never reported an exit status" >&2; bad=1
+      elif [ "$kind" = ok ] && [ "$rc" -ne 0 ]; then
+        echo "check-package --self-test: FAIL: $name — the gate failed on text that is no violation" >&2
+        printf '%s\n' "$out" | sed 's/^/    got: /' >&2; bad=1
+      elif [ "$kind" = is ] && [ "$rc" -eq 0 ]; then
+        echo "check-package --self-test: FAIL: $name — the planted violation passed" >&2; bad=1
+      elif [ "$kind" = is ] && ! grep -qF -- "$want" <<<"$out"; then
+        echo "check-package --self-test: FAIL: $name — failed, but not by name" >&2
+        echo "    wanted: $want" >&2
+        printf '%s\n' "$out" | sed 's/^/    got: /' >&2; bad=1
+      fi
+    done
   }
 
-  # Positive control first. Every case below reads "the gate went from clean to
-  # failing BECAUSE of this mutation" — which is only true if the copy was clean.
   fresh
-  set +e; out=$("$W/gates/check-package.sh" 2>&1); rc=$?; set -e
-  ran=$((ran + 1))
-  if [ "$rc" -ne 0 ]; then
-    echo "check-package --self-test: FAIL: the unmutated copy does not pass, so no" >&2
-    echo "    case below can attribute its failure to the planted violation" >&2
-    printf '%s\n' "$out" | sed 's/^/    /' >&2
-    bad=1
-  fi
+  case_ok "the unmutated copy, without which no case below can attribute its failure"
 
   fresh; pkg add 'claude/**'
   case_is "a glob in files[] is refused rather than guessed at" "contains glob pattern"
@@ -191,20 +202,27 @@ PY
   # a shipped module loaded by path, which no import statement names
   fresh; dropline package.json '"wrappers/jsonl_lines.py"'
   case_is "a module loaded by path that files[] does not ship" "wrappers/jsonl_lines.py"
-  # Each by-path discovery finds its load alone: the installer's reference and every other
-  # loader of the module are taken away, so only that one mechanism can name it.
+  # Each by-path discovery finds its load alone: every other loader of
+  # the module is taken away, so only that one mechanism can name it.
   fresh; dropline package.json '"wrappers/jsonl_lines.py"'
-  dropline install.sh 'wrappers/jsonl_lines.py'
   sub wrappers/claude_hermetic_evidence.py '.parent / "jsonl_lines.py"' '.parent / "jsonl_lines_gone.py"'
-  sub learn/migrate-learnings.py '"wrappers" / "jsonl_lines.py"' '"wrappers" / "jsonl_lines_gone.py"'
+  sub session-distill/runlib/records.py '"wrappers" / "jsonl_lines.py"' '"wrappers" / "jsonl_lines_gone.py"'
   case_is "a module loaded by a path chain that files[] does not ship" \
           "wrappers/jsonl_lines.py   (referenced by compose/host_platform.py)"
   fresh; dropline package.json '"wrappers/jsonl_lines.py"'
-  dropline install.sh 'wrappers/jsonl_lines.py'
   sub compose/host_platform.py '"wrappers" / "jsonl_lines.py"' '"wrappers" / "jsonl_lines_gone.py"'
-  sub learn/migrate-learnings.py '"wrappers" / "jsonl_lines.py"' '"wrappers" / "jsonl_lines_gone.py"'
+  sub session-distill/runlib/records.py '"wrappers" / "jsonl_lines.py"' '"wrappers" / "jsonl_lines_gone.py"'
   case_is "a module loaded from beside its loader that files[] does not ship" \
           "wrappers/jsonl_lines.py   (referenced by wrappers/claude_hermetic_evidence.py)"
+  # what code reads that is no module: a data file, a shell script, a directory of templates
+  fresh; dropline package.json '"claude/settings.template.json"'
+  case_is "a data file the catalog reads that files[] does not ship" "claude/settings.template.json   (referenced by"
+  fresh; dropline package.json '"launch/agent-launch.zsh"'
+  case_is "the shell script the connection installs that files[] does not ship" "launch/agent-launch.zsh   (referenced by"
+  fresh; dropline package.json '"codex/agents/"'
+  case_is "a template directory migration reads that files[] does not ship" "codex/agents   (referenced by"
+  fresh; dropline package.json '"wrappers/codex-run.sh"'
+  case_is "a review wrapper the launcher runs that files[] does not ship" "wrappers/codex-run.sh   (referenced by"
   # one constant root-relative path, `release / "compose/app_desktop/server.py"`, is a load too;
   # nothing else references the Desktop server, so only that recognition can name it
   fresh; dropline package.json '"compose/app_desktop/"'
@@ -222,15 +240,7 @@ EOF_PROBE
   case_ok "a path shown in a comment or a docstring is no runtime reference"
 
   fresh; printf '\ncat "$REPO/decisions/record-decision.py" >/dev/null\n' >> "$W/install.sh"
-  case_is "an unguarded runtime reference to an author-side path" "no proven guard"
-
-  fresh; sub install.sh '[ -x "$REPO/gates/check-package.sh" ]' \
-                        '[ -f "$REPO/gates/check-package.sh" ]'
-  case_is "a declared guard that was removed" "declared guard"
-
-  fresh; dropline install.sh 'gates/check-parity.sh'
-  case_is "a RUNTIME_GUARDED entry nothing references any more" \
-          "nothing references at runtime"
+  case_is "a runtime reference to an author-side path" "author-side, so no packaged user has it"
 
   fresh; sub package.json '"provenance.json"' '"zz-provenance-unshipped-probe"'
   case_is "provenance dropped from files[] ships an unbound tarball" \
@@ -719,6 +729,8 @@ PY
   case_is "a module outside the driver's start reads a withheld table at import" \
           "runlib.measures: FileNotFoundError"
 
+  judge
+  [ "$ran" -gt 0 ] || { echo "check-package --self-test: judged no case" >&2; bad=1; }
   if [ "$bad" -ne 0 ]; then
     echo "check-package --self-test: FAILED" >&2
     exit 1
@@ -751,7 +763,7 @@ POSITIVE = [entry for entry in files if not (isinstance(entry, str) and entry.st
 # entry carries its reason, and each must hold at least one file — a declared
 # directory with nothing in it would pass its half of the rule over nothing.
 AUTHOR_SIDE_DIRS = {
-    "gates/": "author-side verification; install.sh guards each call with [ -x ] or [ -d ko ]",
+    "gates/": "author-side verification; nothing shipped calls it",
     "decisions/": "this repo's own decision record — it is about developing agent-bios, "
                   "not something its users install",
     "design/": "dated design records and per-initiative SSOTs; history, not runtime",
@@ -898,6 +910,11 @@ def rel_key(raw):
     return posixpath.normpath(raw.rstrip("/"))
 
 
+def author_side(rel):
+    return (rel in AUTHOR_SIDE_FILES
+            or any(rel == d.rstrip("/") or rel.startswith(d) for d in AUTHOR_SIDE_DIRS))
+
+
 found = {}
 for src in SOURCES:
     text = (REPO / src).read_text(encoding="utf-8")
@@ -952,7 +969,7 @@ def path_loads(text):
                and isinstance(base.right, ast.Constant) and isinstance(base.right.value, str)):
             segments.insert(0, base.right.value)
             base = base.left
-        if not segments or not segments[-1].endswith(".py"):
+        if not segments:
             continue
         if len(segments) > 1 or "/" in segments[0]:  # also one constant root-relative path: release / "a/b.py"
             chains.append("/".join(segments))
@@ -961,8 +978,15 @@ def path_loads(text):
     return chains, siblings
 
 
-TOP = {p.name for p in REPO.iterdir() if p.is_dir()}
-queue = [s for s in SOURCES if s.endswith(".py")] + [r for r in found if r.endswith(".py")]
+# A clone has a .git directory, a worktree a file and the hook's snapshot neither; it is no payload in any.
+TOP = {p.name for p in REPO.iterdir() if p.is_dir() and p.name != ".git"}
+# The walk starts at every python file files[] names or holds, not only at what install.sh reaches: the
+# launcher, the wrappers and the driver are entered on routes no `$REPO/` reference in it spells.
+SHIPPED_PY = sorted({str(p.relative_to(REPO)) for entry in POSITIVE for p in
+                     ([REPO / entry] if (REPO / entry).is_file() else (REPO / entry).rglob("*.py"))
+                     if p.suffix == ".py" and "__pycache__" not in p.parts})
+leg("python the load walk starts from", SHIPPED_PY)
+queue = [s for s in SOURCES if s.endswith(".py")] + [r for r in found if r.endswith(".py")] + SHIPPED_PY
 seen = set()
 while queue:
     rel = queue.pop()
@@ -970,12 +994,16 @@ while queue:
         continue
     seen.add(rel)
     chains, siblings = path_loads((REPO / rel).read_text(encoding="utf-8")) if rel.endswith(".py") else ([], [])
+    # Code reads data and scripts by the same chains it loads modules by, a directory included. One of
+    # those that is author-side is a read the code makes only when the file is there (the curation ledger);
+    # an author-side MODULE is never one.
     named = [rel_key(c) for c in chains if c.split("/", 1)[0] in TOP] + \
             [rel_key(posixpath.join(posixpath.dirname(rel), s)) for s in siblings]
     for path in named:
-        if (REPO / path).is_file():
+        if (REPO / path).exists() and "__pycache__" not in path and (path.endswith(".py") or not author_side(path)):
             found.setdefault(path, set()).add(rel)
-            queue.append(path)
+            if path.endswith(".py"):
+                queue.append(path)
     for m in IMPORT.finditer((REPO / rel).read_text(encoding="utf-8")):
         mod = m.group(1) or m.group(2)
         for d in MODULE_DIRS:
@@ -1022,11 +1050,6 @@ def shipped(rel):
         if rel == e or rel.startswith(e + "/"):
             return True
     return False
-
-def author_side(rel):
-    return (rel in AUTHOR_SIDE_FILES
-            or any(rel == d.rstrip("/") or rel.startswith(d) for d in AUTHOR_SIDE_DIRS))
-
 
 # Whether a reference points INTO this repository is decided by its first segment,
 # not by whether the target happens to exist. Deciding it by existence meant a
@@ -1081,42 +1104,36 @@ if ARGS and ARGS[0] == "--explain":
               f"else declare its directory in AUTHOR_SIDE_DIRS")
     sys.exit(0)
 
-# An author-side path the installer really does reach at runtime, each with the
-# literal guard that makes its absence degrade instead of crash. The runtime leg
-# used to skip EVERY author-side path on the strength of a directory's stated
-# reason, so adding an unguarded `cat "$REPO/decisions/record-decision.py"` to
-# install.sh left the gate green while the packaged install would die there —
-# reproduced. Blanket exemption is now enumeration: a new reference must be
-# declared here, and the guard text must still be present in the referring file,
-# so deleting the guard fails even though the reference is unchanged.
-#
-# Known bound, stated rather than papered over: the guard is looked for in the
-# referring FILE, not around each reference, so adding a SECOND unguarded call to
-# an already-guarded path keeps the text present and passes. Proving that every
-# reference sits inside its guard is not decidable from a substring, and this repo
-# blocks only on decidable violations — so what is enforced is "a new author-side
-# path cannot be reached without a declaration", which is the case that recurs.
-RUNTIME_GUARDED = {
-    "gates/check-package.sh": '[ -x "$REPO/gates/check-package.sh" ]',
-    "gates/check-parity.sh": '[ -x "$REPO/gates/check-parity.sh" ]',
+# No author-side path may be reached at runtime: a packaged user has none of them, so the reference dies
+# there while every run from a clone passes.
+# A shipped file may still NAME an author-side module it never loads for a user; each such pair is excused
+# by name, here and in the author-side import scan below, and an unused excuse fails there.
+AUTHOR_IMPORT_EXEMPT = {
+    ("session-distill/runlib/dispatch.py", "benchmarks/tier/live.py"):
+        "named in OUT_OF_SCOPE as a path the driver's closure may NOT import, and in a self_test "
+        "assertion about that rule; the tier experiments are not loaded, they are forbidden",
+    ("session-distill/runlib/gate.py", "benchmarks/absence.py"):
+        "read as SOURCE in its self-test (ast, one function lifted out) rather than imported, "
+        "because importing it would pull in a host dispatcher; that leg is one of the module "
+        "suites a packaged user cannot run, and the driver's own `--self-test` does not run it",
+    ("session-distill/runlib/dispatch.py", "session-distill/census.py"):
+        "a self_test plant's subject: a SCRIPT_RUNS row naming a real file the site does not run, "
+        "which is how the stale-declaration refusal is stated. The v1 window census is not loaded "
+        "by anything shipped; after the WP-22 cutover it is not even declared",
+    ("session-distill/runlib/dispatch.py", "session-distill/migrate-ledger.py"):
+        "a PROGRAMS declaration row: the author-side migrator runs git. It is declared because the "
+        "closure inventory judges declared scripts, not because shipped code loads it",
 }
 
 missing, unguarded = [], []
 leg("runtime paths", found)
-leg("guarded author-side refs", RUNTIME_GUARDED)
 for rel in sorted(found):
     if rel in EXEMPT:
         continue
     if author_side(rel):
-        guard = RUNTIME_GUARDED.get(rel)
-        if guard is None:
-            unguarded.append((rel, sorted(found[rel]),
-                              "not declared in RUNTIME_GUARDED"))
-        else:
-            lost = [s for s in sorted(found[rel])
-                    if guard not in (REPO / s).read_text(encoding="utf-8")]
-            if lost:
-                unguarded.append((rel, lost, f"declared guard {guard!r} is gone"))
+        srcs = sorted(src for src in found[rel] if (src, rel) not in AUTHOR_IMPORT_EXEMPT)
+        if srcs:
+            unguarded.append((rel, srcs, "author-side, so no packaged user has it"))
         continue
     # A `$REPO/...` reference names a repo file by construction, so one that does
     # not exist is a typo, not "a path built at runtime". Skipping it excused
@@ -1127,14 +1144,8 @@ for rel in sorted(found):
     if not (REPO / rel).exists():
         unguarded.append((rel, sorted(found[rel]), "no such path in this repo"))
         continue
-    if not shipped(rel):
+    if not shipped(rel) and not ((REPO / rel).is_dir() and any(rel_key(e).startswith(rel + "/") for e in POSITIVE)):
         missing.append((rel, sorted(found[rel])))
-
-stale_guards = sorted(set(RUNTIME_GUARDED) - set(found))
-if stale_guards:
-    sys.exit(f"check-package: FAILED — RUNTIME_GUARDED declares path(s) nothing "
-             f"references at runtime: {', '.join(stale_guards)}; a stale declaration "
-             f"silently exempts nothing and hides the next real one")
 
 # Third direction: SHIPPED PROSE that sends the reader to an unshipped path. The
 # instructions are loaded into an agent's context on a user's machine, so a guide naming
@@ -1168,7 +1179,7 @@ PREREQ = "Requires an agent-bios checkout"
 
 
 # The declaration has ONE reader, and it is the shipped one. `compose/assemble.py`
-# withholds an `audience: author` file from delivery; this gate only tolerates the
+# owns the `audience: author` reading; this gate tolerates the
 # references that withholding makes safe. Parsing the frontmatter a second time
 # here would let the two drift into exempting a file the assembler still installs
 # — the exact defect the pair was written to close. Author-side may import shipped
@@ -1315,23 +1326,7 @@ leg("shipped instructions docs", instructions_prose)
 # while a path assembled for a loader is. Asked of every shipped `.py`, self-test
 # bodies included: a scan that skipped them would exempt a whole class of sites
 # without naming one, and this repo's rule is that an exemption names its site and
-# carries its reason. The two references that are self-test-only are named below.
-AUTHOR_IMPORT_EXEMPT = {
-    ("session-distill/runlib/dispatch.py", "benchmarks/tier/live.py"):
-        "named in OUT_OF_SCOPE as a path the driver's closure may NOT import, and in a self_test "
-        "assertion about that rule; the tier experiments are not loaded, they are forbidden",
-    ("session-distill/runlib/gate.py", "benchmarks/absence.py"):
-        "read as SOURCE in its self-test (ast, one function lifted out) rather than imported, "
-        "because importing it would pull in a host dispatcher; that leg is one of the module "
-        "suites a packaged user cannot run, and the driver's own `--self-test` does not run it",
-    ("session-distill/runlib/dispatch.py", "session-distill/census.py"):
-        "a self_test plant's subject: a SCRIPT_RUNS row naming a real file the site does not run, "
-        "which is how the stale-declaration refusal is stated. The v1 window census is not loaded "
-        "by anything shipped; after the WP-22 cutover it is not even declared",
-    ("session-distill/runlib/dispatch.py", "session-distill/migrate-ledger.py"):
-        "a PROGRAMS declaration row: the author-side migrator runs git. It is declared because the "
-        "closure inventory judges declared scripts, not because shipped code loads it",
-}
+# carries its reason, in AUTHOR_IMPORT_EXEMPT above.
 shipped_python = sorted(
     rel for rel in (str(p.relative_to(REPO)) for p in REPO.rglob("*.py"))
     if shipped(rel) and not author_side(rel) and (REPO / rel).is_file())
@@ -1818,7 +1813,7 @@ if missing or leaked or prose_bad or unguarded or prov_bad or piped_grep or mkte
             print(f"  {rel}   (referenced by {', '.join(srcs)})")
     if unguarded:
         print(f"check-package: FAILED — {len(unguarded)} runtime reference(s) to an "
-              f"author-side path with no proven guard; npm omits these, so the "
+              f"author-side path, or to none; npm omits these, so the "
               f"packaged install dies where a clone succeeds:")
         for rel, srcs, why in unguarded:
             print(f"  {rel}   (referenced by {', '.join(srcs)}) — {why}")

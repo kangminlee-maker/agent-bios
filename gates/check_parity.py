@@ -43,7 +43,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import uuid
 import unicodedata
@@ -728,7 +727,7 @@ def codex_helm():
 
 @check
 def purpose_obligations():
-    """Three promoted purpose clauses that would otherwise be enforced by prose alone.
+    """Two promoted purpose clauses that would otherwise be enforced by prose alone.
 
     Each would hold only because nobody had edited the line that makes it true. They are one
     check because they share that shape: a stated guarantee with no assertion behind it.
@@ -760,111 +759,6 @@ def purpose_obligations():
         if pattern.strip("/").split("/")[0] == "ko":
             mark_fail(f"package.json files[] ships {pattern!r} — the Korean tree is reference "
                       f"only and must never enter the payload")
-
-    # PU-17 — the deployed state answers for itself. The version marker is what `status` reads
-    # when the deploying command is long gone, so it has to be written AND manifested (or
-    # uninstall would strand it) AND read back.
-    installer = pathlib.Path("install.sh").read_text()
-    if "$STATE_DIR/version.json" not in installer:
-        mark_fail("install.sh writes no version marker — `status` would have nothing to read")
-    if 'printf \'%s\\n\' "$STATE_DIR/version.json" >> "$MANIFEST"' not in installer:
-        mark_fail("the version marker is not manifested, so uninstall would leave it behind "
-                  "claiming a version that is no longer deployed")
-    if "deployed_version()" not in installer or "drift_state()" not in installer:
-        mark_fail("nothing reads the version marker back — a marker with no reader is inert")
-
-
-@check
-def uninstall_keeps_a_backup_it_could_not_stage():
-    """A copy that never reached the stage must not be deleted from the original.
-
-    Waiting for `tar` made the purge recoverable only for files the archive actually holds.
-    Every staging failure here is silent — a full temp filesystem, an unreadable source, a
-    destination that cannot be created — and the purge read the ORIGINAL list, so a file missing
-    from the archive was removed anyway. Per file, not all-or-nothing: one unreadable copy must
-    not keep the rest on disk.
-    """
-    with tempfile.TemporaryDirectory() as tmp:
-        root = pathlib.Path(tmp)
-        claude, archive = root / "claude", root / "archive"
-        state = root / ".local" / "share" / "agent-bios"
-        for d in (claude, archive, state):
-            d.mkdir(parents=True)
-        ok = claude / "settings.json.bak-20260101-000000"
-        bad = claude / "settings.json.bak-20260102-000000"
-        ok.write_text("this one stages fine")
-        bad.write_text("this one cannot be read")
-        bad.chmod(0o000)
-        try:
-            # If the setup did not actually make it unreadable — running as root does that —
-            # the control would pass while testing nothing, so it says so instead.
-            try:
-                bad.read_text()
-                mark_fail("could not make a source unreadable, so this control proved nothing "
-                          "about the staging-failure path")
-                return
-            except PermissionError:
-                pass
-            env = {**os.environ, "HOME": str(root), "CLAUDE_CONFIG_DIR": str(claude),
-                   "CODEX_HOME": str(root / "codex"), "AGENT_LAUNCH_VENV": str(root / "venv"),
-                   "AGENT_BIOS_UNINSTALL_ARCHIVE": str(archive)}
-            repo = pathlib.Path(__file__).resolve().parents[1]
-            result = subprocess.run(["bash", str(repo / "install.sh"), "uninstall"], env=env,
-                                    cwd=str(repo), capture_output=True, text=True,
-                                    stdin=subprocess.DEVNULL)
-            out = result.stdout + result.stderr
-            # Positive control: the purge has to have run, or "the unreadable one survived" is
-            # true for the wrong reason.
-            if ok.exists():
-                mark_fail("uninstall did not purge a backup it staged successfully, so this "
-                          "control cannot distinguish a careful purge from no purge at all")
-                return
-            if not bad.exists():
-                mark_fail("uninstall deleted a backup it could not stage — the archive does not "
-                          "contain it, so nothing can restore it")
-            if "could not stage" not in out:
-                mark_fail("the staging failure was not reported; the operator is told everything "
-                          "was archived while one file was left behind")
-        finally:
-            bad.chmod(0o644)
-
-
-@check
-def uninstall_without_a_manifest_spares_the_entry_files():
-    """With no manifest, uninstall must not delete the files it does not own.
-
-    That branch runs exactly when state is missing or agent-bios was never installed here, so
-    nothing says we wrote anything. It used to remove `CLAUDE.md` and `AGENTS.md` whole — and
-    since the modes converged those are the user's, the first seeded once and the second ours
-    only between the central markers. There is no backup on this path either: BACKUP_DIR is set
-    on the manifest branch alone, so the copy was gone with no way back.
-    """
-    with tempfile.TemporaryDirectory() as tmp:
-        root = pathlib.Path(tmp)
-        claude, codex = root / "claude", root / "codex"
-        for d in (claude, codex):
-            d.mkdir(parents=True)
-        mine_claude = "instructions only this user wrote"
-        mine_codex = "a codex rule only this user wrote"
-        (claude / "CLAUDE.md").write_text(f"# CLAUDE.md\n\n- {mine_claude}\n")
-        (codex / "AGENTS.md").write_text(f"# AGENTS.md\n\n- {mine_codex}\n")
-        # No state dir at all, which is what puts uninstall on the fallback branch.
-        env = {**os.environ, "HOME": str(root), "CLAUDE_CONFIG_DIR": str(claude),
-               "CODEX_HOME": str(codex), "AGENT_LAUNCH_VENV": str(root / "venv"),
-               "AGENT_BIOS_UNINSTALL_ARCHIVE": str(root)}
-        repo = pathlib.Path(__file__).resolve().parents[1]
-        result = subprocess.run(["bash", str(repo / "install.sh"), "uninstall"], env=env,
-                                cwd=str(repo), capture_output=True, text=True,
-                                stdin=subprocess.DEVNULL)
-        if "no manifest" not in (result.stdout + result.stderr):
-            mark_fail("uninstall did not take the no-manifest branch, so this control proved "
-                      "nothing about it")
-            return
-        for label, path, secret in (("the claude entry", claude / "CLAUDE.md", mine_claude),
-                                    ("the codex entry", codex / "AGENTS.md", mine_codex)):
-            if not path.is_file() or secret not in path.read_text():
-                mark_fail(f"uninstall destroyed {label} on the no-manifest path — without a "
-                          "manifest nothing says we wrote it, and this branch has no backup")
 
 
 @launcher_check
@@ -1048,344 +942,6 @@ def saving_a_preset_never_leaves_an_unreadable_file(fx):
             f"agent-launch save did not write an ordinary user presets file "
             f"(outcome={outcome} unchanged={unchanged})"
         )
-
-
-@check
-def uninstall_cleanup_does_not_depend_on_a_readable_manifest():
-    """--remove-owned says removal does not need a well-formed manifest. Half of it does not.
-
-    The parse sat above the branch, so an instruction mid-edit raised out of uninstall before the
-    branch that needs nothing from it. The two halves need it differently: the AGENTS.md
-    region is bounded by our own markers, while the settings registrations are owned BY NAME
-    and cannot be found without the manifest. So the region must go either way, and the half
-    that cannot run has to be said out loud rather than warned about and summarised over."""
-    source = pathlib.Path("compose/assemble.py")
-    if not source.is_file():
-        mark_fail("required file missing: compose/assemble.py")
-        return
-    region = "<!-- agent-bios:central:start -->\nours\n<!-- agent-bios:central:end -->\n"
-    with tempfile.TemporaryDirectory() as raw_tmp:
-        tmp = pathlib.Path(raw_tmp)
-
-        def drive(manifest_text):
-            root = tmp / ("broken" if manifest_text is None else "clean")
-            (root / "compose").mkdir(parents=True)
-            (root / "claude").mkdir()
-            shutil.copy2(source, root / "compose" / "assemble.py")
-            (root / "compose" / "domains.json").write_text(
-                "{not json" if manifest_text is None else manifest_text)
-            codex = root / "codex-home"
-            codex.mkdir()
-            (codex / "AGENTS.md").write_text(f"{region}\nTHEIR-OWN-RULES\n")
-            result = invoke([
-                sys.executable, str(root / "compose" / "assemble.py"), "--remove-owned",
-                "--claude-dir", str(root / "claude-home"), "--codex-dir", str(codex),
-                "--state-dir", str(root / "state"),
-            ])
-            body = (codex / "AGENTS.md").read_text()
-            return result, ("agent-bios:central:start" not in body), ("THEIR-OWN-RULES" in body)
-
-        clean, clean_gone, clean_kept = drive('{"hooks": {}, "guides": {}, "agents": {}}')
-        if clean.returncode != 0 or not clean_gone:
-            mark_fail(
-                "--remove-owned does not remove the central region on the happy path "
-                f"(rc={clean.returncode} removed={clean_gone}) — the leg is measuring nothing"
-            )
-            return
-        broken, broken_gone, broken_kept = drive(None)
-        if not broken_gone:
-            mark_fail(
-                "an unreadable domains.json stops --remove-owned removing the AGENTS.md "
-                "region, which is bounded by our own markers and needs no manifest"
-            )
-        if broken.returncode == 0:
-            mark_fail(
-                "--remove-owned reports success although it could not read the manifest "
-                "naming the settings registrations it was asked to remove"
-            )
-        elif "settings.json" not in broken.stdout + broken.stderr:
-            mark_fail("--remove-owned failed without naming what was left behind")
-        for label, kept in (("happy path", clean_kept), ("unreadable manifest", broken_kept)):
-            if not kept:
-                mark_fail(f"--remove-owned took the user's own AGENTS.md text on the {label}")
-
-
-@check
-def a_failed_write_never_truncates_a_user_file():
-    """The assembler edits files the user owns, and a plain write truncates before it fills.
-
-    settings.json and AGENTS.md are theirs — they edit both — and the backup taken beside
-    these writes is of the PREVIOUS content, which is exactly what a half-written file
-    destroys the value of. A short write left AGENTS.md holding a fragment of our marker and
-    none of their text. Driven by making the write fail rather than by reading the source,
-    because the property is what survives, not which function was called."""
-    driver = r'''
-import importlib.util, pathlib, sys, tempfile
-spec = importlib.util.spec_from_file_location("asm", "compose/assemble.py")
-m = importlib.util.module_from_spec(spec); sys.modules["asm"] = m; spec.loader.exec_module(m)
-tmp = pathlib.Path(tempfile.mkdtemp())
-agents = tmp / "AGENTS.md"
-agents.write_text(f"BEFORE-TEXT\n{m.MARK_START}\nold\n{m.MARK_END}\nAFTER-TEXT\n")
-real = pathlib.Path.write_text
-def flaky(self, data, **kw):
-    if FAIL and self.name.startswith("AGENTS.md"):
-        with open(self, "w", encoding="utf-8") as handle:
-            handle.write(data[:20])
-        raise OSError("simulated short write")
-    return real(self, data, **kw)
-pathlib.Path.write_text = flaky
-raised = ""
-try:
-    m.merge_codex(tmp, "# NEW-REGION\n")
-except Exception as exc:
-    raised = type(exc).__name__
-finally:
-    pathlib.Path.write_text = real
-body = agents.read_text()
-leftovers = [p.name for p in tmp.iterdir() if p.name != "AGENTS.md"]
-print("raised=%s before=%s after=%s applied=%s leftovers=%d" % (
-    raised or "none", "BEFORE-TEXT" in body, "AFTER-TEXT" in body,
-    "# NEW-REGION" in body, len(leftovers)))
-'''
-    def drive(fail):
-        return invoke([sys.executable, "-c", f"FAIL={fail}\n" + driver])
-
-    broken, clean = drive(True), drive(False)
-    if "raised=OSError" not in broken.stdout:
-        mark_fail(
-            "the failed-write probe did not fail — it is proving nothing "
-            f"({broken.stdout.strip()[:120]}{broken.stderr.strip()[:120]})"
-        )
-        return
-    for label, needed in (("before=True", "text before the region"),
-                          ("after=True", "text after the region")):
-        if label not in broken.stdout:
-            mark_fail(f"a failed assembler write destroyed the user's {needed}: {broken.stdout.strip()}")
-    if "applied=True" in broken.stdout:
-        mark_fail("a failed assembler write reported as applied anyway: " + broken.stdout.strip())
-    if "leftovers=0" not in broken.stdout:
-        mark_fail("a failed assembler write left its temp file behind: " + broken.stdout.strip())
-    # Control: the same driver with the write allowed must actually apply the region, or
-    # every assertion above is satisfied by an assembler that never writes at all.
-    if "applied=True" not in clean.stdout or "after=True" not in clean.stdout:
-        mark_fail("the successful-write control did not apply the region: " + clean.stdout.strip())
-
-
-@check
-def uninstall_will_not_delete_what_it_could_not_copy():
-    """"Back up before deleting" is a claim about the copy LANDING, not being attempted.
-
-    archive_and_purge below is scrupulous about this — nothing is deleted unless it
-    verifiably reached the stage — while the manifest loop above it ran `mkdir && cp` and
-    never read the result, so a deployed file was removed and reached neither the backup
-    nor the archive built from it. The manifest that names it has to survive too, or the
-    file is left on disk with nothing recording that it is ours."""
-    repo = pathlib.Path(__file__).resolve().parents[1]
-
-    def uninstall(block_backups):
-        tmp = pathlib.Path(tempfile.mkdtemp())
-        claude = tmp / "claude"
-        state = tmp / ".local" / "share" / "agent-bios"
-        archive = tmp / "archive"
-        (claude / "central" / "guides").mkdir(parents=True)
-        state.mkdir(parents=True)
-        archive.mkdir()
-        deployed = claude / "central" / "guides" / "a-guide.md"
-        deployed.write_text("a deployed guide\n")
-        (state / "manifest.txt").write_text(f"{deployed}\n")
-        # A regular FILE where the backup directory must go, so mkdir cannot create it. Not an
-        # unwritable directory: that stops blocking anything when the suite runs as root, and a
-        # control that quietly cannot fire is not a control.
-        if block_backups:
-            (state / "backups").write_text("")
-        env = {**os.environ, "HOME": str(tmp), "ZDOTDIR": str(tmp),
-               "CLAUDE_CONFIG_DIR": str(claude), "CODEX_HOME": str(tmp / "codex"),
-               "AGENT_LAUNCH_VENV": str(tmp / "venv"),
-               "AGENT_BIOS_UNINSTALL_ARCHIVE": str(archive)}
-        result = subprocess.run(["bash", str(repo / "install.sh"), "uninstall"], env=env,
-                                cwd=str(repo), capture_output=True, text=True,
-                                stdin=subprocess.DEVNULL)
-        tarballs = sorted(archive.glob("*.tar.gz"))
-        archived = False
-        if tarballs:
-            with tarfile.open(tarballs[0]) as handle:
-                archived = any("a-guide.md" in name for name in handle.getnames())
-        return {
-            "output": result.stdout + result.stderr,
-            "took_the_manifest_branch": "no manifest at" not in result.stdout,
-            "file_survives": deployed.is_file(),
-            "manifest_survives": (state / "manifest.txt").is_file(),
-            "archived": archived,
-        }
-
-    # Positive control first: with a writable backup destination the file really is removed
-    # AND really is in the archive, so "it survived" below is attributable to the block.
-    clean = uninstall(block_backups=False)
-    if not clean["took_the_manifest_branch"]:
-        mark_fail("uninstall probe never found its manifest — the leg is measuring nothing")
-        return
-    if clean["file_survives"] or not clean["archived"]:
-        mark_fail(
-            "uninstall does not remove-and-archive a manifested file on the happy path "
-            f"(survives={clean['file_survives']} archived={clean['archived']})"
-        )
-    blocked = uninstall(block_backups=True)
-    if not blocked["took_the_manifest_branch"]:
-        mark_fail("blocked uninstall probe never found its manifest — measuring nothing")
-        return
-    if blocked["archived"]:
-        mark_fail("the blocked-backup probe archived the file anyway — the block did not fire")
-    elif not blocked["file_survives"]:
-        mark_fail(
-            "uninstall deleted a deployed file whose backup copy failed, leaving nothing in "
-            "the archive to restore it from"
-        )
-    elif not blocked["manifest_survives"]:
-        mark_fail(
-            "uninstall left a deployed file on disk but purged the manifest naming it, so "
-            "nothing records that the file is ours"
-        )
-    elif "nothing of ours is left on this machine" in blocked["output"]:
-        mark_fail("uninstall left a file behind and still reported a clean removal")
-
-
-@check
-def uninstall_keeps_backups_when_the_archive_fails():
-    """A failed archive must leave the originals exactly where they were.
-
-    Only the successful archive was ever exercised. On the failure path the loose copies had
-    already been deleted before `tar` ran, so an unwritable destination took the backups with
-    it — while the warning told the operator that "state, backups and the venv were left in
-    place". The filesystem and the message disagreed, and only the message was visible.
-    """
-    with tempfile.TemporaryDirectory() as tmp:
-        root = pathlib.Path(tmp)
-        claude, state = root / "claude", root / ".local" / "share" / "agent-bios"
-        for d in (claude / "central", state):
-            d.mkdir(parents=True)
-        (claude / "CLAUDE.md").write_text("# CLAUDE.md\n@central/bundle.md\n")
-        (claude / "central" / "bundle.md").write_text("# assembled instructions\n")
-        (state / "manifest.txt").write_text(f"{claude / 'central' / 'bundle.md'}\n")
-        backup = claude / "settings.json.bak-20260101-000000"
-        backup.write_text("the only copy of something the user may still want")
-        # A regular FILE where a directory is expected, so the archive path cannot be created.
-        # Chosen over an unwritable directory because that one stops blocking anything when the
-        # suite happens to run as root, and a control that quietly cannot fire is not a control.
-        blocked = root / "not-a-directory"
-        blocked.write_text("")
-        env = {**os.environ, "HOME": str(root), "CLAUDE_CONFIG_DIR": str(claude),
-               "CODEX_HOME": str(root / "codex"), "AGENT_LAUNCH_VENV": str(root / "venv"),
-               "AGENT_BIOS_UNINSTALL_ARCHIVE": str(blocked)}
-        repo = pathlib.Path(__file__).resolve().parents[1]
-        result = subprocess.run(["bash", str(repo / "install.sh"), "uninstall"], env=env,
-                                cwd=str(repo), capture_output=True, text=True,
-                                stdin=subprocess.DEVNULL)
-        # Positive control first, so a surviving backup is attributable to the fix rather than
-        # to an uninstall that never reached the archive at all.
-        if "could not write" not in (result.stdout + result.stderr):
-            mark_fail("the archive was supposed to fail and did not, so this control proved "
-                      "nothing — it ran the success path again")
-            return
-        if not backup.is_file():
-            mark_fail("a failed archive deleted the loose backup anyway — the warning claims "
-                      "backups were left in place, and nothing is recoverable")
-
-
-def owned_sibling_rule():
-    """The shipped answer to "is this loose backup ours", imported rather than restated.
-
-    Author-side may import shipped; the reverse is what the payload boundary forbids. Copying
-    the pattern here would give the gate its own third statement of the rule, which is how a
-    check goes on passing after the thing it checks has moved.
-    """
-    spec = importlib.util.spec_from_file_location(
-        "prune_backups_under_test",
-        pathlib.Path(__file__).resolve().parents[1] / "compose" / "prune-backups.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod.OWNED_SIBLING
-
-
-@check
-def uninstall_leaves_no_trace():
-    """Uninstall must remove everything of ours AND lose nothing the user wrote.
-
-    Those pull opposite ways because full mode writes the instructions into an entry file the user then
-    edits, so the same bytes are both. One archive settles it: the removed content leaves as a
-    single artifact outside every managed path, and the managed paths are then purged. This runs
-    the real command against a throwaway HOME, because a destructive path asserted only in prose
-    is the kind that works until the day it matters.
-    """
-    with tempfile.TemporaryDirectory() as tmp:
-        root = pathlib.Path(tmp)
-        claude, archive = root / "claude", root / "archive"
-        state = root / ".local" / "share" / "agent-bios"   # derived from HOME by install.sh
-        codex = root / "codex"
-        for d in (claude, archive, state / "backups" / "old", root / "venv",
-                  root / ".cache" / "agent-launch", claude / "guides", codex / "guides"):
-            d.mkdir(parents=True, exist_ok=True)
-        secret = "a line only this user wrote"
-        # The entry file is the USER'S since the modes converged, so it is deliberately not in
-        # the manifest: uninstall must take our central tree and leave their file standing.
-        (claude / "CLAUDE.md").write_text(f"# CLAUDE.md\n@central/bundle.md\n\n- {secret}\n")
-        (claude / "central").mkdir()
-        (claude / "central" / "bundle.md").write_text("# assembled instructions\n")
-        (claude / "settings.json.bak-20260101-000000").write_text("a loose backup copy")
-        # The same basename under both host trees. Staging used to flatten every copy into one
-        # directory, so the second silently overwrote the first — and both originals were deleted
-        # regardless, leaving the archive with one of the two.
-        (claude / "guides" / "learnings.md.bak-migrate-20260101-000000").write_text("claude copy")
-        (codex / "guides" / "learnings.md.bak-migrate-20260101-000000").write_text("codex copy")
-        # NOT ours: same shared directory, but no marker this repo writes. `*.bak-*` claimed it.
-        (claude / "notes.bak-old").write_text("a file the user saved by hand")
-        (state / "manifest.txt").write_text(f"{claude / 'central' / 'bundle.md'}\n")
-        (state / "backups" / "old" / "f").write_text("an earlier backup")
-        env = {**os.environ, "HOME": str(root), "CLAUDE_CONFIG_DIR": str(claude),
-               "CODEX_HOME": str(root / "codex"), "AGENT_LAUNCH_VENV": str(root / "venv"),
-               "AGENT_BIOS_UNINSTALL_ARCHIVE": str(archive)}
-        # Resolved from this file, not the ambient cwd: the subprocess gets its own HOME, and
-        # a gate that depends on where it was invoked from is one that passes for the wrong reason.
-        repo = pathlib.Path(__file__).resolve().parents[1]
-        result = subprocess.run(["bash", str(repo / "install.sh"), "uninstall"], env=env,
-                                cwd=str(repo), capture_output=True, text=True,
-                                stdin=subprocess.DEVNULL)
-        if result.returncode != 0:
-            mark_fail(f"uninstall failed on a throwaway home: {result.stderr[-200:]}")
-            return
-        archives = list(archive.glob("*.tar.gz"))
-        if len(archives) != 1:
-            mark_fail(f"uninstall must leave exactly one archive, found {len(archives)}")
-            return
-        for label, path in (("state dir", state), ("venv", root / "venv"),
-                            ("cache", root / ".cache" / "agent-launch"),
-                            ("the central tree", claude / "central")):
-            if path.exists():
-                mark_fail(f"uninstall left {label} behind at {path} — it is a security operation")
-        # The other half: what is theirs must still be there. A removal that satisfies the
-        # security rule by deleting the user's own file has not passed, it has overshot.
-        entry = claude / "CLAUDE.md"
-        if not entry.is_file() or secret not in entry.read_text():
-            mark_fail("uninstall removed the user-owned entry file or its contents — the entry "
-                      "is seeded once and then theirs")
-        owned = owned_sibling_rule()
-        left = [p for p in claude.rglob("*") if p.is_file() and owned.search(p.name)]
-        if left:
-            mark_fail(f"uninstall left loose backup copies of ours behind: {left}")
-        if not (claude / "notes.bak-old").is_file():
-            mark_fail("uninstall deleted a backup it does not own — these config dirs are shared "
-                      "with the user and with other tools, so the NAME carries ownership and the "
-                      "directory never does")
-        with tarfile.open(archives[0]) as tar:
-            bodies = [tar.extractfile(m).read().decode("utf-8", "replace")
-                      for m in tar.getmembers() if m.isfile()]
-        if not any("a loose backup copy" in b for b in bodies):
-            mark_fail("the archive does not carry what was removed — purging without a "
-                      "recoverable copy is the data loss the archive exists to prevent")
-        # BOTH, never either: these two share a basename, and flattened staging kept one.
-        for marker in ("claude copy", "codex copy"):
-            if not any(marker in b for b in bodies):
-                mark_fail(f"the archive lost the {marker!r} backup — two same-named copies from "
-                          "the two host trees must both survive staging")
 
 
 def _package_json_at(ref):
@@ -2617,124 +2173,6 @@ def codex_run_capture(tmp, run):
 
 
 @check
-def dry_run_previews_the_run_it_replaces():
-    """A dry run must describe the run it stands in for, not a different one.
-
-    Separate from "a dry run changes nothing", which the install scenarios already hold:
-    a preview can be perfectly clean and still report the opposite outcome. Migration
-    named only `$STATE_DIR/selection.json` — a file a dry run deliberately does not write
-    — so on a fresh state directory both hosts fell into "skipped" while the real run,
-    which writes that file moments earlier, migrated for real. Driven by sourcing
-    install.sh and calling the one function, because the assertion is about which
-    arguments it builds; the full install scenarios cost ~45s each and buy nothing here."""
-    installer = pathlib.Path("install.sh")
-    if not installer.is_file():
-        mark_fail("required file missing: install.sh")
-        return
-    with tempfile.TemporaryDirectory() as raw_tmp:
-        tmp = pathlib.Path(raw_tmp)
-
-        def drive(dry, state):
-            script = (
-                'set -- status\n'
-                f'source ./{installer} >/dev/null 2>&1\n'
-                f'DRY_RUN={dry}; DOMAINS_SET=0; DOMAINS_ARG=\n'
-                f'STATE_DIR={tmp / state}\n'
-                f'CLAUDE_DIR={tmp / state}-claude\n'
-                f'CODEX_DIR={tmp / state}-codex\n'
-                'MANIFEST="$STATE_DIR/manifest.txt"\n'
-                'PRIOR_MANIFEST="$STATE_DIR/manifest.prev.txt"\n'
-                'migrate_learnings 2>&1\n'
-            )
-            return invoke(["bash", "-c", script])
-
-        preview = drive(1, "fresh-dry")
-        real = drive(0, "fresh-real")
-        if "selection file not found" in preview.stdout + preview.stderr:
-            mark_fail(
-                "install.sh dry-run migration asks for a selection file a dry run never "
-                "writes, so the preview reports a failure the real run does not have"
-            )
-        # Compare the per-host verdicts rather than the text, which carries a `[dry]` tag
-        # by design. An empty extraction would make them trivially equal, so it is asserted.
-        def verdicts(result):
-            return sorted(re.findall(r"host=(\w+)\s+([\w-]+)", result.stdout + result.stderr))
-        preview_says, real_says = verdicts(preview), verdicts(real)
-        if not preview_says:
-            mark_fail("install.sh dry-run migration named no per-host outcome at all")
-        elif preview_says != real_says:
-            mark_fail(
-                f"install.sh dry-run migration previews {preview_says} but the real run "
-                f"does {real_says}"
-            )
-
-
-@check
-def canary_separates_not_loading_from_not_probed():
-    """The canary's own header: only a probe that really replied may return 1.
-
-    The 1-vs-3 split is the whole value of this script — answering "the bundle is not
-    loading" for a dispatch that never happened sends a reader to re-approve imports for
-    a question nobody asked. Every case is driven with a fake CLI on PATH, so what is
-    asserted is the script's arithmetic on a real reply, not a real model's answer."""
-    canary = pathlib.Path("compose/canary.sh")
-    if not canary.is_file():
-        mark_fail("required file missing: compose/canary.sh")
-        return
-    marker = "agent-bios-bundle-rev: gatecanary"
-    with tempfile.TemporaryDirectory() as raw_tmp:
-        tmp = pathlib.Path(raw_tmp)
-        for sub in ("cfg/central", "bin", "home"):
-            (tmp / sub).mkdir(parents=True)
-        (tmp / "cfg/central/bundle.md").write_text(f"# bundle\n\n{marker}\n")
-
-        def drive(body):
-            (tmp / "bin/claude").write_text(f"#!/usr/bin/env bash\n{body}\n")
-            (tmp / "bin/claude").chmod(0o755)
-            env = os.environ.copy()
-            env.update(
-                PATH=f"{tmp / 'bin'}{os.pathsep}{env.get('PATH', '')}",
-                HOME=str(tmp / "home"),
-                CLAUDE_CONFIG_DIR=str(tmp / "cfg"),
-                AGENT_BIOS_STATE_DIR=str(tmp / "state"),
-            )
-            return invoke(["bash", str(canary)], env=env)
-
-        # 0 = proven loading, 1 = proven NOT loading, 3 = could not be established.
-        for label, body, want in (
-            ("marker echoed", f'echo "{marker}"', 0),
-            ("marker echoed but the CLI exits nonzero", f'echo "{marker}"; exit 2', 0),
-            ("a real reply without the marker", "echo BUNDLE-NOT-LOADED", 1),
-            ("a failed dispatch that printed something",
-             'echo "Error: connection reset by peer"; exit 1', 3),
-            ("a failed dispatch that printed nothing", "exit 1", 3),
-            ("an unauthenticated CLI", 'echo "Invalid API key"; exit 1', 3),
-        ):
-            result = drive(body)
-            if result.returncode != want:
-                mark_fail(
-                    f"compose/canary.sh on {label}: exit {result.returncode}, want {want} "
-                    f"({result.stdout.strip().splitlines()[:1]})"
-                )
-        # The verdicts must not agree with each other, or asserting them proves nothing:
-        # a script that always answered 3 satisfies half the rows above.
-        proven = drive(f'echo "{marker}"').returncode
-        refuted = drive("echo BUNDLE-NOT-LOADED").returncode
-        unprobed = drive("exit 1").returncode
-        if len({proven, refuted, unprobed}) != 3:
-            mark_fail(
-                "compose/canary.sh returns the same verdict for loading, not-loading and "
-                f"not-probed ({proven}/{refuted}/{unprobed}) — the split is not being made"
-            )
-        # The not-loading diagnosis names the entry file's import line and no approval: the entry
-        # file is user-scope, whose imports the vendor's memory page says load without a dialog.
-        said = drive("echo BUNDLE-NOT-LOADED").stdout
-        if "'@central/bundle.md'" not in said or re.search(r"approv", said, re.I):
-            mark_fail("compose/canary.sh's not-loading diagnosis must name the entry file's '@central/bundle.md' "
-                      f"line and no import approval, which a user-scope file never asks for: {said.strip()[-300:]!r}")
-
-
-@check
 def managed_venv_is_an_enhancement():
     """A venv that cannot be executed must degrade, not end the launch.
 
@@ -3867,12 +3305,11 @@ def launcher_shell_reassert(fx):
     — a marker alone is satisfied by a mutant that prints it from the hook. The negative
     control removes the preexec hook and must see the shadower win; the evidence writer
     is driven, not assumed: with a state dir the log must carry the shadower's first line
-    and `install.sh status` must read it back; without one no log may appear."""
+    and without one no log may appear."""
     if shutil.which("zsh") is None:
         mark_fail("zsh not found — the shell reassert check cannot run")
         return
     script = shell_init.resolve()
-    repo = pathlib.Path(__file__).resolve().parents[1]
     nonce = uuid.uuid4().hex[:8]
     direct = '_agent_launch_direct() { print "AGENT_LAUNCH_DIRECT host=$1 args=${*:2}" }'
     # What a system-wide rc reads to recognise the hosting terminal. /etc/zshrc sources
@@ -3990,7 +3427,7 @@ def launcher_shell_reassert(fx):
     #    the top-level `unalias`; measured on zsh 5.9 it does not — the source merely returns 1 —
     #    so no case is kept for it: it could not be made to fail.)
     # 7. The evidence writer, driven: with a state dir the log carries one line naming the
-    #    shadower's first line, and install.sh status reads it back. A hostile
+    #    shadower's first line. A hostile
     #    TERM_PROGRAM with a newline and tabs must not forge a second row.
     hostile = "cmux\n2099-01-01T00:00:00Z\tcodex\tx\tFORGED"
     out, log, home = run(shadower(), state=True, env_extra={"TERM_PROGRAM": hostile})
@@ -3999,10 +3436,6 @@ def launcher_shell_reassert(fx):
     if len(lines) != 1 or lines[0].count("\t") != 3 or lines[0].split("\t")[1] != "claude" \
             or not lines[0].split("\t")[3].startswith("print SHADOW-RAN"):
         mark_fail(f"shell reassert: shadow log is not one four-field claude line naming the shadower: {lines!r}")
-    status = invoke(["bash", str(repo / "install.sh"), "status"], env={**os.environ, "HOME": str(home)})
-    if "shadowing observed 1 time(s)" not in status.stdout or "shadowed by: print SHADOW-RAN" not in status.stdout \
-            or "FORGED" in status.stdout.split("shadowed by:")[0]:
-        mark_fail(f"shell reassert: install.sh status did not read the shadow log back: {status.stdout.strip()[-300:]!r}")
     #    A shell function named `date` must not write the timestamp field.
     out, log, _ = run(shadower(), state=True,
                       zshrc_extra="date() { print -r -- $'2000-01-01T00:00:00Z\\tcodex\\tx\\tFORGED\\n2001-01-01T00:00:00Z'; }")
@@ -4042,14 +3475,13 @@ def launcher_shell_reassert(fx):
     expect_ours("printf function present", out)
     if len((log or "").splitlines()) != 1:
         mark_fail(f"shell reassert [printf function]: the evidence line was not written: {(log or '')!r}")
-    # 8e. Terminal-control bytes in a foreign body must not reach the log or the status line.
+    # 8e. Terminal-control bytes in a foreign body must not reach the log.
     #     The body carries a RAW escape byte (a quoted $'\\e' would stay literal text in
     #     `$functions` and never test anything).
     out, log, home = run(shadower(body="print \x1b[2JSHADOW-RAN \\$*"), state=True)
     expect_ours("ESC in foreign body", out)
-    status = invoke(["bash", str(repo / "install.sh"), "status"], env={**os.environ, "HOME": str(home)})
-    if "\x1b" in (log or "") or "\x1b" in status.stdout:
-        mark_fail("shell reassert [ESC in foreign body]: a control byte reached the log or the status line")
+    if "\x1b" in (log or ""):
+        mark_fail("shell reassert [ESC in foreign body]: a control byte reached the log")
     # 8f. The TTY branch — the only path the live defect is about — needs a PTY: bare
     #     `claude` on a terminal must reach the launcher, not the direct path, under the
     #     precmd shadower. AGENT_LAUNCH_BIN points at a stub that prints and exits.
@@ -4096,15 +3528,8 @@ def launcher_shell_reassert(fx):
         expect_ours("unwritable state dir", out)
         if log is not None:
             mark_fail("shell reassert [unwritable state dir]: a log line was written anyway")
-        (home / ".local" / "share" / "agent-bios").chmod(0o500)
-        status = invoke(["bash", str(repo / "install.sh"), "status"], env={**os.environ, "HOME": str(home)})
-        (home / ".local" / "share" / "agent-bios").chmod(0o700)
-        if "evidence log not writable" not in status.stdout:
-            mark_fail("shell reassert [unwritable state dir]: status did not disclose the unwritable evidence dir")
-        if "no shadowing observed" in status.stdout:
-            mark_fail("shell reassert [unwritable state dir]: status printed 'no shadowing observed' beside the unwritable warning — a contradictory clean signal")
         # …and a writable dir holding a read-only (empty) log: the append fails just as
-        # silently, and status must say so rather than "no shadowing observed".
+        # silently, and the command must still be ours.
         tmp = pathlib.Path(tempfile.mkdtemp())
         home = tmp / "home"; zdot = tmp / "zdot"; home.mkdir(); zdot.mkdir()
         state_dir = home / ".local" / "share" / "agent-bios"; state_dir.mkdir(parents=True)
@@ -4114,12 +3539,11 @@ def launcher_shell_reassert(fx):
         env = shell_env(home, zdot)
         out = invoke(["zsh", "-il"], input_text=f"claude probe-{nonce}\n", env=env).stdout
         expect_ours("read-only log file", out)
-        status = invoke(["bash", str(repo / "install.sh"), "status"], env={**os.environ, "HOME": str(home)})
         (state_dir / "shell-shadow.log").chmod(0o600)
-        if "evidence log not writable" not in status.stdout or "no shadowing observed" in status.stdout:
-            mark_fail("shell reassert [read-only log file]: status did not disclose the unwritable log")
+        if (state_dir / "shell-shadow.log").read_text():
+            mark_fail("shell reassert [read-only log file]: a line was written to a read-only log")
     # 9b. The log symlinked to /dev/null (an attacker-controlled HOME): the append "succeeds"
-    #     and keeps nothing. The writer must refuse a non-regular file and status must say so.
+    #     and keeps nothing. The writer must refuse a non-regular file.
     tmp = pathlib.Path(tempfile.mkdtemp())
     home = tmp / "home"; zdot = tmp / "zdot"; home.mkdir(); zdot.mkdir()
     state_dir = home / ".local" / "share" / "agent-bios"; state_dir.mkdir(parents=True)
@@ -4129,9 +3553,6 @@ def launcher_shell_reassert(fx):
     env = shell_env(home, zdot)
     out = invoke(["zsh", "-il"], input_text=f"claude probe-{nonce}\n", env=env).stdout
     expect_ours("log symlinked to /dev/null", out)
-    status = invoke(["bash", str(repo / "install.sh"), "status"], env={**os.environ, "HOME": str(home)})
-    if "not a regular file" not in status.stdout or "no shadowing observed" in status.stdout:
-        mark_fail("shell reassert [log symlinked to /dev/null]: status did not disclose the non-regular evidence file")
     # 10. NEGATIVE CONTROL — with the preexec hook removed the shadower must win, or this
     #     gate cannot distinguish (the earlier diagnosis's `zsh -ilc` false PASS is the precedent).
     control, _, _ = run(shadower(), zshrc_extra="add-zsh-hook -d preexec _agent_launch_reassert")
@@ -4793,7 +4214,6 @@ def launcher_instructions_checklist(fx):
     real_run, real_which = subprocess.run, shutil.which
     real_status_path = launcher_module.INSTRUCTIONS_STATUS_PATH
     real_input = launcher_module.read_input
-    real_legacy = os.environ.pop("AGENT_BIOS_LEGACY_INSTALL", None)
 
     def scripted(script):
         fed = list(script)
@@ -4867,19 +4287,10 @@ def launcher_instructions_checklist(fx):
             mark_fail(f"checkout instructions apply omitted explicit machine mode: {recorded!r}")
         recorded.clear()
         shutil.which = lambda name: "/gate/agent-bios" if name == "agent-bios" else real_which(name)
-        os.environ["AGENT_BIOS_LEGACY_INSTALL"] = "1"
-        with contextlib.redirect_stdout(io.StringIO()):
-            launcher_module.run_instructions_apply(["alpha"])
-        if recorded != [["/gate/agent-bios", "onboard", "--domains", "alpha"]]:
-            mark_fail(f"compatibility instructions apply received private interaction flags: {recorded!r}")
     finally:
         subprocess.run, shutil.which = real_run, real_which
         launcher_module.read_input = real_input
         launcher_module.INSTRUCTIONS_STATUS_PATH = real_status_path
-        if real_legacy is None:
-            os.environ.pop("AGENT_BIOS_LEGACY_INSTALL", None)
-        else:
-            os.environ["AGENT_BIOS_LEGACY_INSTALL"] = real_legacy
 
     # The panel: a failed apply is loud, a clean one is silent — asserted on the
     # rendered lines, not on the JSON.
@@ -6629,7 +6040,7 @@ tier = "frontier"
         if not first or not (shutil.which(first) or first in INSTALLER_FRONT_ENDS):
             mark_fail(
                 f"agent-launch capabilities.{name}.install starts with {first!r}, which is "
-                f"not a command — install.sh runs this string through `sh -c`, so prose here "
+                f"not a command — an operator runs this string as written, so prose here "
                 f"is executed and fails: {hint!r}"
             )
 
@@ -10659,21 +10070,6 @@ def launcher_review_save(fx):
         if "already shipped" not in str(exc):
             mark_fail(f"agent-launch refused a collision for the wrong reason: {exc}")
 
-    # Structural: the deployer neither writes nor verifies that filename. Asserted over
-    # a non-empty target set that demonstrably contains the sibling it DOES deploy, so
-    # an absence claim cannot pass by finding nothing at all.
-    install = pathlib.Path("install.sh").read_text()
-    targets = re.findall(
-        r'(?:deploy_file|verify_match)\s+("[^"]*"|\S+)\s+("[^"]*"|\S+)', install
-    )
-    flat = [item for pair in targets for item in pair]
-    if not flat:
-        mark_fail("agent-launch review save: install.sh exposed no deploy/verify targets — vacuous")
-    elif not any("profiles.toml" in item for item in flat):
-        mark_fail("agent-launch review save: the deploy-target scan missed profiles.toml")
-    if any(launcher_module.USER_METHODS_NAME in item for item in flat):
-        mark_fail("install.sh deploys or verifies the user-owned review method registry")
-
     # Contrast — EVERY shipped preset's inherited legacy name is carried through, not
     # translated. Enumerated from the shipped profile rather than listed here, so a new
     # shipped preset is covered the day it lands. This is the control that fails the
@@ -13050,9 +12446,8 @@ def launcher_fixture(launcher_module):
             name,
             steps,
             # Measured idle, every scenario in this fixture finishes in 0.03-0.35 s, so 3 s was
-            # already a 9-100x margin — and it was not enough. The install scenarios run a
-            # NESTED umbrella, which runs this fixture again while the outer one is running, and
-            # under that load a picker missed the deadline and was killed. F-15 was that kill,
+            # already a 9-100x margin — and it was not enough. Under load, with
+            # another umbrella running beside this one, a picker missed the deadline and was killed. F-15 was that kill,
             # reported for two years as a launcher verdict. The deadline only costs time when
             # something genuinely hangs, so it buys headroom at no cost to a passing run.
             timeout=15,
@@ -14067,7 +13462,7 @@ def distill_hub(fx):
         "numbered distill hub (TERM=dumb)",
         (
             (b"Session distill", b"3\n"),
-            (b"Versions & rollback", b"4\n"),
+            (b"Versions", b"4\n"),
             (english["mode.builder.description"].encode(), b"2\n"),
             (english["preset.balanced.description"].encode(), b"1\n"),
         ),

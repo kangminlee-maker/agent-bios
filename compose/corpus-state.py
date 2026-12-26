@@ -14,8 +14,6 @@ if __name__ == "__main__":
 else:
     _name = 'instructions-state'
     _module = importlib.import_module("." + _name, __package__) if __package__ else importlib.import_module(_name)
-    _module.CORPUS = _module.INSTRUCTIONS
-    _module.corpus_files = _module.instructions_files
     for _symbol in tuple(vars(_module)):
         if "Instructions" in _symbol:
             setattr(_module, _symbol.replace("Instructions", "Corpus"), getattr(_module, _symbol))

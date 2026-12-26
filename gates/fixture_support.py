@@ -32,7 +32,7 @@ def patched_environment(values):
 
 @contextlib.contextmanager
 def legacy_host_environment(repo):
-    """Give legacy gates their own host assets and explicit installation mode.
+    """Give the launcher gates host assets of their own, outside a private installation.
 
     Apply at the observation boundary, before importing the launcher, so its
     in-process readers and child processes see the same environment. Private
@@ -43,7 +43,6 @@ def legacy_host_environment(repo):
     with tempfile.TemporaryDirectory(prefix="agent-bios-legacy-fixture-") as raw:
         root = Path(raw)
         with launcher_environment(root, repo, isolate_home=False), patched_environment({
-            "AGENT_BIOS_LEGACY_INSTALL": "1",
             "AGENT_BIOS_PACKAGE_ROOT": repo,
             "AGENT_LAUNCH_CONFIG": repo / "launch" / "agent-launch.toml",
             "AGENT_LAUNCH_LANG": "en",

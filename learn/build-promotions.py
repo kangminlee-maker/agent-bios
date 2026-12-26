@@ -2,8 +2,8 @@
 """Derive the promotion manifest from the ledger (collection loop, Phase 4).
 
 `learn/promotions.json` names the personal learnings that have been PROMOTED
-into the shared instructions, so the user-side migrate rule can clear the now-absorbed
-personal copy (learn/migrate-learnings.py). The manifest is DERIVED — never
+into the shared instructions, so `compose/instructions_store.py` can leave the now-absorbed
+personal copy out of a snapshot that proves its replacement. The manifest is DERIVED — never
 hand-edited: a promoted user learning is a ledger entry with `status == placed`
 AND a `learning_id` (the Phase 3 dedup key kept on merge). Session-distill
 entries have no `learning_id`, so they are never in the manifest.
@@ -90,22 +90,21 @@ def build_manifest(ledger, domains_manifest):
         tier, domains = aud
         # A promotion says "this landed in the shared instructions, so the personal copy is
         # now redundant." An env-personal anchor never reaches any bundle — assemble.py
-        # maps that tier to NEVER and migrate-learnings' in_bundle answers False — so
-        # promoting one emits a row that both consumers are structurally unable to act
+        # maps that tier to NEVER — so promoting one emits a row no consumer can act
         # on, and the counted promotion is a claim nothing downstream can honour. This
         # is the same silent-loss guard as the two above, one step earlier.
         if assemble.audience({"tier": tier, "domains": domains}) == "NEVER":
             raise ManifestError(
                 f"placed_anchor {anchor!r} (learning {lid}) resolves to tier {tier!r}, "
-                f"which assemble.py never puts in a bundle — so neither the assembler "
-                f"nor migrate-learnings could ever act on this promotion")
+                f"which assemble.py never puts in a bundle — so nothing could ever "
+                f"act on this promotion")
         pid = pkgid.resolve(e, "placed_package_id")
         if not pkgid.is_valid(pid):
             raise ManifestError(
                 f"placed_package_id {pid!r} (learning {lid}) is not @scope/name")
         # `anchor` ships alongside the derived audience because the consumer
-        # (migrate-learnings) must verify the bullet is REALLY in the user's
-        # deployed instructions before deleting their personal copy. Audience metadata
+        # (compose/instructions_store.py) must verify the bullet is REALLY in the user's
+        # snapshot before suppressing their personal copy. Audience metadata
         # alone cannot answer that — it is a build-time projection that drifts.
         promotions.append({"learning_id": lid.lower(), "package_id": pid,
                            "anchor": anchor, "tier": tier, "domains": domains})
@@ -181,8 +180,8 @@ def _self_test():
                    raises(lambda l: l["entries"][0].__setitem__("placed_package_id", "Acme/Sec"))))
 
     # A promotion asserts "this landed in the shared instructions". An anchor whose tier the
-    # assembler maps to NEVER lands in no bundle, so the row it produced was one neither
-    # the assembler nor migrate-learnings could ever act on — counted as a promotion and
+    # assembler maps to NEVER lands in no bundle, so the row it produced was one nothing
+    # could ever act on — counted as a promotion and
     # inert by construction. The pair is what makes this a check: the same shape with a
     # promotable anchor must still build.
     never = next((b.get("anchor") for b in domains.get("bullets", [])

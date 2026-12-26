@@ -18,6 +18,11 @@ fail=0
 # The stop-at-first-failure mode some self-tests honour shortens a run for a person who asked for
 # it. A gate judges every control, so an inherited setting never reaches the legs below.
 unset AGENT_BIOS_SELF_TEST_STOP_AT_FIRST_FAILURE
+# The commit hook names a file holding the paths the commit changes, and the leg runner then leaves out
+# the legs those paths do not need (gates/leg_areas.py). Run without it, every leg runs. Taken out of the
+# environment here, so a leg that runs an umbrella of its own is not narrowed by it.
+legs_changed="${AGENT_BIOS_PARITY_CHANGED:-}"
+unset AGENT_BIOS_PARITY_CHANGED
 
 # leg runner: begin (gates/run-legs.py --self-test runs this block as written)
 # The external legs below are not run where they are written. `leg` records each one, and
@@ -44,8 +49,7 @@ unset AGENT_BIOS_SELF_TEST_STOP_AT_FIRST_FAILURE
 #     first, by itself, before any other leg starts.
 # Every other leg overlaps freely. Measured 2026-11-02 at 43dc4bf, each leg run alone with the inode
 # change times of the tree, .git, HOME and the venv compared around it: the tree writes are __pycache__
-# files, which Python replaces by rename. Of the writes found then, the install scenarios' I13 plant
-# goes into a copy of the tree, bound.py's self-test files into scratch, and check-publish's npm and
+# files, which Python replaces by rename. Of the writes found then, bound.py's self-test files into scratch, and check-publish's npm and
 # the compose tests' claude CLI run with sandbox homes, each held by a control in its own suite;
 # check-publish's self-test clones the repository with hardlinks, which moves the change time of its
 # loose objects and writes none. The legs that change git state do it in scratch repositories with
@@ -123,7 +127,8 @@ legs_run() {
     echo "FAIL: the exported environment could not be written for the leg runner, so none of the $legs_declared recorded leg(s) ran"
     return 1
   fi
-  python3 gates/run-legs.py "$LEGS_SPEC" "$legs_declared" "$(LC_ALL=C sort -z <"$LEGS_DIR/environ" | cksum)" "$LEGS_DIR/environ"
+  python3 gates/run-legs.py "$LEGS_SPEC" "$legs_declared" "$(LC_ALL=C sort -z <"$LEGS_DIR/environ" | cksum)" "$LEGS_DIR/environ" \
+    ${legs_changed:+"$legs_changed"}
 }
 legs_exit() {
   local status=$?
@@ -148,6 +153,9 @@ legs_begin
 # runner that reported every leg as passing could not then also pass its own controls.
 python3 gates/run-legs.py --self-test >/dev/null \
   || { echo "FAIL: leg runner self-test missed a negative control (run python3 gates/run-legs.py --self-test)"; fail=1; }
+# The same holds for the tables that say which legs a commit may leave out.
+python3 gates/leg_areas.py --self-test \
+  || { echo "FAIL: leg area tables (run python3 gates/leg_areas.py --self-test)"; fail=1; }
 
 # Project purpose reaches the repository entrypoints and public README coherently.
 if [ -f gates/check-product-purpose.py ]; then
@@ -196,7 +204,7 @@ for p in claude/guides codex/guides ko/claude/guides ko/codex/guides; do
   [ -d "$p" ] || { echo "FAIL: required dir missing: $p"; exit 1; }
 done
 for p in claude/CLAUDE.md codex/AGENTS.md ko/claude/CLAUDE.md ko/codex/AGENTS.md gates/emit-mirrors.py \
-         gates/test-install-guides.sh gates/run-legs.py gates/compose-tests.py; do
+         gates/run-legs.py gates/compose-tests.py; do
   [ -f "$p" ] || { echo "FAIL: required file missing: $p"; exit 1; }
 done
 guide_count=$(ls claude/guides/*.md 2>/dev/null | wc -l | tr -d ' ')
@@ -343,39 +351,10 @@ if [ -f compose/domains.json ]; then
     python3 compose/check-domains.py
   leg -q "FAIL: domains gate self-test missed a negative control" \
     python3 compose/check-domains.py --self-test
-  leg -q "FAIL: assembler scenario suite (run gates/test-assemble.sh)" \
-    bash gates/test-assemble.sh
-fi
-
-# Full-mode install scenarios. The assembler suite above only exercises the
-# domain-selected path; `packaged_mode()` keys on that selection, not on npm
-# versus clone, so the command package.json advertises takes the OTHER branch.
-#
-# The sentinel breaks a real cycle rather than guarding a hypothetical one: the
-# test runs `install.sh verify`, and verify runs THIS umbrella (install.sh:707),
-# which would run the test again. The skip announces itself — a leg that goes
-# quiet is how a suite reports clean over something it never ran.
-# Not conditional on the file existing — it is asserted above with the other
-# required subjects, because an `if [ -f ]` around the ONLY suite covering a
-# branch means deleting the file deletes the leg and the umbrella still says OK.
-if [ "${AGENT_BIOS_IN_INSTALL_TEST:-0}" = 1 ]; then
-  echo "SKIP: full-mode install scenarios — already inside them (install.sh verify)"
-else
-  # Output kept, not discarded. This leg is the slowest and the only one that runs real
-  # installs, and it failed three times inside this umbrella while passing standalone —
-  # each time `>/dev/null` had thrown away the one thing that would have said why, so
-  # the only way to ask was to re-run it for another eleven minutes and watch it pass.
-  # A failure nobody can diagnose is how a gate earns a reputation for flaking, which is
-  # how it stops being read at all.
-  # The runner keeps that handling (`-l`): the whole output goes to an install-scenarios.* log in
-  # TMPDIR, removed on a pass; on a failure its FAIL lines, its last 15 lines and the kept log's path
-  # are printed. One of the long legs (`-e`).
-  leg -e -l install-scenarios "FAIL: full-mode install scenarios (run gates/test-install-guides.sh)" \
-    env AGENT_BIOS_LEGACY_INSTALL=1 bash gates/test-install-guides.sh
 fi
 
 # Payload boundary (gates/check-package.sh). The gate itself runs from the
-# pre-commit hook and install.sh verify; what runs HERE is its negative control,
+# pre-commit hook; what runs HERE is its negative control,
 # which until now did not exist — the flag was rejected rather than implemented,
 # so no leg had ever been shown to fail. It plants each violation into a
 # throwaway copy of the tree, so it costs a few seconds rather than milliseconds.
@@ -784,23 +763,13 @@ fi
 
 # Phase 4 promote->migrate: the promotion manifest (learn/promotions.json) is
 # DERIVED from the ledger — --check fails if it is stale, so a promotion can't
-# ship without its manifest entry; migrate-learnings clears personal copies only
-# for in-bundle promotions (--self-test proves the not-in-bundle keep guard).
+# ship without its manifest entry.
 if [ -f learn/build-promotions.py ]; then
   leg -q "FAIL: build-promotions self-test" \
     python3 learn/build-promotions.py --self-test
   leg -q "FAIL: learn/promotions.json is stale vs the ledger (run learn/build-promotions.py)" \
     python3 learn/build-promotions.py --check
 fi
-if [ -f compose/prune-backups.py ]; then
-  leg -q "FAIL: backup retention self-test" \
-    python3 compose/prune-backups.py --self-test
-fi
-if [ -f learn/migrate-learnings.py ]; then
-  leg -q "FAIL: migrate-learnings self-test (personal-copy prune + in-bundle guard)" \
-    python3 learn/migrate-learnings.py --self-test
-fi
-
 # Decision record (decisions/record-decision.py) — the submit tool that owns id,
 # timestamp, provenance, and interval so a caller cannot author its own. Its
 # --self-test proves the recording bar refuses, no stamped field is settable from
@@ -1004,9 +973,7 @@ if [ "$hook_count" -eq 0 ]; then
 fi
 
 # Prompting guides name concrete models, so they go stale on a rebinding rather than degrading
-# quietly. This ran only from `install.sh verify`, which means a commit that bound a tier to a
-# model no guide covered landed clean and surfaced at the next install. 26ms, no network, no
-# install state — it was unwired rather than deliberately deferred.
+# quietly. 26ms, no network, no install state.
 if [ -x launch/check-prompting-targets.sh ]; then
   leg -q "FAIL: prompting guides do not cover a configured model (run launch/check-prompting-targets.sh)" \
     ./launch/check-prompting-targets.sh
@@ -1783,8 +1750,7 @@ if orphans:
 #    regression control, and it does not survive the revert. Seeding the umbrellas as roots
 #    beside the hook — which is what this replaced — leaves the whole closure standing with an
 #    empty hook, and that seeding is why dropping an umbrella from the hook used to change no
-#    finding. A per-edge control is NOT usable here: the two umbrellas cite each other and
-#    install.sh reaches the package gate a second way through the install scenarios, so every
+#    finding. A per-edge control is NOT usable here: the two umbrellas cite each other, so every
 #    subject has a redundant path and no single edge is load-bearing.
 if reach_from(lambda rel: '' if rel == HOOK else read_real(rel)):
     print(f"FAIL: checks are still reported as reached with {HOOK} emptied — reachability is "
@@ -1969,10 +1935,8 @@ if [ "$venv_ready" = 1 ]; then
   # Runtime-projection checks (role slots, wrapper defaults, launcher behavior) live in
   # gates/check_parity.py — a real module so it can be syntax-checked and read.
   leg -e "" \
-    env AGENT_BIOS_LEGACY_INSTALL=1 AGENT_LAUNCH_VENV="$VENV" "$VENV/bin/python" gates/check_parity.py
+    env AGENT_LAUNCH_VENV="$VENV" "$VENV/bin/python" gates/check_parity.py
 
-  # Default private installation and the manager are exercised independently of
-  # the retained legacy migration regression fixtures above.
   leg "" \
     env AGENT_LAUNCH_VENV="$VENV" "$VENV/bin/python" launch/test-tier-effort.py
   # The compose unittests run as concurrent groups. gates/compose-tests.py owns the groups, and its

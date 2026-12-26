@@ -215,8 +215,6 @@ def check_derived_agreement(graph: dict, ev: dict) -> list[str]:
     if not stated:
         return ["instances/graph.json has no `derived` block — nothing anchors the stated counts to code"]
     actual = {
-        "deploy_targets": ev["gr4_deploy_verify"]["deploy_count"],
-        "deploy_uncovered": len(ev["gr4_deploy_verify"]["uncovered"]),
         "guides": len(ev["guides"]),
         "domains": len(ev["domain_manifest"]["domains"]),
         "tier_bindings": len(ev["launch_profile"]["tier_bindings"]),
@@ -389,10 +387,9 @@ def check_site_agreement(ev: dict) -> list[str]:
     if not tb["sites"]["launch_profile"]:
         fails.append("no tier binding was read — the check ran over an empty subject")
 
-    # The declared span authors cover legacy installation and explicit shell connection.
-    # Each row carries its route so compatibility behavior cannot read as the private default.
+    # Each row carries the route that writes its span.
     uor = ev["user_owned_regions"][0]
-    required_authors = {"install.sh", "compose/assemble.py", "launch/shell_integration.py"}
+    required_authors = {"launch/shell_integration.py"}
     missing_authors = required_authors - set(uor["authoring_sites"])
     if missing_authors:
         fails.append(f"user-owned regions omit declared authors: {sorted(missing_authors)}")
@@ -933,6 +930,13 @@ def self_test(graph: dict, ev: dict, human_facing: dict, sources: dict) -> int:
         print("FAIL: subcommand extractor accepted a removed private dispatch", file=sys.stderr)
         return 1
 
+    # Over the real installer: a command that only a refusal names is not implemented.
+    installer = extractor.read(extractor.INSTALL)
+    if "  update)         cmd_update ;;\n" not in installer or "update" in extractor.subcommands(
+            installer.replace("  update)         cmd_update ;;\n", ""))["implemented"]:
+        print("FAIL: subcommand extractor counts `update` as implemented with its dispatch removed", file=sys.stderr)
+        return 1
+
     usage_fixture = ('usage() {\n  cat <<\'EOF\'\n'
                      '  agent-bios setup start   inspect the setup entrypoint\n'
                      '  agent-bios install  install the package\n'
@@ -1014,7 +1018,7 @@ def self_test(graph: dict, ev: dict, human_facing: dict, sources: dict) -> int:
         lambda fixture, observed: fixture.update(relationships=[]))))
 
     missing_shell = copy.deepcopy(ev)
-    missing_shell["user_owned_regions"][0]["authoring_sites"] = ["install.sh", "compose/assemble.py"]
+    missing_shell["user_owned_regions"][0]["authoring_sites"] = ["install.sh"]
     controls.append(("site agreement catches an omitted private shell author",
                      lambda: check_site_agreement(missing_shell)))
     unscoped = copy.deepcopy(ev)
@@ -1031,7 +1035,7 @@ def self_test(graph: dict, ev: dict, human_facing: dict, sources: dict) -> int:
     controls.append(("anchor liveness catches drifted evidence", lambda: check_anchor_liveness(g0)))
 
     g2 = copy.deepcopy(graph)
-    g2.setdefault("derived", {})["deploy_targets"] = 999
+    g2.setdefault("derived", {})["guides"] = 999
     controls.append(("derived agreement catches a wrong count", lambda: check_derived_agreement(g2, ev)))
 
     g3 = copy.deepcopy(graph)
@@ -1140,13 +1144,6 @@ def self_test(graph: dict, ev: dict, human_facing: dict, sources: dict) -> int:
     controls.append(("site agreement catches a template drifting from the launch profile",
                      lambda: check_site_agreement(evdrift)))
 
-    evfold = copy.deepcopy(ev)
-    uor = evfold["user_owned_regions"][0]
-    uor["regions"] = [r for r in uor["regions"] if r["authored_in"] == "install.sh"]
-    uor["authoring_sites"] = ["install.sh"]
-    controls.append(("site agreement catches the region extractor folding to one author",
-                     lambda: check_site_agreement(evfold)))
-
     evnoop = copy.deepcopy(ev)
     evnoop["user_owned_regions"][0]["regions"][0]["ops"] = []
     controls.append(("site agreement catches a span with no lifecycle op",
@@ -1163,7 +1160,7 @@ def self_test(graph: dict, ev: dict, human_facing: dict, sources: dict) -> int:
                      lambda: check_value_consumers(ev, hf_blank, sources)))
 
     hf_stale = dict(human_facing)
-    hf_stale["gr4_deploy_verify.uncovered"] = "planted: this field really is read"
+    hf_stale["guides.id_matches_filename"] = "planted: this field really is read"
     controls.append(("value consumers catch a stale human-facing registration",
                      lambda: check_value_consumers(ev, hf_stale, sources)))
 
@@ -1344,7 +1341,7 @@ def main() -> None:
     extractors = load_extractors()
     ev = {name: fn() for name, fn in extractors.EXTRACTORS.items()}
     # Consumers are the ontology's own tools; extract.py counts because one extractor feeding
-    # another is a real reader (gr4 consumes deploy_targets).
+    # another is a real reader.
     consumer_src = {p.name: p.read_text(encoding="utf-8") for p in sorted(ONTO.glob("*.py"))}
 
     if args.self_test:

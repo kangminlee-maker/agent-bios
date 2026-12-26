@@ -91,7 +91,7 @@ scans it proves nothing about it.
 subject population, never hand-listed; a hand-listed subject set silently excludes
 whatever is added later.
 *Instances:* gate → deploy target, negative control → gate, self-test → gate,
-activation canary → instructions rule, measurement instrument → guide.
+measurement instrument → guide.
 
 **`owes_removal`** — `from` writes something; `to` is what must be able to undo it.
 *Obligation:* **forward**.
@@ -124,16 +124,16 @@ manifestations).
 
 A kind states what enforcement is *available*; each edge instance records what it
 actually *has*: `derived`, `gated`, `partial`, or `unguarded`. Current distribution
-over EDGE_COUNT: 55 edges:
+over EDGE_COUNT: 54 edges:
 
 | Status | Edges | Reading |
 | --- | --- | --- |
 | `gated` | 20 | a named check compares the ends |
-| `unguarded` | 17 | the obligation is known and nothing enforces it |
+| `unguarded` | 16 | the obligation is known and nothing enforces it |
 | `partial` | 13 | some ends compared, some not |
 | `derived` | 5 | drift structurally impossible |
 
-UNGUARDED_EDGES: 17 is a disclosed work set, not a mandatory zero target. Decide
+UNGUARDED_EDGES: 16 is a disclosed work set, not a mandatory zero target. Decide
 which obligations merit enforcement and which should be accepted with reasons.
 Prioritize **widest blast radius per unit of work**: an `owes_entry`
 or `asserts` edge can usually be closed by deriving a subject set that is currently

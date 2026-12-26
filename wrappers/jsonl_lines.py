@@ -9,11 +9,9 @@ becomes two halves that do not parse — read as unreadable, or dropped, or, in 
 reader that keeps what it cannot parse, rejoined with "\\n" in place of the
 character it lost.
 
-It lives in wrappers/ because a reader of it is copied out of the package on its own:
-the compatibility install puts wrappers/claude_hermetic_evidence.py in the host's bin,
-and that helper finds this file beside itself and nowhere else, so the install puts
-this file beside it there too. Every other consumer loads it by path inside its own
-package root: compose/host_platform.py and learn/migrate-learnings.py as
+It lives in wrappers/ because wrappers/claude_hermetic_evidence.py finds it beside itself
+and nowhere else. Every other consumer loads it by path inside its own
+package root: compose/host_platform.py as
 ../wrappers/jsonl_lines.py, author-side session-distill/runlib through runlib/records.py.
 Shipped code may not import author-side code, so the owner is shipped.
 

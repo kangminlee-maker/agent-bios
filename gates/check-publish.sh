@@ -78,28 +78,46 @@ verify_payload_in_head() {   # $1: "PACK" | "PUBLISH"
            | python3 -c 'import json,sys; d=json.load(sys.stdin); pkg=d[0] if isinstance(d,list) else next(iter(d.values())); [print(f["path"]) for f in pkg["files"]]' 2>/dev/null)" \
     || die "$1 BLOCKED: cannot enumerate the npm packlist to compare against HEAD"
   [ -n "$plist" ] || die "$1 BLOCKED: the npm packlist came back empty — nothing to verify is not verified"
-  local want have
-  while IFS= read -r p; do
-    [ "$p" = provenance.json ] && continue
-    want="$(git rev-parse -q --verify "HEAD:$p" 2>/dev/null)" \
-      || die "$1 BLOCKED: the tarball would ship $p, which HEAD does not contain — locally ignored or excluded files ride npm packs invisibly"
-    have="$(git hash-object --no-filters -- "$p" 2>/dev/null)" \
-      || die "$1 BLOCKED: cannot hash $p to compare against HEAD"
-    [ "$want" = "$have" ] \
-      || die "$1 BLOCKED: $p on disk differs byte-wise from its HEAD blob — checkout filters (e.g. core.autocrlf) or attributes would ship bytes the stamped commit does not describe"
-    # Bytes and MODE are the two properties tar carries from the worktree, and
-    # core.filemode=false hides mode drift from status while the byte hash
-    # still matches — a shipped executable packed 0644 does not run.
-    hmode="$(git ls-tree HEAD -- "$p" 2>/dev/null | awk '{print $1; exit}')"
-    case "$hmode" in
-      100755) [ -x "$p" ] \
-        || die "$1 BLOCKED: $p is executable in HEAD but not on disk — the tarball would ship a non-executable copy (core.filemode=false hides this from status)" ;;
-      100644) [ ! -x "$p" ] \
-        || die "$1 BLOCKED: $p is not executable in HEAD but is on disk — the tarball would ship a mode the stamped commit does not describe" ;;
-    esac
-  done <<PLIST
-$plist
-PLIST
+  local drift
+  drift="$(AGENT_BIOS_PACKLIST="$plist" python3 - "$1" <<'PYEOF'
+# One ls-tree and one hash-object answer for the whole packlist; asked per path, the same three
+# questions started about 900 processes a run.
+import os, subprocess, sys
+what = sys.argv[1]
+def stop(text):
+    print(f"{what} BLOCKED: {text}"); sys.exit(0)
+paths = [p for p in os.environ["AGENT_BIOS_PACKLIST"].splitlines() if p and p != "provenance.json"]
+if not paths:
+    stop("the npm packlist names nothing but the stamp — nothing to verify is not verified")
+tree = subprocess.run(["git", "ls-tree", "-r", "-z", "HEAD"], capture_output=True)
+if tree.returncode:
+    stop("git ls-tree failed, so HEAD cannot be compared with the tarball")
+head = {}
+for row in tree.stdout.split(b"\0"):
+    if row:
+        meta, name = row.split(b"\t", 1)
+        mode, _kind, blob = meta.split()
+        head[os.fsdecode(name)] = (mode.decode(), blob.decode())
+for p in paths:
+    if p not in head:
+        stop(f"the tarball would ship {p}, which HEAD does not contain — locally ignored or excluded files ride npm packs invisibly")
+hashed = subprocess.run(["git", "hash-object", "--no-filters", "--stdin-paths"], capture_output=True,
+                        input=b"".join(os.fsencode(p) + b"\n" for p in paths))
+blobs = hashed.stdout.decode().split()
+if hashed.returncode or len(blobs) != len(paths):
+    stop(f"cannot hash {paths[min(len(blobs), len(paths) - 1)]} to compare against HEAD")
+for p, have in zip(paths, blobs):
+    mode, want = head[p]
+    if want != have:
+        stop(f"{p} on disk differs byte-wise from its HEAD blob — checkout filters (e.g. core.autocrlf) or attributes would ship bytes the stamped commit does not describe")
+    runs = os.access(p, os.X_OK)
+    if mode == "100755" and not runs:
+        stop(f"{p} is executable in HEAD but not on disk — the tarball would ship a non-executable copy (core.filemode=false hides this from status)")
+    if mode == "100644" and runs:
+        stop(f"{p} is not executable in HEAD but is on disk — the tarball would ship a mode the stamped commit does not describe")
+PYEOF
+)" || die "$1 BLOCKED: the packlist could not be compared against HEAD"
+  [ -z "$drift" ] || die "$drift"
   # The OTHER direction: nothing HEAD ships may be missing from the packlist.
   # A .npmignore in a shipped subtree — even one hidden from git by local
   # excludes — SUBTRACTS committed payload silently, and the shipped global
@@ -186,6 +204,10 @@ cmd_stamp() {
   [ -f provenance.json ] && [ ! -L provenance.json ] \
     || die "PACK BLOCKED: provenance.json is not a regular file after the write — npm would not pack it"
   printf 'provenance: %s (dirty=%s)\n' "$commit" "$dirty"
+  # A tarball published by hand runs no lifecycle, so --guard never asks. Packing is not publishing (tests
+  # and CI pack too), so the missing record is said here rather than refused.
+  [ "$dirty" = true ] || bash "$(dirname "$0")/full-run.sh" --recorded HEAD \
+    || printf 'pack: NOTE no full gate run passed on this tree; before publishing this tarball run: bash gates/full-run.sh\n' >&2
 }
 
 cmd_guard() {
@@ -200,6 +222,10 @@ cmd_guard() {
     exit 1
   fi
   verify_payload_in_head "PUBLISH"
+  # A commit ran only the legs its paths need, so what every gate said about this tree is a question of
+  # its own, and the record gates/full-run.sh leaves is its answer.
+  bash "$(dirname "$0")/full-run.sh" --recorded HEAD \
+    || die "PUBLISH BLOCKED: no full gate run passed on the tree of HEAD; run: bash gates/full-run.sh"
   # Containment must be judged against the LIVE remote: locally cached
   # remote-tracking refs outlive deleted and force-pushed branches, and a stale
   # one would vouch for a commit nobody can fetch. Publish needs the network
@@ -270,6 +296,18 @@ self_test() {
   cg checkout -q --detach "$seat" || die "self-test: could not seat the clone on $seat"
 
   say() { printf 'self-test [%s] %s\n' "$1" "$2"; [ "$1" = FAIL ] && fails=$((fails+1)); return 0; }
+
+  # The guard asks for a full gate run's record on this tree. The clone has none yet, which is the
+  # refusal's own control; planted after it, the record holds for every control below, whose commits are
+  # empty and keep the tree.
+  out="$(in_clone --guard 2>&1)" && rc=0 || rc=$?
+  if [ "$rc" -ne 0 ] && grep -q "no full gate run passed" <<<"$out"; then
+    say OK "a tree without a full gate run is refused by name"
+  else
+    say FAIL "a tree no full gate run judged passed the guard (rc=$rc)"
+  fi
+  mkdir -p "$tmp/clone/.git/agent-bios-full-run"
+  echo planted > "$tmp/clone/.git/agent-bios-full-run/$(cg rev-parse 'HEAD^{tree}')"
 
   # Positive control first, so a later failure is attributable to its mutation.
   if in_clone --guard >/dev/null 2>&1; then

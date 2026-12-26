@@ -88,6 +88,84 @@ class InstructionsMigrationTests(unittest.TestCase):
         self.assertEqual(private, {p: p.read_bytes() for p in legacy})
         self.assertTrue(instance.verify()['stored'])
 
+    def test_every_file_the_global_installer_copied_is_recognized(self):
+        """What install.sh's deploy_file calls named while it had them, the helpers added last included:
+        one unrecognized path makes migrate refuse the whole installation."""
+        package = json.loads((self.repo / 'package.json').read_text())
+        for source in ('wrappers/codex-run.sh', 'wrappers/codex-helm.sh', 'wrappers/codex_frame_filter.py',
+                       'wrappers/codex_protocol.py', 'wrappers/claude-run.sh',
+                       'wrappers/claude_hermetic_evidence.py', 'wrappers/jsonl_lines.py',
+                       'launch/agent-launch.zsh', 'launch/claude_subcommands.py', 'compose/host_platform.py'):
+            target = self.repo / source
+            if not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((Path(__file__).resolve().parents[1] / source).read_bytes())
+                package['files'].append(source)
+        (self.repo / 'package.json').write_text(json.dumps(package))
+        instance, _ = self.legacy()
+        copied = [instance.codex_root / 'bin' / name for name in
+                  ('codex-run', 'codex-helm', 'codex_frame_filter.py', 'codex_protocol.py')]
+        copied += [instance.claude_root / 'bin' / name for name in
+                   ('claude-run', 'claude_hermetic_evidence.py', 'jsonl_lines.py')]
+        copied += [instance.launch_root / name for name in
+                   ('shell.zsh', 'claude_subcommands.py', 'host_platform.py')]
+        mine = instance.codex_root / 'bin' / 'my-own-tool'
+        for path in (*copied, mine):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('# copied by an older release\n')
+        with (self.state / 'manifest.txt').open('a') as target:
+            target.write(''.join(f'{path}\n' for path in copied))
+        preview = instance.migrate()
+        self.assertEqual([], preview['needs_action'])
+        self.assertLessEqual({str(path) for path in copied}, set(preview['deletes']))
+        instance.migrate(apply=True, yes=True)
+        self.assertTrue(mine.is_file())
+        self.assertEqual([], [path for path in copied[:7] if path.exists()])
+
+    def test_the_saved_domain_selection_survives(self):
+        known = sorted(json.loads((self.repo / 'compose/domains.json').read_text())['domains'])
+        self.assertTrue(known)
+        for number, saved in enumerate(([], known[:1])):
+            with self.subTest(saved=saved):
+                if number:
+                    self.tearDown()
+                    self.setUp()
+                instance, _ = self.legacy()
+                selection = self.state / 'selection.json'
+                selection.write_text(json.dumps({'version': 1, 'domains': saved}))
+                preview = instance.migrate()
+                self.assertEqual(([], saved), (preview['needs_action'], preview['selection']))
+                instance.migrate(apply=True, yes=True)
+                self.assertFalse(selection.exists())
+                self.assertEqual([f'@agent-bios/core/{name}' for name in saved], instance._old_record()['selection'])
+
+    def test_an_unreadable_domain_selection_stops_before_any_write(self):
+        instance, _ = self.legacy()
+        selection = self.state / 'selection.json'
+        for body in ('{', '{"domains": "all"}', '{"domains": ["no-such-domain"]}'):
+            with self.subTest(body=body):
+                selection.write_text(body)
+                self.assertIn('saved domain selection', ' '.join(instance.migrate()['needs_action']))
+                with self.assertRaises(InstallError):
+                    instance.migrate(apply=True, yes=True)
+                self.assertEqual(body, selection.read_text())
+
+    def test_an_edited_config_marker_is_refused_with_the_settings_after_it_kept(self):
+        instance, _ = self.legacy()
+        config = self.codex / 'config.toml'
+        begin, end = '# >>> agent-bios additions >>>', '# <<< agent-bios additions <<<'
+        for block in (f'{begin}\na = 1\n{end} my note\n', f'{end}\n{begin}\na = 1\n', f'{begin}\na = 1\n'):
+            with self.subTest(block=block):
+                body = f'model = "x"\n{block}[projects]\nmine = 1\n'
+                config.write_text(body)
+                self.assertIn('Codex config additions', ' '.join(instance.migrate()['needs_action']))
+                with self.assertRaises(InstallError):
+                    instance.migrate(apply=True, yes=True)
+                self.assertEqual(body, config.read_text())
+        config.write_text(f'model = "x"\n{begin}\na = 1\n{end}\n[projects]\nmine = 1\n')
+        instance.migrate(apply=True, yes=True)
+        self.assertEqual('model = "x"\n[projects]\nmine = 1\n', config.read_text())
+
     def test_central_only_and_plain_codex_do_not_require_learning_source(self):
         self.codex.mkdir(parents=True)
         for body in ('personal instructions\n', f'user\n{CENTRAL_START}\ncentral\n{CENTRAL_END}\n'):

@@ -18,8 +18,8 @@
 #
 # check-package.sh is cheap and guards the one failure class that is invisible
 # from a clone: a runtime path the installer reads but the npm payload omits.
-# check-parity.sh owns everything else, each leg with its own --self-test, and takes minutes:
-# AGENTS.md section 3 holds the measured figure and what bounds it.
+# check-parity.sh owns everything else, each leg with its own --self-test. A commit runs the legs its
+# paths need; AGENTS.md section 3 holds the stages and the measured figures.
 set -u
 # A self-test's stop-at-first-failure mode is for a person narrowing one failure. The gates below judge
 # every control, so a setting inherited from the committer's shell is dropped before either runs.
@@ -44,7 +44,9 @@ WORKTREE_BEFORE="$(git config --get core.worktree 2>/dev/null || true)"
 # REPLACES the first rather than adding to it, so a per-file trap would leak the other.
 SNAP_INDEX=""
 STAGE=""
+CHANGED=""
 cleanup() {
+  [ -n "$CHANGED" ] && rm -f "$CHANGED"
   [ -n "$STAGE" ] && rm -rf "$STAGE"
   [ -n "$SNAP_INDEX" ] && rm -f "$SNAP_INDEX"
   return 0
@@ -73,6 +75,12 @@ git archive "$TREE" | tar -x -C "$STAGE" || { echo "pre-commit: cannot materiali
 staged_count="$(GIT_INDEX_FILE="$SNAP_INDEX" git diff --cached --name-only | wc -l | tr -d ' ')"
 [ "$staged_count" -gt 0 ] || { echo "pre-commit: nothing staged"; exit 0; }
 
+# The umbrella leaves out the long legs these paths do not need (gates/leg_areas.py); gates/full-run.sh
+# runs every leg before a merge to main and before a publish. A rename counts as both of its paths.
+CHANGED="$(mktemp "${TMPDIR:-/tmp}/agent-bios-precommit-changed.XXXXXX")" || exit 1
+GIT_INDEX_FILE="$SNAP_INDEX" git diff --cached --name-only --no-renames -z >"$CHANGED" || {
+  echo "pre-commit: cannot list the staged paths" >&2; exit 1; }
+
 fail=0
 for gate in gates/check-package.sh gates/check-parity.sh; do
   [ -x "$STAGE/$gate" ] || { echo "pre-commit: missing or non-executable in the index: $gate"; exit 1; }
@@ -84,7 +92,7 @@ for gate in gates/check-package.sh gates/check-parity.sh; do
   # and every gate that lists tracked files judges nothing; and the live index moves
   # under a concurrent session. The snapshot answers both.
   if ! ( cd "$STAGE" && GIT_DIR="$GIT_DIR_ABS" GIT_WORK_TREE="$STAGE" \
-         GIT_INDEX_FILE="$SNAP_INDEX" "./$gate" ); then
+         GIT_INDEX_FILE="$SNAP_INDEX" AGENT_BIOS_PARITY_CHANGED="$CHANGED" "./$gate" ); then
     echo "pre-commit: FAILED $gate"
     fail=1
   fi

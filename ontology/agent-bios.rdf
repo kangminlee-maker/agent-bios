@@ -128,7 +128,7 @@
 
     <owl:Class rdf:about="http://agent-bios.local/ontology/agent-bios/Wrapper">
         <rdfs:label>Wrapper</rdfs:label>
-        <rdfs:comment>An internal dispatch script loaded from the selected package; explicit legacy installation also deploys wrapper copies. Family F3 Capability binding; reaches P1/P3/P4/P5; guard unguarded</rdfs:comment>
+        <rdfs:comment>An internal dispatch script loaded from the selected package. Family F3 Capability binding; reaches P1/P3/P4/P5; guard unguarded</rdfs:comment>
         <ont:icon>🔌</ont:icon>
         <ont:color>#D13438</ont:color>
     </owl:Class>
@@ -149,7 +149,7 @@
 
     <owl:Class rdf:about="http://agent-bios.local/ontology/agent-bios/DeployTarget">
         <rdfs:label>DeployTarget</rdfs:label>
-        <rdfs:comment>A bounded owned write: private releases and launcher projections, an explicitly registered app discovery link, or native instructions destinations on the compatibility route. Family F4 Distribution mechanism; reaches P1/P4/P6; guard partial</rdfs:comment>
+        <rdfs:comment>A bounded owned write: private releases and launcher projections, or an explicitly registered app discovery link. Family F4 Distribution mechanism; reaches P1/P4/P6; guard partial</rdfs:comment>
         <ont:icon>🚚</ont:icon>
         <ont:color>#FFB900</ont:color>
     </owl:Class>
@@ -163,7 +163,7 @@
 
     <owl:Class rdf:about="http://agent-bios.local/ontology/agent-bios/DeploymentManifest">
         <rdfs:label>DeploymentManifest</rdfs:label>
-        <rdfs:comment>Ownership records for removal: private installation metadata, shell receipts and exact app bridge generations; legacy deployment uses manifest.txt. Family F4 Distribution mechanism; reaches P4/P5; guard unguarded</rdfs:comment>
+        <rdfs:comment>Ownership records for removal: private installation metadata, shell receipts and exact app bridge generations. Family F4 Distribution mechanism; reaches P4/P5; guard unguarded</rdfs:comment>
         <ont:icon>🚚</ont:icon>
         <ont:color>#D13438</ont:color>
     </owl:Class>
@@ -177,7 +177,7 @@
 
     <owl:Class rdf:about="http://agent-bios.local/ontology/agent-bios/Migration">
         <rdfs:label>Migration</rdfs:label>
-        <rdfs:comment>An explicit transform of owned legacy state into private state, with pinned release authority and replayable cleanup; compatibility installer migrations remain on their selected route. Family F4 Distribution mechanism; reaches P1/P5; guard unguarded</rdfs:comment>
+        <rdfs:comment>An explicit transform of what the retired global installer deployed into private state, with pinned release authority and replayable cleanup. Family F4 Distribution mechanism; reaches P1/P5; guard unguarded</rdfs:comment>
         <ont:icon>🚚</ont:icon>
         <ont:color>#D13438</ont:color>
     </owl:Class>
@@ -191,7 +191,7 @@
 
     <owl:Class rdf:about="http://agent-bios.local/ontology/agent-bios/UserOwnedFileRegion">
         <rdfs:label>UserOwnedFileRegion</rdfs:label>
-        <rdfs:comment>A bounded managed span or discovery entry in user-owned native state: optional shell wiring and explicit app bridge registration; globals remain preserved outside explicit legacy cleanup. Family F4 Distribution mechanism; reaches P1/P4/P5/P6; guard partial</rdfs:comment>
+        <rdfs:comment>A bounded managed span or discovery entry in user-owned native state: optional shell wiring and explicit app bridge registration; globals remain preserved outside explicit migration cleanup. Family F4 Distribution mechanism; reaches P1/P4/P5/P6; guard partial</rdfs:comment>
         <ont:icon>🚚</ont:icon>
         <ont:color>#FFB900</ont:color>
     </owl:Class>
@@ -243,13 +243,6 @@
         <rdfs:comment>An executable negative-control entrypoint reached from the parity driver. Family F5 Assurance; reaches P1/P5/P6; guard gated</rdfs:comment>
         <ont:icon>🛡️</ont:icon>
         <ont:color>#0078D4</ont:color>
-    </owl:Class>
-
-    <owl:Class rdf:about="http://agent-bios.local/ontology/agent-bios/ActivationCanary">
-        <rdfs:label>ActivationCanary</rdfs:label>
-        <rdfs:comment>Separates bytes being on disk from the agent actually reading them. Family F5 Assurance; reaches P1/P5; guard unguarded</rdfs:comment>
-        <ont:icon>🛡️</ont:icon>
-        <ont:color>#D13438</ont:color>
     </owl:Class>
 
     <owl:Class rdf:about="http://agent-bios.local/ontology/agent-bios/MeasurementInstrument">
@@ -1098,7 +1091,7 @@
         <rdfs:label>anchor</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/DeployTarget"/>
         <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
-        <rdfs:comment>install.sh deploy_file, compose/instructions_install.py InstructionsInstaller.install, compose/instructions_app.py, compose/app_bridge/agents/openai.yaml</rdfs:comment>
+        <rdfs:comment>compose/instructions_install.py InstructionsInstaller.install, compose/instructions_app.py, compose/app_bridge/agents/openai.yaml</rdfs:comment>
         <ont:propertyType>string</ont:propertyType>
     </owl:DatatypeProperty>
 
@@ -1180,7 +1173,7 @@
         <rdfs:label>anchor</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/DeploymentManifest"/>
         <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
-        <rdfs:comment>install.sh deploy_file, compose/instructions_install.py PRIVATE_RECORD, launch/shell_integration.py, compose/instructions_app.py</rdfs:comment>
+        <rdfs:comment>compose/instructions_install.py PRIVATE_RECORD, launch/shell_integration.py, compose/instructions_app.py</rdfs:comment>
         <ont:propertyType>string</ont:propertyType>
     </owl:DatatypeProperty>
 
@@ -1221,7 +1214,7 @@
         <rdfs:label>anchor</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/StateArtifact"/>
         <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
-        <rdfs:comment>compose/instructions_store.py, compose/instructions_session.py, compose/instructions_transaction.py, compose/instructions_understand.py, compose/instructions-state.py, compose/prune-backups.py, compose/write-update-cache.py, compose/instructions_install.py, compose/instructions_import.py, compose/instructions_app.py, compose/instructions_setup_cli.py</rdfs:comment>
+        <rdfs:comment>compose/instructions_store.py, compose/instructions_session.py, compose/instructions_transaction.py, compose/instructions_understand.py, compose/instructions-state.py, compose/write-update-cache.py, compose/instructions_install.py, compose/instructions_import.py, compose/instructions_app.py, compose/instructions_setup_cli.py</rdfs:comment>
         <ont:propertyType>string</ont:propertyType>
     </owl:DatatypeProperty>
 
@@ -1262,7 +1255,7 @@
         <rdfs:label>anchor</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/Migration"/>
         <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
-        <rdfs:comment>compose/instructions_install.py InstructionsInstaller.migrate, compose/instructions_transaction.py, install.sh migrate_state, learn/migrate-learnings.py</rdfs:comment>
+        <rdfs:comment>compose/instructions_install.py InstructionsInstaller.migrate, compose/instructions_transaction.py</rdfs:comment>
         <ont:propertyType>string</ont:propertyType>
     </owl:DatatypeProperty>
 
@@ -1344,7 +1337,7 @@
         <rdfs:label>anchor</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/UserOwnedFileRegion"/>
         <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
-        <rdfs:comment>launch/shell_integration.py, compose/instructions_install.py, compose/assemble.py, codex/config-additions.toml, compose/instructions_app.py, compose/app_bridge/agents/openai.yaml</rdfs:comment>
+        <rdfs:comment>launch/shell_integration.py, compose/instructions_install.py, codex/config-additions.toml, compose/instructions_app.py, compose/app_bridge/agents/openai.yaml</rdfs:comment>
         <ont:propertyType>string</ont:propertyType>
     </owl:DatatypeProperty>
 
@@ -1635,47 +1628,6 @@
         <ont:propertyType>string</ont:propertyType>
     </owl:DatatypeProperty>
 
-    <owl:DatatypeProperty rdf:about="http://agent-bios.local/ontology/agent-bios/activation-canary_entityId">
-        <rdfs:label>entityId</rdfs:label>
-        <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/ActivationCanary"/>
-        <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
-        <rdfs:comment>activation-canary</rdfs:comment>
-        <ont:isIdentifier rdf:datatype="http://www.w3.org/2001/XMLSchema#boolean">true</ont:isIdentifier>
-        <ont:propertyType>string</ont:propertyType>
-    </owl:DatatypeProperty>
-
-    <owl:DatatypeProperty rdf:about="http://agent-bios.local/ontology/agent-bios/activation-canary_family">
-        <rdfs:label>family</rdfs:label>
-        <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/ActivationCanary"/>
-        <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
-        <rdfs:comment>F5 Assurance</rdfs:comment>
-        <ont:propertyType>string</ont:propertyType>
-    </owl:DatatypeProperty>
-
-    <owl:DatatypeProperty rdf:about="http://agent-bios.local/ontology/agent-bios/activation-canary_reaches">
-        <rdfs:label>reaches</rdfs:label>
-        <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/ActivationCanary"/>
-        <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
-        <rdfs:comment>P1/P5</rdfs:comment>
-        <ont:propertyType>string</ont:propertyType>
-    </owl:DatatypeProperty>
-
-    <owl:DatatypeProperty rdf:about="http://agent-bios.local/ontology/agent-bios/activation-canary_guard">
-        <rdfs:label>guard</rdfs:label>
-        <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/ActivationCanary"/>
-        <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
-        <rdfs:comment>unguarded</rdfs:comment>
-        <ont:propertyType>string</ont:propertyType>
-    </owl:DatatypeProperty>
-
-    <owl:DatatypeProperty rdf:about="http://agent-bios.local/ontology/agent-bios/activation-canary_anchor">
-        <rdfs:label>anchor</rdfs:label>
-        <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/ActivationCanary"/>
-        <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
-        <rdfs:comment>compose/canary.sh</rdfs:comment>
-        <ont:propertyType>string</ont:propertyType>
-    </owl:DatatypeProperty>
-
     <owl:DatatypeProperty rdf:about="http://agent-bios.local/ontology/agent-bios/measurement-instrument_entityId">
         <rdfs:label>entityId</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/MeasurementInstrument"/>
@@ -1754,7 +1706,7 @@
         <rdfs:label>anchor</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/HostPrerequisite"/>
         <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
-        <rdfs:comment>install.sh check_prereqs, compose/instructions_install.py, compose/instructions_setup.py</rdfs:comment>
+        <rdfs:comment>compose/instructions_setup.py, compose/instructions_install.py, install.sh</rdfs:comment>
         <ont:propertyType>string</ont:propertyType>
     </owl:DatatypeProperty>
 
@@ -1846,7 +1798,7 @@
         <rdfs:label>points_to</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/InstructionsRule"/>
         <rdfs:range rdf:resource="http://agent-bios.local/ontology/agent-bios/Guide"/>
-        <rdfs:comment>The private compiler emits router links for selected relevant guides; legacy global pointers remain only on the retained deployment route. Edge kind requires; enforcement gated</rdfs:comment>
+        <rdfs:comment>The private compiler emits router links for selected relevant guides. Edge kind requires; enforcement gated</rdfs:comment>
         <ont:cardinality>one-to-many</ont:cardinality>
         <ont:fromEntityId>InstructionsRule</ont:fromEntityId>
         <ont:toEntityId>Guide</ont:toEntityId>
@@ -1906,7 +1858,7 @@
         <rdfs:label>composes</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/InstructionsAssembler"/>
         <rdfs:range rdf:resource="http://agent-bios.local/ontology/agent-bios/InstructionsRule"/>
-        <rdfs:comment>The private catalog compiler composes selected items into an activated snapshot; the legacy assembler composes a global bundle only on its retained legacy route. Edge kind projects_to; enforcement gated</rdfs:comment>
+        <rdfs:comment>The private catalog compiler composes selected items into an activated snapshot. Edge kind projects_to; enforcement gated</rdfs:comment>
         <ont:cardinality>one-to-many</ont:cardinality>
         <ont:fromEntityId>InstructionsAssembler</ont:fromEntityId>
         <ont:toEntityId>InstructionsRule</ont:toEntityId>
@@ -1916,7 +1868,7 @@
         <rdfs:label>registers</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/InstructionsAssembler"/>
         <rdfs:range rdf:resource="http://agent-bios.local/ontology/agent-bios/Hook"/>
-        <rdfs:comment>The private compiler emits selected native event carriers for per-session host delivery; the explicit legacy assembler merges its owned settings registrations. Edge kind controls; enforcement gated</rdfs:comment>
+        <rdfs:comment>The private compiler emits selected native event carriers for per-session host delivery. Edge kind controls; enforcement gated</rdfs:comment>
         <ont:cardinality>one-to-many</ont:cardinality>
         <ont:fromEntityId>InstructionsAssembler</ont:fromEntityId>
         <ont:toEntityId>Hook</ont:toEntityId>
@@ -2036,7 +1988,7 @@
         <rdfs:label>performs</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/CliSubcommand"/>
         <rdfs:range rdf:resource="http://agent-bios.local/ontology/agent-bios/DeployTarget"/>
-        <rdfs:comment>Private install stores a pinned release and owns launcher projections; the explicit legacy install route writes native instructions destinations. Edge kind controls; enforcement partial</rdfs:comment>
+        <rdfs:comment>Private install stores a pinned release and owns launcher projections. Edge kind controls; enforcement partial</rdfs:comment>
         <ont:cardinality>one-to-many</ont:cardinality>
         <ont:fromEntityId>CliSubcommand</ont:fromEntityId>
         <ont:toEntityId>DeployTarget</ont:toEntityId>
@@ -2046,7 +1998,7 @@
         <rdfs:label>records_in</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/DeployTarget"/>
         <rdfs:range rdf:resource="http://agent-bios.local/ontology/agent-bios/DeploymentManifest"/>
-        <rdfs:comment>Each writer preserves verifiable ownership for removal: private install metadata, shell receipt, app bridge generation or compatibility manifest. Edge kind owes_removal; enforcement unguarded</rdfs:comment>
+        <rdfs:comment>Each writer preserves verifiable ownership for removal: private install metadata, shell receipt or app bridge generation. Edge kind owes_removal; enforcement unguarded</rdfs:comment>
         <ont:cardinality>many-to-one</ont:cardinality>
         <ont:fromEntityId>DeployTarget</ont:fromEntityId>
         <ont:toEntityId>DeploymentManifest</ont:toEntityId>
@@ -2056,7 +2008,7 @@
         <rdfs:label>asserts</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/Gate"/>
         <rdfs:range rdf:resource="http://agent-bios.local/ontology/agent-bios/DeployTarget"/>
-        <rdfs:comment>Runtime private verification and instructions tests check private writes; ontology/extract.py separately discloses legacy deploy targets without complete verify assertions. Edge kind asserts; enforcement unguarded</rdfs:comment>
+        <rdfs:comment>Runtime private verification and instructions tests check private writes. Edge kind asserts; enforcement unguarded</rdfs:comment>
         <ont:cardinality>many-to-many</ont:cardinality>
         <ont:fromEntityId>Gate</ont:fromEntityId>
         <ont:toEntityId>DeployTarget</ont:toEntityId>
@@ -2116,7 +2068,7 @@
         <rdfs:label>excluded_from</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/UserOwnedFileRegion"/>
         <rdfs:range rdf:resource="http://agent-bios.local/ontology/agent-bios/DeploymentManifest"/>
-        <rdfs:comment>User-owned files require bounded span cleanup; the private shell receipt and explicit legacy migration preserve surrounding bytes. Edge kind owes_removal; enforcement partial</rdfs:comment>
+        <rdfs:comment>User-owned files require bounded span cleanup; the private shell receipt and explicit migration preserve surrounding bytes. Edge kind owes_removal; enforcement partial</rdfs:comment>
         <ont:cardinality>many-to-one</ont:cardinality>
         <ont:fromEntityId>UserOwnedFileRegion</ont:fromEntityId>
         <ont:toEntityId>DeploymentManifest</ont:toEntityId>
@@ -2162,16 +2114,6 @@
         <ont:toEntityId>Gate</ont:toEntityId>
     </owl:ObjectProperty>
 
-    <owl:ObjectProperty rdf:about="http://agent-bios.local/ontology/agent-bios/canary-proves-load">
-        <rdfs:label>confirms_load</rdfs:label>
-        <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/ActivationCanary"/>
-        <rdfs:range rdf:resource="http://agent-bios.local/ontology/agent-bios/InstructionsRule"/>
-        <rdfs:comment>Bytes on disk is not the agent reading them. Edge kind asserts; enforcement unguarded</rdfs:comment>
-        <ont:cardinality>one-to-many</ont:cardinality>
-        <ont:fromEntityId>ActivationCanary</ont:fromEntityId>
-        <ont:toEntityId>InstructionsRule</ont:toEntityId>
-    </owl:ObjectProperty>
-
     <owl:ObjectProperty rdf:about="http://agent-bios.local/ontology/agent-bios/instrument-measures-guide">
         <rdfs:label>measures</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/MeasurementInstrument"/>
@@ -2196,7 +2138,7 @@
         <rdfs:label>runs</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/CliSubcommand"/>
         <rdfs:range rdf:resource="http://agent-bios.local/ontology/agent-bios/Migration"/>
-        <rdfs:comment>Explicit migrate coordinates legacy cleanup and private installation; compatibility install runs its own migrations before deploy writes. Edge kind precedes; enforcement unguarded</rdfs:comment>
+        <rdfs:comment>Explicit migrate retires what the global installer deployed, then installs privately. Edge kind precedes; enforcement unguarded</rdfs:comment>
         <ont:cardinality>one-to-many</ont:cardinality>
         <ont:fromEntityId>CliSubcommand</ont:fromEntityId>
         <ont:toEntityId>Migration</ont:toEntityId>
@@ -2216,7 +2158,7 @@
         <rdfs:label>writes</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/DeployTarget"/>
         <rdfs:range rdf:resource="http://agent-bios.local/ontology/agent-bios/StateArtifact"/>
-        <rdfs:comment>Private installation writes its ownership record, baseline reference and status; compatibility install writes its version marker. Edge kind projects_to; enforcement partial</rdfs:comment>
+        <rdfs:comment>Private installation writes its ownership record, baseline reference and status. Edge kind projects_to; enforcement partial</rdfs:comment>
         <ont:cardinality>one-to-many</ont:cardinality>
         <ont:fromEntityId>DeployTarget</ont:fromEntityId>
         <ont:toEntityId>StateArtifact</ont:toEntityId>
@@ -2246,7 +2188,7 @@
         <rdfs:label>redirects</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/EnvironmentVariable"/>
         <rdfs:range rdf:resource="http://agent-bios.local/ontology/agent-bios/DeployTarget"/>
-        <rdfs:comment>CLAUDE_CONFIG_DIR and CODEX_HOME relocate destinations only on the retained legacy deployment route; private instructions state uses its own roots. Edge kind controls; enforcement unguarded</rdfs:comment>
+        <rdfs:comment>CLAUDE_CONFIG_DIR and CODEX_HOME name the native host roots that migration cleans up; AGENT_BIOS_STATE_DIR and ZDOTDIR relocate private destinations. Edge kind controls; enforcement unguarded</rdfs:comment>
         <ont:cardinality>one-to-many</ont:cardinality>
         <ont:fromEntityId>EnvironmentVariable</ont:fromEntityId>
         <ont:toEntityId>DeployTarget</ont:toEntityId>
@@ -2256,7 +2198,7 @@
         <rdfs:label>determines_removal</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/DeploymentManifest"/>
         <rdfs:range rdf:resource="http://agent-bios.local/ontology/agent-bios/CliSubcommand"/>
-        <rdfs:comment>Private install records, shell receipts and verified app bridge generations determine bounded removal; compatibility uninstall replays manifest.txt. Edge kind controls; enforcement unguarded</rdfs:comment>
+        <rdfs:comment>Private install records, shell receipts and verified app bridge generations determine bounded removal. Edge kind controls; enforcement unguarded</rdfs:comment>
         <ont:cardinality>one-to-one</ont:cardinality>
         <ont:fromEntityId>DeploymentManifest</ont:fromEntityId>
         <ont:toEntityId>CliSubcommand</ont:toEntityId>
@@ -2286,7 +2228,7 @@
         <rdfs:label>must_precede</rdfs:label>
         <rdfs:domain rdf:resource="http://agent-bios.local/ontology/agent-bios/Migration"/>
         <rdfs:range rdf:resource="http://agent-bios.local/ontology/agent-bios/DeployTarget"/>
-        <rdfs:comment>The explicit legacy install route runs migrate_user_presets before overwriting profiles.toml. Edge kind precedes; enforcement unguarded</rdfs:comment>
+        <rdfs:comment>Migration retires the global deployment before its install phase writes the private one. Edge kind precedes; enforcement unguarded</rdfs:comment>
         <ont:cardinality>one-to-many</ont:cardinality>
         <ont:fromEntityId>Migration</ont:fromEntityId>
         <ont:toEntityId>DeployTarget</ont:toEntityId>

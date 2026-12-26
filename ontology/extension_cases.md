@@ -30,7 +30,7 @@ P1/P2/P3/P4/P5/P6) — anchored at `claude/guides/*.md guide_id frontmatter`.
 
 | Counterpart | Kind / direction | Enforcement | Why |
 | --- | --- | --- | --- |
-| InstructionsRule | requires ← | gated | The private compiler emits router links for selected relevant guides; legacy global pointers remain only on the retained deployment route |
+| InstructionsRule | requires ← | gated | The private compiler emits router links for selected relevant guides |
 | Hook | requires ← | gated | domains.json hooks[].source_guide binds a hook to the guide it enforces |
 | Domain | owes_entry → | gated | Every instruction unit carries a domains[] membership |
 | TierBinding | lockstep_with ← | partial | The prompting guide's targets: is gated; its Environment Binding table is not |
@@ -75,19 +75,19 @@ P1/P4/P5/P6) — anchored at `launch/agent-launch.toml [hosts.*.tiers.*]`.
 
 ## EC-3: Add a deploy target
 
-**Situation.** install.sh gains a new deploy_file/deploy_glob call.
+**Situation.** InstructionsInstaller gains a new owned projection.
 
 **Entity.** `DeployTarget` (F4, guard partial, reaches
-P1/P4/P6) — anchored at `install.sh deploy_file, compose/instructions_install.py InstructionsInstaller.install, compose/instructions_app.py, compose/app_bridge/agents/openai.yaml`.
+P1/P4/P6) — anchored at `compose/instructions_install.py InstructionsInstaller.install, compose/instructions_app.py, compose/app_bridge/agents/openai.yaml`.
 
 ### Impact — computed from the obligation graph
 
 | Counterpart | Kind / direction | Enforcement | Why |
 | --- | --- | --- | --- |
-| DeploymentManifest | owes_removal → | **unguarded** | Each writer preserves verifiable ownership for removal: private install metadata, shell receipt, app bridge generation or compatibility manifest |
-| Gate | asserts ← | **unguarded** | Runtime private verification and instructions tests check private writes; ontology/extract.py separately discloses legacy deploy targets without complete verify assertions |
+| DeploymentManifest | owes_removal → | **unguarded** | Each writer preserves verifiable ownership for removal: private install metadata, shell receipt or app bridge generation |
+| Gate | asserts ← | **unguarded** | Runtime private verification and instructions tests check private writes |
 | PayloadEntry | owes_entry → | derived | check-package.sh greps real $REPO references rather than holding a list |
-| StateArtifact | projects_to → | partial | Private installation writes its ownership record, baseline reference and status; compatibility install writes its version marker |
+| StateArtifact | projects_to → | partial | Private installation writes its ownership record, baseline reference and status |
 | ShellInterception | lockstep_with ← | partial | Optional shell restore owns the shell.zsh script and receipt; its bounded .zshrc block remains a user-owned region |
 
 ### Verification checklist
@@ -112,9 +112,9 @@ P1/P3/P4/P5) — anchored at `install.sh, compose/instructions.py, compose/instr
 
 | Counterpart | Kind / direction | Enforcement | Why |
 | --- | --- | --- | --- |
-| DeployTarget | controls → | partial | Private install stores a pinned release and owns launcher projections; the explicit legacy install route writes native instructions destinations |
+| DeployTarget | controls → | partial | Private install stores a pinned release and owns launcher projections |
 | CliSubcommand | precedes → | **unguarded** | usage() advertises the operations dispatched by case blocks and early command branches |
-| Migration | precedes → | **unguarded** | Explicit migrate coordinates legacy cleanup and private installation; compatibility install runs its own migrations before deploy writes |
+| Migration | precedes → | **unguarded** | Explicit migrate retires what the global installer deployed, then installs privately |
 | ManagedRuntime | controls → | partial | Interactive package CLI entrypoints activate the verified UI bundle without persistent installation; explicit optional recipes separately provision the learning validator or compatibility environment |
 | LearningRecord | controls → | **unguarded** | the learn branch execs the collector with the caller's stdin on fd 3; it is the only PATH-reachable route to capture |
 
@@ -154,13 +154,13 @@ P1/P5) — anchored at `compose/instructions_install.py SCHEMA_VERSION, compose/
 **Situation.** The installer starts writing a marked region into another file it does not own.
 
 **Entity.** `UserOwnedFileRegion` (F4, guard partial, reaches
-P1/P4/P5/P6) — anchored at `launch/shell_integration.py, compose/instructions_install.py, compose/assemble.py, codex/config-additions.toml, compose/instructions_app.py, compose/app_bridge/agents/openai.yaml`.
+P1/P4/P5/P6) — anchored at `launch/shell_integration.py, compose/instructions_install.py, codex/config-additions.toml, compose/instructions_app.py, compose/app_bridge/agents/openai.yaml`.
 
 ### Impact — computed from the obligation graph
 
 | Counterpart | Kind / direction | Enforcement | Why |
 | --- | --- | --- | --- |
-| DeploymentManifest | owes_removal → | partial | User-owned files require bounded span cleanup; the private shell receipt and explicit legacy migration preserve surrounding bytes |
+| DeploymentManifest | owes_removal → | partial | User-owned files require bounded span cleanup; the private shell receipt and explicit migration preserve surrounding bytes |
 
 ### Verification checklist
 

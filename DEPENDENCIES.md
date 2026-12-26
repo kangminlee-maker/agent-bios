@@ -40,7 +40,7 @@ have separate runtime requirements below.
 | `python3` | `compose/instructions*.py`, app bridge helper, `session-cost.py`, `launch/agent-launch.py`, `session-distill/distill.py` and `session-distill/runlib/` | Python 3.12+ (`tomllib`) for the private store, offline installer UI loader, import evidence, app receipts, native session adapter and the session-distill driver | 3.14.7 · version report · 2026-11-11 |
 | `bash` | `install.sh`, shell adapters, provisioner and app helper command dispatch | Bash arrays and argument-preserving execution; macOS system Bash is supported | 3.2.57 · version report · 2026-09-12 |
 | `git` | conversation source acquisition, clone updates, version-control workflows and `session-distill/runlib/gitread.py` | clone and detached checkout for a fixed source commit; worktrees and modern revision operations for development; `git show <rev>:<path>` for the driver's comparison of a tracked file's committed bytes against the working tree, where a path absent at a revision is a measurement and not an error. No Git checkout is required to use an installed npm package, and the driver asks git only for a run that compares commits | 2.50.1 · version report · 2026-11-11 |
-| `zsh` | `launch/agent-launch.zsh`, optional `launch/shell_integration.py` connection | shell functions, TTY checks and argument-preserving dispatch. Used by the explicit private shell connection as well as compatibility installation; it is not required for ordinary private storage or app context use | 5.9 · version report · 2026-09-12 |
+| `zsh` | `launch/agent-launch.zsh`, optional `launch/shell_integration.py` connection | shell functions, TTY checks and argument-preserving dispatch. Used by the explicit private shell connection; it is not required for ordinary private storage or app context use | 5.9 · version report · 2026-09-12 |
 | `zstd` | `session-distill/runlib/census.py` and `session-distill/runlib/sources.py` | reading a compressed session capture the host wrote: the driver declares the binary it used (`declare.py` requires a `zstd` entry) rather than assuming one, and a census without it refuses by name (`ZSTD_UNAVAILABLE`) instead of reporting fewer sessions | 1.5.7 · version report · 2026-11-11 |
 | `mktemp`, `cp` | wrapper temporary homes and shell utilities | BSD or GNU command interfaces | local inventory checks command availability; no package-version claim |
 | `ioreg`, `ps` | conversation setup machine/process identity on macOS | local OS identity probes. Linux uses machine-id and `/proc`; machine identity has a host/filesystem fallback, while missing process evidence leaves a running attempt unconfirmed | source-defined probes; no separate tool version pin |
@@ -314,10 +314,7 @@ Discovery follows `$HOME`: it looks on `PATH`, at the running interpreter, and u
 audit harness — none of those resolve, so the gate finds no floor interpreter and blocks
 instead of passing. That is the declared behavior rather than a defect, so a caller that
 runs the gate with its own HOME must name the interpreter in `AGENT_BIOS_FLOOR_PYTHON`.
-No umbrella path reaches that state: `gates/check-parity.sh` never sets HOME, and the one
-caller that does substitute one, `gates/test-install-guides.sh`, always sets
-`AGENT_BIOS_IN_INSTALL_TEST=1` alongside it, under which `install.sh`'s `cmd_verify` skips
-the umbrella and announces the skip.
+No umbrella path reaches that state: `gates/check-parity.sh` never sets HOME.
 
 The full author umbrella also exercises compatibility clients and can provision its
 managed test environment, so it is not a read-only machine inventory:

@@ -118,9 +118,9 @@ def table_problems(root=None):
             if cls not in CLASSES:
                 problems.append(f"DESTINATION_UNDECLARED {row['writer']}: class {cls!r} is not one "
                                 f"of {', '.join(CLASSES)}")
-        # A writer may do BOTH, and the real tree settles it: `install.sh` resolves CLAUDE_CONFIG_DIR
-        # and CODEX_HOME from the environment while assigning `STATE_DIR` from `$HOME`
-        # unconditionally (install.sh:48). The first version of this gate forbade the combination,
+        # A writer may do BOTH, and the real tree settles it: `compose/instructions_install.py`
+        # resolves CLAUDE_CONFIG_DIR and CODEX_HOME from the environment and also fixes a root
+        # from HOME. The first version of this gate forbade the combination,
         # which would have forced the inventory to misdescribe its largest writer. What must hold is
         # that a fixed root is itself classified and shown where it was derived from.
         if row.get("writes_without_override") and not row.get("writer_unwritten"):
@@ -925,14 +925,10 @@ CHANNEL_RULES = {
 # live table compares against a specification rather than against the table it is judging: a keyed
 # comparison fails for a row that appears, disappears or changes its option (the round-4 review).
 CHANNEL_STATED_ARGUMENTS = {
-    "compose/assemble.py": ("--state-dir",),
-    "compose/instructions-state.py": ("--state-dir",),
     "compose/instructions_app.py": ("--state-dir",),
     "compose/instructions_import.py": ("--state-dir",),
     "compose/instructions_understand.py": ("--state-dir",),
-    "compose/prune-backups.py": ("--state-dir",),
     "compose/windows_deploy.py": ("--root",),
-    "install.sh": ("--state-dir",),
     "wrappers/claude-run.sh": ("--home", "--root"),
     "wrappers/codex-helm.sh": ("--home",),
     "wrappers/codex-run.sh": ("--home",),
@@ -1910,9 +1906,9 @@ def _self_test_body(failures, ran):
             _TABLE.update(held)
 
     control("a writer naming a class the declaration does not hold is refused by name",
-            with_table(lambda t: _row(t, "install.sh")["destinations"][0].__setitem__("class", "elsewhere"),
+            with_table(lambda t: _row(t, "compose/instructions_install.py")["destinations"][0].__setitem__("class", "elsewhere"),
                        lambda: "; ".join(table_problems())),
-            "DESTINATION_UNDECLARED install.sh")
+            "DESTINATION_UNDECLARED compose/instructions_install.py")
     control("a class no writer writes under is refused as a stale declaration",
             with_table(lambda t: t.__setitem__(
                 "writers", [r for r in t["writers"]
@@ -1926,7 +1922,7 @@ def _self_test_body(failures, ran):
                                       ).__setitem__("class", "recovery"),
                        lambda: "; ".join(table_problems())),
             "OVERRIDE_CLASS_SPLIT AGENT_BIOS_STATE_DIR")
-    # A writer may both take overrides and fix a root from HOME — install.sh does — so what is
+    # A writer may both take overrides and fix a root from HOME — the private installer does — so what is
     # refused is a fixed root with no class and a fixed root with nothing to show for it.
     def with_writer(writer, mutate):
         def apply(data):
@@ -1945,8 +1941,8 @@ def _self_test_body(failures, ran):
             with_table(with_writer("install.sh", lambda row: row.pop("fixed_roots", None)),
                        lambda: "; ".join(table_problems())),
             "FIXED_ROOT_UNSHOWN install.sh")
-    clean("a writer that does both is accepted, because install.sh really does both",
-          [p for p in table_problems() if "install.sh" in p])
+    clean("a writer that does both is accepted, because the private installer really does both",
+          [p for p in table_problems() if "compose/instructions_install.py" in p])
     control("a row that names no class at all is refused",
             with_table(lambda t: _row(t, "git").__setitem__("writes_without_override", None),
                        lambda: "; ".join(table_problems())),
@@ -1960,14 +1956,15 @@ def _self_test_body(failures, ran):
                        lambda: "; ".join(table_problems())),
             "WRITER_UNREASONED install.sh")
     control("a fallback whose literal has left its writer's source is named with the file",
-            with_table(lambda t: _row(t, "install.sh")["fallbacks"][0].__setitem__(
-                           "literal", "${CLAUDE_CONFIG_DIR:-$HOME/.claude-gone}"),
+            with_table(lambda t: next(e for e in _row(t, "compose/instructions_install.py")["fallbacks"]
+                                      if e["override"] == "CLAUDE_CONFIG_DIR").__setitem__(
+                           "literal", 'self.env.get("CLAUDE_CONFIG_DIR", str(home / ".claude-gone"))'),
                        lambda: "; ".join(fidelity_problems())),
-            "FALLBACK_MOVED install.sh CLAUDE_CONFIG_DIR")
+            "FALLBACK_MOVED compose/instructions_install.py CLAUDE_CONFIG_DIR")
     control("and a row whose source file is gone is named too, rather than raising",
-            with_table(lambda t: _row(t, "install.sh").__setitem__("fallback_source", "install-gone.sh"),
+            with_table(lambda t: _row(t, "compose/instructions_install.py").__setitem__("fallback_source", "install-gone.py"),
                        lambda: guarded(lambda: "; ".join(fidelity_problems()))),
-            "WRITER_SOURCE_ABSENT install.sh")
+            "WRITER_SOURCE_ABSENT compose/instructions_install.py")
 
     # ---- the resolution --------------------------------------------------------------------------
     rows = resolved_rows(fx_declaration(), fx_env(), scope="all")
@@ -1982,10 +1979,10 @@ def _self_test_body(failures, ran):
           [r["writer"] for r in rows if set(r) < {"class", "writer", "path", "root", "inside"}])
     control("a writer with several overrides is answered once per override, so one escaping value "
             "cannot hide behind a sibling in root",
-            str(len([r for r in rows if r["writer"].startswith("install.sh [")])),
-            str(len([e for e in next(r for r in writers() if r["writer"] == "install.sh")
+            str(len([r for r in rows if r["writer"].startswith("compose/instructions_install.py [")])),
+            str(len([e for e in next(r for r in writers() if r["writer"] == "compose/instructions_install.py")
                      ["destinations"]])
-                + len([e for e in next(r for r in writers() if r["writer"] == "install.sh")
+                + len([e for e in next(r for r in writers() if r["writer"] == "compose/instructions_install.py")
                        .get("fixed_roots") or []])))
 
     # OVERRIDE_MISSING: the case that writes into a real home through a fallback. After the
@@ -2065,17 +2062,17 @@ def _self_test_body(failures, ran):
             "yes" if len(held_closure) > 20 else f"only {len(held_closure)}", "yes")
     control("a row certifying an override its writer never reads is refused by name — the defect "
             "that shipped: install.sh assigns STATE_DIR from $HOME and reads no such variable",
-            with_table(lambda t: _row(t, "install.sh")["destinations"].append(
+            with_table(lambda t: _row(t, "install.sh").setdefault("destinations", []).append(
                            {"override": "AGENT_BIOS_STATE_DIR", "class": "install_roots"}),
                        lambda: "; ".join(inventory_problems())),
             "INVENTORY_UNWRITTEN install.sh AGENT_BIOS_STATE_DIR")
     control("and a pair the tree carries with no row is refused by name",
-            with_table(lambda t: _row(t, "install.sh").__setitem__(
+            with_table(lambda t: _row(t, "compose/instructions_install.py").__setitem__(
                            "destinations",
-                           [e for e in _row(t, "install.sh")["destinations"]
+                           [e for e in _row(t, "compose/instructions_install.py")["destinations"]
                             if e["override"] != "CLAUDE_CONFIG_DIR"]),
                        lambda: "; ".join(inventory_problems())),
-            "INVENTORY_INCOMPLETE install.sh CLAUDE_CONFIG_DIR")
+            "INVENTORY_INCOMPLETE compose/instructions_install.py CLAUDE_CONFIG_DIR")
     control("a HOME-fixed root the derivation found and the row does not show is refused",
             with_table(lambda t: _row(t, "install.sh").pop("fixed_roots"),
                        lambda: "; ".join(table_problems())),
@@ -2083,9 +2080,10 @@ def _self_test_body(failures, ran):
     control("a fallback stated for an override the row carries no destination for is refused: the "
             "literal check passed over install.sh's AGENT_BIOS_STATE_DIR fallback because the "
             "literal really is in the file, as an assignment with no override in it",
-            with_table(lambda t: _row(t, "install.sh")["fallbacks"].append(
-                           {"override": "AGENT_BIOS_STATE_DIR",
-                            "literal": "STATE_DIR=\"$HOME/.local/share/agent-bios\""}),
+            with_table(lambda t: _row(t, "install.sh").update(
+                           fallback_source="install.sh",
+                           fallbacks=[{"override": "AGENT_BIOS_STATE_DIR",
+                                       "literal": "STATE_DIR=\"$HOME/.local/share/agent-bios\""}]),
                        lambda: "; ".join(fidelity_problems())),
             "FALLBACK_UNPAIRED install.sh AGENT_BIOS_STATE_DIR")
     control("an author-side writer declared while files[] ships it is refused, so the declaration "
@@ -2121,8 +2119,8 @@ def _self_test_body(failures, ran):
             "CLAUDE_CONFIG_DIR,CODEX_HOME,HOME")
     control("a STRING that merely mentions an override is not a read of it: assemble.py's "
             "CLAUDE_VAR literal is a token it rewrites text with",
-            "yes" if not any(e["line"] == 39 for e in held_closure
-                             if e["writer"] == "compose/assemble.py") else "counted the literal",
+            "yes" if not any(e["writer"] == "compose/assemble.py" for e in held_closure)
+            else "counted the literal",
             "yes")
     control("and a root that reaches a write THROUGH other names counts: shell_integration.py "
             "reads ZDOTDIR into self.zdotdir, builds self.startup from it, and writes that",
@@ -2135,7 +2133,7 @@ def _self_test_body(failures, ran):
     # boundary, and what is not derived is not refused; a variable that is ABSENT cannot redirect
     # anything. These controls are about the environment this module PRODUCES — it executes nothing,
     # so what is asserted is the mapping, not a process.
-    held_install = next(r for r in writers() if r["writer"] == "install.sh")
+    held_install = next(r for r in writers() if r["writer"] == "compose/instructions_install.py")
     given_install = environment_for(held_install, fx_declaration())
     equals("a writer is handed exactly the names its own row declares, and HOME",
             json.dumps(sorted(given_install)),
@@ -2148,7 +2146,7 @@ def _self_test_body(failures, ran):
             json.dumps(declared_home(fx_declaration())))
     clean("a variable this writer reads and its row does not declare is ABSENT from what it is "
           "given — the whole mechanism, since what is not there cannot redirect a write",
-          [name for name in ("AGENT_BIOS_UNINSTALL_ARCHIVE", "XDG_CACHE_HOME", "GIT_DIR",
+          [name for name in ("XDG_CACHE_HOME", "GIT_DIR",
                              "AGENT_LAUNCH_CONFIG", "AGENT_BIOS_INSTRUCTIONS_DIR")
            if name in given_install])
     equals("and the environment is the same answer for every writer: the names its row declares "
@@ -2183,17 +2181,19 @@ def _self_test_body(failures, ran):
            resolved_rows(fx_declaration(), fx_env(), scope="all") if row.get("reads_not_given")])
     equals("and an excused pair is SHOWN with its reason rather than hidden, since the run does "
             "not hand it and something has to say why that is safe",
-            json.dumps(sorted(excused_overrides("install.sh"))),
-            '["AGENT_BIOS_UNINSTALL_ARCHIVE"]')
+            json.dumps(sorted(with_table(lambda t: t["not_a_destination"].append(
+                {"writer": "install.sh", "override": "PLANTED_ARCHIVE", "reason": "planted"}),
+                lambda: sorted(excused_overrides("install.sh"))))),
+            '["PLANTED_ARCHIVE"]')
     equals("the disclosure is derived from the writer's own closure, so a name it stops reading "
             "stops being disclosed",
-            json.dumps(reads_not_given("install.sh", {}, None)),
+            json.dumps(reads_not_given("compose/instructions_install.py", {}, None)),
             json.dumps(sorted({e["override"] for e in closure(None)
-                               if e["writer"] == "install.sh" and e["override"]}
-                              - set(excused_overrides("install.sh")))))
+                               if e["writer"] == "compose/instructions_install.py" and e["override"]}
+                              - set(excused_overrides("compose/instructions_install.py")))))
     control("a writer handed nothing at all reads everything it reads ungiven, which is the "
             "disclosure firing rather than an empty answer",
-            "yes" if reads_not_given("install.sh", {}, None) else "the disclosure is empty", "yes")
+            "yes" if reads_not_given("compose/instructions_install.py", {}, None) else "the disclosure is empty", "yes")
 
     # ---- the fixed roots, computed from the given HOME ----------------------------------------
     fixed_rows = [r for r in resolved_rows(fx_declaration(), fx_env(), scope="all") if "[fixed:" in r["writer"]]
@@ -2308,10 +2308,10 @@ def _self_test_body(failures, ran):
     # other way to prove it is to run a writer against a real home and look at what appeared.
     control("a writer that reads the password database is refused by name: the run cannot redirect "
             "what `getpwuid` answers",
-            "; ".join(with_source("compose/prune-backups.py",
+            "; ".join(with_source("compose/instructions-state.py",
                                   "import pwd, os\nroot = pwd.getpwuid(os.getuid()).pw_dir\n",
                                   channel_problems)),
-            "CHANNEL_PASSWORD_DATABASE compose/prune-backups.py:2")
+            "CHANNEL_PASSWORD_DATABASE compose/instructions-state.py:2")
     equals("and the licence for one is held against the source: the read must sit behind the "
             "absence of a name the run always gives",
             json.dumps([guarded_by("home = env.get('HOME')\nif home is None:\n    import pwd\n"
@@ -2326,8 +2326,8 @@ def _self_test_body(failures, ran):
             "; ".join(with_table(
                 lambda held: [row.__setitem__("channels", {"password_database": [
                     {"line": 2, "guarded_by": "HOME", "reason": "planted"}]})
-                    for row in held["writers"] if row["writer"] == "compose/prune-backups.py"],
-                lambda: with_source("compose/prune-backups.py",
+                    for row in held["writers"] if row["writer"] == "compose/instructions-state.py"],
+                lambda: with_source("compose/instructions-state.py",
                                     "import pwd, os\nroot = pwd.getpwuid(os.getuid()).pw_dir\n",
                                     channel_problems))),
             "which its source does not show guarding it")
@@ -2335,12 +2335,12 @@ def _self_test_body(failures, ran):
             "; ".join(with_table(
                 lambda held: [row.__setitem__("channels", {"password_database": [
                     {"line": 4, "guarded_by": "HOME"}]})
-                    for row in held["writers"] if row["writer"] == "compose/prune-backups.py"],
-                lambda: with_source("compose/prune-backups.py",
+                    for row in held["writers"] if row["writer"] == "compose/instructions-state.py"],
+                lambda: with_source("compose/instructions-state.py",
                                     "import os, pwd\nhome = os.environ.get('HOME')\n"
                                     "if home is None:\n    home = pwd.getpwuid(os.getuid()).pw_dir\n",
                                     channel_problems))),
-            "CHANNEL_PASSWORD_DATABASE compose/prune-backups.py:4")
+            "CHANNEL_PASSWORD_DATABASE compose/instructions-state.py:4")
     clean("while the real licence in this tree holds: the read is behind `if home is None` where "
           "home came from the HOME the run hands it",
           [p for p in channel_problems() if "PASSWORD_DATABASE" in p])

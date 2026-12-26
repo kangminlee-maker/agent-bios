@@ -14,9 +14,6 @@ optional criteria / classification / proposed_domain / context) plus its session
     native global instructions or the running session;
   * drains explicitly configured ingestion from that immutable private event source.
 
-The global prose/import writers below are reached only under the explicit
-AGENT_BIOS_LEGACY_INSTALL=1 compatibility path and its migration tests.
-
 It REFUSES any script-owned field in the payload (deterministic values are never
 hand-authored) and, on a schema/membership violation, REJECTS and exits 1 — it
 never patches the payload to make it pass (runtime enforces, does not reason).
@@ -24,8 +21,6 @@ never patches the payload to make it pass (runtime enforces, does not reason).
 Input:  the semantic payload as one JSON object on stdin.
 Host:   --host claude|codex (default: the tool prefix of supporting_sessions[0]).
 Private storage: $AGENT_BIOS_INSTRUCTIONS_DIR, else ~/.config/agent-bios/corpus.
-Legacy storage: --config-dir, else $CLAUDE_CONFIG_DIR / $CODEX_HOME by host.
---config-dir requires AGENT_BIOS_LEGACY_INSTALL=1; it cannot relocate private capture.
 After the local writes it best-effort uploads not-yet-delivered records to
 {base}/api/ingest/learnings via a host-private watermark over events.jsonl. The base and
 token resolve from the agent-bios-owned slot ~/.config/agent-bios/{ingest-url,
@@ -62,62 +57,6 @@ HOSTS = {
     "claude": ("CLAUDE_CONFIG_DIR", ".claude"),
     "codex": ("CODEX_HOME", ".codex"),
 }
-
-CLAUDE_IMPORT_LINE = "@personal/learnings.md"
-CLAUDE_CENTRAL_IMPORT = "@central/bundle.md"
-
-
-def import_line_index(body, directive):
-    """Index of the line where `directive` is an ACTIVE import, or None.
-
-    Raw containment is not this question. `@personal/learnings.md` inside a fenced
-    example, or named in a sentence, loads nothing — and reading it as an import made
-    two different files claim a file was wired when it was not: capture reported the
-    entry `present` and wrote nothing, and migrate-learnings read a fenced central
-    import as evidence the instructions was loaded, which is half of what authorizes deleting
-    a user's personal copy. An import is a line whose whole content is the directive.
-
-    Fences are tracked rather than stripped so the index is an index into `body`'s own
-    lines, which is what the insertion point needs. Both ``` and ~~~ open and close.
-    """
-    fenced = False
-    for index, line in enumerate(body.splitlines()):
-        stripped = line.strip()
-        if stripped.startswith("```") or stripped.startswith("~~~"):
-            fenced = not fenced
-            continue
-        if not fenced and stripped == directive:
-            return index
-    return None
-
-
-def has_active_import(body, directive):
-    return import_line_index(body, directive) is not None
-
-# Codex AGENTS.md markers. The central pair is owned by compose/assemble.py
-# (kept in sync here); the personal-learnings pair is this tool's own region,
-# placed outside the central pair so re-assembly preserves it.
-CENTRAL_START = "<!-- agent-bios:central:start -->"
-CENTRAL_END = "<!-- agent-bios:central:end -->"
-PERSONAL_START = "<!-- agent-bios:personal-learnings:start -->"
-PERSONAL_END = "<!-- agent-bios:personal-learnings:end -->"
-
-CLAUDE_LEARNINGS_HEADER = """# Personal learnings
-
-<!-- Automation-owned: written by the session learning flow (`learn!`,
-     learn/collect-learning.py). Do NOT hand-edit — promote→migrate clears
-     applied items by learning_id when the org redistributes them. Your own
-     personal rules belong in the entry CLAUDE.md '## Personal' section, never
-     here. This file is pulled into context by the entry file's
-     `@personal/learnings.md` import. -->
-"""
-
-CODEX_REGION_HEADER = """## Personal learnings
-<!-- Automation-owned: written by the session learning flow (`learn!`,
-     learn/collect-learning.py). Codex loads this via AGENTS.md (no @import).
-     Do NOT hand-edit — promote→migrate clears applied items by learning_id.
-     Kept outside the agent-bios central markers so re-assembly preserves it. -->
-"""
 
 
 def load_checker():
@@ -173,9 +112,7 @@ def resolve_host(cli_host, payload):
         "(or a supporting_sessions entry prefixed 'claude:'/'codex:')")
 
 
-def resolve_home(host, config_dir):
-    if config_dir:
-        return pathlib.Path(config_dir)
+def resolve_home(host):
     env_var, default_name = HOSTS[host]
     return pathlib.Path(os.environ.get(env_var) or pathlib.Path.home() / default_name)
 
@@ -186,9 +123,8 @@ def build_record(payload):
     for field in FREE_TEXT_FIELDS:
         if isinstance(record.get(field), str):
             record[field] = redactor.redact(record[field])
-    # The personal prose bullet is ONE line (prose_bullet); a newline in lesson
-    # would split it and defeat promote->migrate's by-learning_id bullet prune,
-    # so collapse newlines here at capture (context is jsonl-only, left as-is).
+    # A lesson is delivered as one bullet, so newlines are collapsed here at capture;
+    # context stays in the record alone and is left as it is.
     lesson = record.get("lesson")
     if isinstance(lesson, str) and ("\n" in lesson or "\r" in lesson):
         record["lesson"] = lesson.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
@@ -205,100 +141,9 @@ def validate(record):
     return checker.validate_record(record, validator, domain_values)
 
 
-def prose_bullet(record):
-    return (f"- [{record['domain']}] {record['lesson']}  "
-            f"<!-- learning_id: {record['learning_id']} created: {record['created']} -->")
-
-
-def backup(path):
-    shutil.copy2(path, path.with_suffix(path.suffix + f".bak-learn-{time.strftime('%Y%m%d-%H%M%S')}"))
-
-
-def append_record(home, record, dry):
-    jsonl = home / "personal" / "learnings.jsonl"
-    if dry:
-        print(f"  [dry] append JSON record to {jsonl}")
-        return jsonl
-    jsonl.parent.mkdir(parents=True, exist_ok=True)
-    with open(jsonl, "a", encoding="utf-8") as f:
-        f.write(json.dumps(record, ensure_ascii=False) + "\n")
-    return jsonl
-
-
 # ---- claude: personal/learnings.md + @personal/learnings.md import ----------
 
-def apply_claude(home, bullet, dry):
-    md = home / "personal" / "learnings.md"
-    if dry:
-        if not md.exists():
-            print(f"  [dry] create {md}")
-        print(f"  [dry] append prose to {md}")
-    else:
-        md.parent.mkdir(parents=True, exist_ok=True)
-        if not md.exists():
-            md.write_text(CLAUDE_LEARNINGS_HEADER, encoding="utf-8")
-        with open(md, "a", encoding="utf-8") as f:
-            f.write(bullet + "\n")
-    import_state = ensure_claude_import(home, dry)
-    return md, f"entry import ({home / 'CLAUDE.md'}): {import_state}"
-
-
-def ensure_claude_import(home, dry):
-    entry = home / "CLAUDE.md"
-    if not entry.exists():
-        if dry:
-            print(f"  [dry] create entry {entry} with import line")
-            return "created"
-        home.mkdir(parents=True, exist_ok=True)
-        entry.write_text(f"# CLAUDE.md\n\n{CLAUDE_IMPORT_LINE}\n", encoding="utf-8")
-        return "created"
-    body = entry.read_text(encoding="utf-8")
-    if has_active_import(body, CLAUDE_IMPORT_LINE):
-        return "present"
-    if dry:
-        print(f"  [dry] insert '{CLAUDE_IMPORT_LINE}' into {entry}")
-        return "inserted"
-    lines = body.splitlines(keepends=True)
-    # Anchored to the ACTIVE central import for the same reason: matching a fenced one
-    # would insert this import inside that fence, where it loads nothing either.
-    central = import_line_index(body, CLAUDE_CENTRAL_IMPORT)
-    idx = central if central is not None else 0
-    backup(entry)
-    lines.insert(idx + 1, CLAUDE_IMPORT_LINE + "\n")
-    entry.write_text("".join(lines), encoding="utf-8")
-    return "inserted"
-
-
 # ---- codex: personal-learnings region inside AGENTS.md ----------------------
-
-def apply_codex(home, bullet, dry):
-    agents = home / "AGENTS.md"
-    if agents.exists():
-        body = agents.read_text(encoding="utf-8")
-    else:
-        # Degenerate (instructions not installed): seed EMPTY central markers so a
-        # later assemble fills them and keeps our region in the preserved tail.
-        body = f"{CENTRAL_START}\n{CENTRAL_END}\n"
-    if PERSONAL_START in body and PERSONAL_END in body:
-        pre, rest = body.split(PERSONAL_START, 1)
-        region_body, post = rest.split(PERSONAL_END, 1)
-        new_body = region_body.rstrip("\n") + "\n" + bullet + "\n"
-        new = f"{pre}{PERSONAL_START}{new_body}{PERSONAL_END}{post}"
-    else:
-        region = f"\n{PERSONAL_START}\n{CODEX_REGION_HEADER}{bullet}\n{PERSONAL_END}\n"
-        new = body.rstrip("\n") + "\n" + region
-    if dry:
-        print(f"  [dry] write personal-learnings region in {agents}")
-        return agents, f"AGENTS.md region ({agents}): updated"
-    agents.parent.mkdir(parents=True, exist_ok=True)
-    if agents.exists():
-        backup(agents)
-    agents.write_text(new, encoding="utf-8")
-    return agents, f"AGENTS.md region ({agents}): updated"
-
-
-APPLY = {"claude": apply_claude, "codex": apply_codex}
-
 
 # ── Phase 2 transport: watermark upload over durable learning records ───────
 #
@@ -808,36 +653,12 @@ def _self_test():
                    "sk_live_" not in red["lesson"] and "<REDACTED>" in red["lesson"]
                    and "dev@example.com" not in red["context"]))
 
-    # 9) lesson newlines collapse at capture (keeps the personal bullet 1 line).
+    # 9) lesson newlines collapse at capture (a lesson is delivered as one bullet).
     nl = build_record({"lesson": "line one\nline two\r\nline three", "domain": "core",
                        "supporting_sessions": ["claude:abcd1234"]})
     checks.append(("lesson newlines collapsed",
                    "\n" not in nl["lesson"] and "\r" not in nl["lesson"]
                    and "line one line two line three" == nl["lesson"]))
-
-    # 10) An import is a LINE, not a substring. Reading a fenced example or a sentence as
-    #     an active import made capture report the entry `present` and write nothing, so
-    #     the learning it had just saved would never load. Each negative is paired with the
-    #     positive that separates it: a guard that answered False to everything would
-    #     satisfy the first three rows and fail the fourth.
-    real = f"# CLAUDE.md\n{CLAUDE_CENTRAL_IMPORT}\n{CLAUDE_IMPORT_LINE}\n"
-    for name, body, want in (
-        ("fenced ``` example is not an import", f"# e\n```\n{CLAUDE_IMPORT_LINE}\n```\n", False),
-        ("fenced ~~~ example is not an import", f"# e\n~~~md\n{CLAUDE_IMPORT_LINE}\n~~~\n", False),
-        ("a sentence naming the path is not an import",
-         f"# e\nWe import {CLAUDE_IMPORT_LINE} from here.\n", False),
-        ("a standalone directive line IS an import", real, True),
-        ("indentation and trailing space still import",
-         f"# e\n  {CLAUDE_IMPORT_LINE}  \n", True),
-    ):
-        checks.append((f"import detection: {name}",
-                       has_active_import(body, CLAUDE_IMPORT_LINE) is want))
-    # The insertion point follows the same rule, or the new import lands inside the fence.
-    checks.append(("insertion anchors on an ACTIVE central import",
-                   import_line_index(real, CLAUDE_CENTRAL_IMPORT) == 1))
-    checks.append(("a fenced central import anchors nothing",
-                   import_line_index(f"# e\n```\n{CLAUDE_CENTRAL_IMPORT}\n```\n",
-                                     CLAUDE_CENTRAL_IMPORT) is None))
 
     # 11) transport resolution: the slot is the whole contract, and the
     #     instrument is held to the exact planted values — a bare non-None
@@ -1203,9 +1024,6 @@ def main():
     ap = argparse.ArgumentParser(description="Submit a session learning (learn!).")
     ap.add_argument("--host", choices=sorted(HOSTS),
                     help="session host (default: tool prefix of supporting_sessions[0])")
-    ap.add_argument("--config-dir", default=None,
-                    help="legacy host home only (requires AGENT_BIOS_LEGACY_INSTALL=1); "
-                         "private capture uses AGENT_BIOS_INSTRUCTIONS_DIR")
     ap.add_argument("--dry-run", action="store_true",
                     help="validate and print actions; write nothing")
     ap.add_argument("--no-upload", action="store_true",
@@ -1218,14 +1036,9 @@ def main():
         _self_test()
         return
 
-    legacy = os.environ.get("AGENT_BIOS_LEGACY_INSTALL") == "1"
-    if args.config_dir is not None and not legacy:
-        ap.error("--config-dir applies only to AGENT_BIOS_LEGACY_INSTALL=1; "
-                 "set AGENT_BIOS_INSTRUCTIONS_DIR to relocate private learning storage")
-
     payload = read_payload()
     host = resolve_host(args.host, payload)
-    home = resolve_home(host, args.config_dir)
+    home = resolve_home(host)
     record = build_record(payload)
 
     errors = validate(record)
@@ -1235,38 +1048,23 @@ def main():
             print(f"  - {e}", file=sys.stderr)
         sys.exit(1)
 
-    dry = args.dry_run
-    if not legacy:
-        # Capture is an immutable private source. Model-visible projections are
-        # composed when an activated session is started, never written globally.
-        sys.path.insert(0, str(REPO / "compose"))
-        from instructions_store import InstructionsStore
-        store = InstructionsStore(REPO)
-        destination = store.user_root / "learnings" / host
-        if dry:
-            print(f"collect-learning: [dry] private capture host={host} -> {destination / 'events.jsonl'}")
-            return
-        result = store.capture_learning(host, record)
-        print(f"collect-learning: OK host={host} learning_id={result['learning_id']} · private source; future activated sessions")
-        if not args.no_upload:
-            summary = drain_under_lock(destination, lambda: drain_uploads(
-                home, jsonl_path=destination / 'events.jsonl',
-                state_path=destination / 'upload-state.json'))
-            if summary is not None:
-                print_upload_summary(summary)
+    # Capture is an immutable private source. Model-visible projections are
+    # composed when an activated session is started, never written globally.
+    sys.path.insert(0, str(REPO / "compose"))
+    from instructions_store import InstructionsStore
+    store = InstructionsStore(REPO)
+    destination = store.user_root / "learnings" / host
+    if args.dry_run:
+        print(f"collect-learning: [dry] private capture host={host} -> {destination / 'events.jsonl'}")
         return
-    bullet = prose_bullet(record)
-    jsonl = append_record(home, record, dry)
-    prose_path, wiring = APPLY[host](home, bullet, dry)
-
-    print(f"collect-learning: {'[dry] ' if dry else ''}OK  host={host} "
-          f"learning_id={record['learning_id']} domain={record['domain']}")
-    print(f"  prose  -> {prose_path}")
-    print(f"  record -> {jsonl}")
-    print(f"  {wiring}")
-
-    if not dry and not args.no_upload:
-        print_upload_summary(drain_uploads(home))
+    result = store.capture_learning(host, record)
+    print(f"collect-learning: OK host={host} learning_id={result['learning_id']} · private source; future activated sessions")
+    if not args.no_upload:
+        summary = drain_under_lock(destination, lambda: drain_uploads(
+            home, jsonl_path=destination / 'events.jsonl',
+            state_path=destination / 'upload-state.json'))
+        if summary is not None:
+            print_upload_summary(summary)
 
 
 if __name__ == "__main__":

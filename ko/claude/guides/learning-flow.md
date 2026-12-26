@@ -98,7 +98,7 @@ admission-bar 판정, domain(+ proposed_domain) — 그리고 사용자가 명�
 전송이 설정되어 있으면 로컬 저장을 마친 뒤 업로드한다.
 개인 저장 루트는 `$AGENT_BIOS_INSTRUCTIONS_DIR`이며 기본값은
 `~/.config/agent-bios/corpus`이다. 호스트의 설정 홈을 바꿔도 이 위치는 바뀌지 않는다.
-`--config-dir`는 명시적인 레거시 모드에서만 허용된다. 로컬에만 기록하려면
+로컬에만 기록하려면
 `--no-upload`를, 쓰기와 업로드 없이 검증하려면 `--dry-run`을 사용한다.
 
 `learning_id` / `created` / `schema_version`를 **절대** 손으로 쓰지 말고, 그

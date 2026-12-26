@@ -114,7 +114,7 @@ Existing `HANDOFF.md` / `DESIGN.md` files are not retroactively split — they a
 themselves history. Numbers in them are claims about a past tree; re-derive from
 the artifact (`ledger.json`, the code) before acting on any of them.
 
-## 3. The gates run before every commit — ENFORCED once per clone, CONVENTION until then
+## 3. The gates run before every commit, all of them before main — ENFORCED once per clone, CONVENTION until then
 
 Once per clone:
 
@@ -122,19 +122,33 @@ Once per clone:
 git config core.hooksPath .githooks
 ```
 
-`.githooks/pre-commit` runs `gates/check-package.sh` and `gates/check-parity.sh`
-and aborts the commit on failure. Budget **minutes, not seconds** — on the author's
-machine the commit hook ran 293s at `9dadb8f` (2026-11-02, load about 10), bounded by the
-umbrella's longest leg, the inventory self-test (202s); `gates/check-package.sh` ran 0.7s. The umbrella
-records its external legs and `gates/run-legs.py` runs them `AGENT_BIOS_PARITY_JOBS` at a time
-(default 6), so a run is bounded by its longest legs, not their sum: the same day, on a clean clone
-with the real HOME and venv, the legs took 1370s one after another and 475s, 472s and 486s six at a
-time, before the dispatch and inventory self-tests stopped re-parsing unchanged files. No leg changes
-the tracked source tree, so none runs alone (`-a`); Python's bytecode caches (`__pycache__/`, which git
-ignores) are the one write a leg still makes there. Under the same conditions the umbrella took 260s at
-`d30268e`, when the install scenarios still ran alone first, and 192s without that (2026-11-02, load 3-8).
-Each leg runs with a TMPDIR of its own and fails for anything it leaves there. The
-runner's closing `LEGS longest:` line names each run's longest legs. Measure with `time`, and never
+**The gates run in two stages.**
+
+| Stage | What runs | What holds it |
+| --- | --- | --- |
+| Every commit | `gates/check-package.sh`, and the legs of `gates/check-parity.sh` the staged paths need | `.githooks/pre-commit` aborts the commit on failure |
+| Before a merge to `main`, and before a publish | every leg: `bash gates/full-run.sh` | `.githooks/pre-push` refuses a push to `main`, and `gates/check-publish.sh --guard` a publish, whose tree no full run passed on |
+
+`gates/leg_areas.py` owns which long legs which paths need. The rest, every check of the repo's own
+content among them, run for every commit. A leg its tables do not name runs for every commit, and a
+changed path they do not name runs every leg, so a gap in them costs time and hides nothing. What was
+left out is counted on the runner's `LEGS left out:` line. A gate's own `--self-test` comes in when that
+gate changes, not when its subject does; a planted mutation that went stale because its target moved
+shows in the full run.
+
+`gates/full-run.sh` judges a commit in a throwaway clone and records its TREE under the shared git
+directory (`agent-bios-full-run/`), so a merge that changes no content needs no second run. A pull
+request is merged on GitHub, where no hook runs: **run it before merging one** (CONVENTION; the push of
+the branch reminds you). `./gates/check-parity.sh` run by hand runs every leg.
+
+The umbrella records its external legs and `gates/run-legs.py` runs them `AGENT_BIOS_PARITY_JOBS` at a
+time (default 6). Twelve at a time made a signal-timing test fail under load (2026-12-26), so raise it
+only for a run you attend. No leg changes the tracked source tree, so none runs alone (`-a`); Python's
+bytecode caches (`__pycache__/`, which git ignores) are the one write a leg still makes there. Each leg
+runs with a TMPDIR of its own and fails for anything it leaves there. The runner's closing
+`LEGS longest:` line names each run's longest legs; a timing claim is re-measured from it and `time`,
+with the load average beside it, because sessions on this machine share its cores: the same tree took
+559s on a quiet machine and 921s beside two other umbrellas (`9e13f0d5`, 2026-12-26). Never
 `pkill -f check-parity` while a commit runs, because that kills your own commit.
 
 The distill, inventory, dispatch and projection self-tests, run with
@@ -142,19 +156,7 @@ The distill, inventory, dispatch and projection self-tests, run with
 revert row or an audit asking whether one planted fault is caught needs. The umbrella and the hook
 unset the variable, so an inherited shell never shortens a gate.
 
-The umbrella took **50m26s** until 2026-08-31, and the cause was not the scenarios.
-Each of the suite's twelve `install`/`verify` runs ends in `install.sh`'s `cmd_verify`,
-which re-ran this umbrella on the tree the umbrella was already judging — the suite sets
-`REPO="$PWD"` and writes only into a sandbox HOME, so all twelve re-derived one unchanged
-answer, 3m37s each, 86% of a commit, and no assertion in the suite read the result.
-`cmd_verify` now skips the parity gate under `AGENT_BIOS_IN_INSTALL_TEST`, announcing the
-skip; the payload and prompting-target gates keep running there because at 0.16s together
-they buy back nothing and their running is what proves verify still wires its gates up.
-Re-measure before quoting either number — this one has been wrong by 4× before.
-
-`gates/test-install-guides.sh` exercises compatibility installation; the instructions
-test suite exercises private installation and session delivery. The hook lives in
-the repo rather than
+The hook lives in the repo rather than
 `.git/hooks` so the rule travels with the code instead of with one laptop — the
 `git config` line above is the only part each clone must do by hand, and until it
 is run, nothing is enforced.
@@ -178,12 +180,11 @@ it differs. A tree hash is decidable, which is why this one blocks. Coordinate i
 writes with any parallel session rather than racing them.
 
 The Windows workflow in `.github/workflows/windows.yml` builds and exercises the
-native Windows installer. There is no npm test script; the commit hook remains the
-full author-side gate. Run the umbrella directly any time with
-`./gates/check-parity.sh`.
+native Windows installer. There is no npm test script; the commit hook and
+`gates/full-run.sh` are the author-side gates.
 
 It is an umbrella — the mirror generator's `--check`, the domain manifest gate,
-the assembler scenario suite, the payload gate's self-test, the learning-record
+the payload gate's self-test, the learning-record
 and redaction gates, the promotion-manifest staleness check, the decision-record
 self-test, the lexicon gate, the content-hygiene gate (the shipped distribution
 carries no org or personal binding outside `(private)`-marked lines or per-reason
@@ -218,8 +219,7 @@ call and people learn to route around the gate.
 `bash install.sh verify` checks the private release, baseline, catalog, and owned
 launcher paths through `compose/instructions_install.py`; it reports activation as
 unverified. Run the author-side package and parity gates explicitly from the
-checkout. The compatibility `cmd_verify` in `install.sh` runs those gates only
-when its required author-side paths are present.
+checkout.
 Publishing is gated separately: `npm prepack` runs `gates/check-publish.sh --stamp`
 and `prepublishOnly` runs `--guard` (`package.json` `scripts`), refusing a dirty or
 unreachable HEAD and stamping `provenance.json` with the commit the tarball carries.
@@ -285,15 +285,12 @@ The third: **shipped prose may not name a path the user will not have.** It cove
 the instructions markdown and shipped config alike, because a launch preset's mission
 instructs an agent exactly as a guide does. A file may name author-side paths only
 by declaring `audience: author` and stating `Requires an agent-bios checkout` in
-its own text — and `compose/assemble.py` withholds such a file from delivery, so
-the declaration now decides what a packaged user receives instead of only
-excusing a reference. A nonexistent path fails regardless of the declaration:
+its own text. The private catalog delivers such a file all the same (`FINDINGS.md` F-47). A nonexistent path fails regardless of the declaration:
 `audience: author` excuses naming a path the reader will not have, never one
 nobody has.
 
 The declaration has one reader: `check-package.sh` imports `author_only` from
-`compose/assemble.py` rather than parsing the frontmatter again, because the gate
-only tolerates what that withholding makes safe. The direction is fixed —
+`compose/assemble.py` rather than parsing the frontmatter again. The direction is fixed —
 author-side imports shipped, never the reverse, since the payload cannot depend
 on `gates/`. A self-test case breaks the assembler's reader and requires the
 gate's exemption to vanish with it, so the single-sourcing is proven, not stated.
@@ -597,9 +594,8 @@ A green gate means "it ran", not "it checked your change".
   set satisfies everything. The gates model this themselves — `check-parity.sh`
   guards required dirs and files up front, and `check-lexicon.py`
   fails a concept home that matches no file.
-- **Know which legs run.** Default private `verify` checks stored runtime state,
-  not author-side mirrors. Compatibility `cmd_verify` runs the parity gate only
-  when `ko/` exists; npm excludes it. Run the author-side umbrella directly from
+- **Know which legs run.** `verify` checks stored runtime state,
+  not author-side mirrors. Run the author-side umbrella directly from
   the checkout for mirror and instructions checks.
 - **A gate you have not seen fail is not a gate.** Most gates here ship a
   `--self-test`; `check-parity.sh`'s own runtime-projection module
@@ -630,10 +626,9 @@ A green gate means "it ran", not "it checked your change".
   that misses: enumerate the real subjects and look at them, and `grep` for the
   consumers of any new field or label — if the only reader is the thing that
   produced it, it does nothing yet. `audience: author` was such a label: obliging
-  a stated prerequisite still left the gate as its only reader, and the guide
-  went on being installed by every selection until `compose/assemble.py` began
-  withholding it. A label that changes only what a gate tolerates changes nothing
-  a user receives.
+  a stated prerequisite left the gate as its only reader, and the guide
+  went on being delivered to every selection. A label that changes only what a gate
+  tolerates changes nothing a user receives.
 - **Verify against the artifact, not a document about it.** Design records,
   handoffs, and dashboards are dated claims — count the ledger, read the code.
 
@@ -699,16 +694,6 @@ repo. Only repo-specific working rules belong in this file.
   `git ls-files` path and dies on the missing file, reported as "self-test missed a planted
   violation". `-N` is for running the lexicon gate by hand; `git add` fully (or `git reset`
   the path) before committing.
-- **Editing `install.sh` makes `ontology/ONTOLOGY_MAP.html` stale**: the map embeds, by live
-  extraction, the line numbers of the `verify_match`/`verify_present` call sites, so any edit that
-  shifts lines fails `check-ontology.py`'s projection-freshness leg — inside `install.sh verify`
-  and inside the commit hook — with a message that names the map, not your edit. Run
-  `python3 ontology/emit-map.py` after the last `install.sh` edit and stage the map with it
-  (2026-08-26: two checkout deploys failed on this before the cause was attributed).
-- **`bash gates/test-install-guides.sh` reads itself incrementally**: editing the file while a
-  run is in flight shifts bash's offset into the middle of a line and the run dies with a
-  syntax error that is not in the file. Copying it elsewhere does not help — it `cd`s to its
-  own parent for `REPO`.
 - **A restored module can still run as its mutant**: Python's bytecode cache records the source mtime to the second, so a file copied back and re-imported within the same second keeps running the cached mutant, and `python3 -B` does not help (it stops writes, not reads). Delete `__pycache__` before and after every revert experiment; a file run as `__main__` is not cached.
 - **Machine-wide pipe memory runs out, and the failure names a test line**: XNU caps all pipe
   buffers together at 16 MiB (`PIPE_KVAMAX`, a compile-time constant); every new pipe starts at

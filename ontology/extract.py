@@ -33,41 +33,6 @@ def read(p: pathlib.Path) -> str:
 
 # ── F4 · distribution ────────────────────────────────────────────────────────
 
-def deploy_targets() -> list[dict]:
-    """(source, destination) pairs the installer writes, from real call sites."""
-    text = read(INSTALL)
-    out = []
-    for m in re.finditer(r'^\s*deploy_file\s+"(\$REPO/[^"]+)"\s+"([^"]+)"(?:\s+"(\+x)")?', text, re.M):
-        out.append({"kind": "file", "src": m.group(1), "dst": m.group(2),
-                    "mode": m.group(3) or "", "line": text[: m.start()].count("\n") + 1})
-    for m in re.finditer(r'^\s*deploy_glob\s+"(\$REPO/[^"]+)"\s+"([^"]+)"\s+"([^"]+)"(?:\s+"(\+x)")?', text, re.M):
-        out.append({"kind": "glob", "src": f"{m.group(1)}/{m.group(2)}", "dst": m.group(3),
-                    "mode": m.group(4) or "", "line": text[: m.start()].count("\n") + 1})
-    # A subtree deployed file by file (skills: SKILL.md plus free subdirectories). The
-    # call sits inside a loop over the shipped skills, so its arguments carry `$skill`;
-    # the pattern keeps that variable as part of the source and destination it names.
-    for m in re.finditer(r'^\s*deploy_tree\s+"(\$REPO/[^"]+)"\s+"([^"]+)"', text, re.M):
-        out.append({"kind": "tree", "src": m.group(1), "dst": m.group(2),
-                    "mode": "", "line": text[: m.start()].count("\n") + 1})
-    # deploy_file's own recursive call inside deploy_glob is machinery, not a target.
-    return [d for d in out if "$REPO/" in d["src"]]
-
-
-def verify_subjects() -> list[dict]:
-    """What cmd_verify actually asserts, with the strength of each assertion."""
-    text = read(INSTALL)
-    out = []
-    for fn, strength in (("verify_match", "byte-identity"), ("verify_present", "existence")):
-        for m in re.finditer(rf'{fn}\s+"([^"]+)"(?:\s+"([^"]+)")?', text):
-            line = text[: m.start()].count("\n") + 1
-            # The two one-line definitions are not call sites.
-            if re.match(rf"^\s*{fn}\(\)", text.splitlines()[line - 1]):
-                continue
-            dst = m.group(2) or m.group(1)
-            out.append({"fn": fn, "subject": dst, "strength": strength, "line": line})
-    return out
-
-
 def subcommands(source: str | None = None) -> dict:
     """Union of the three sites, plus the disagreements between them."""
     text = read(INSTALL) if source is None else source
@@ -161,70 +126,26 @@ def runtime_authorities(repo: pathlib.Path | None = None) -> dict:
 
 
 def user_owned_regions() -> list[dict]:
-    """Managed user-file spans on the legacy install and explicit shell-connection routes.
+    """The managed span agent-bios writes into a file the user owns.
 
-    Ops describe each span's own install/remove route. Explicit private migration
-    cleanup is owned separately by InstructionsInstaller and its pinned cleanup plan.
+    One is left: the optional shell connection. The spans the retired global installer wrote are
+    only ever removed, by InstructionsInstaller.migrate and its pinned cleanup plan.
     """
-    install = read(INSTALL)
-    assemble = read(REPO / "compose" / "assemble.py")
     shell = read(REPO / "launch" / "shell_integration.py")
-    def body_of(fn):
-        # No permissive fallback: if the function cannot be located the answer is unknown, and
-        # silently substituting the whole file would turn every op into "present" — a gate-shaped
-        # lie. `check` means asserted by cmd_verify; cmd_status REPORTS the zsh hook and that is
-        # not the same act, which is why the search is scoped to one body rather than the file.
-        m = re.search(rf"^{fn}\(\)\s*\{{(.*?)^\}}", install, re.M | re.S)
-        if not m:
-            raise RuntimeError(f"extract: {fn}() not found in install.sh — cannot derive "
-                               f"user-owned-region lifecycle ops without it")
-        return m.group(1)
-
-    uninstall_body, verify_body = body_of("cmd_uninstall"), body_of("cmd_verify")
-
-    def ops_for(*, merge, check, remove):
-        return sorted(k for k, v in (("merge", merge), ("check", check), ("remove", remove)) if v)
-
-    codex_ops = set(re.findall(r"codex_config_additions\s+(\w+)", install))
-    regions = [
-        {"span": "zshrc hook line", "target": "$ZDOTDIR/.zshrc", "authored_in": "install.sh",
-         "marker": "HOOK_MARK", "kind": "tagged line",
-         "ops": ops_for(merge="add_zsh_hook" in install,
-                        check="HOOK_MARK" in verify_body,
-                        remove="remove_zsh_hook" in uninstall_body)},
-        {"span": "codex config additions", "target": "$CODEX_HOME/config.toml",
-         "authored_in": "install.sh", "marker": "agent-bios additions", "kind": "marker pair",
-         "ops": ops_for(merge="merge" in codex_ops, check="check" in codex_ops,
-                        remove="remove" in codex_ops)},
-        {"span": "settings hook registrations", "target": "$CLAUDE_CONFIG_DIR/settings.json",
-         "authored_in": "compose/assemble.py", "marker": "manifest name", "kind": "owned by name",
-         "ops": ops_for(merge="def merge_settings" in assemble,
-                        check="settings.json" in verify_body,
-                        remove="merge_settings" in uninstall_body or "settings" in uninstall_body)},
-        {"span": "AGENTS.md central region", "target": "$CODEX_HOME/AGENTS.md",
-         "authored_in": "compose/assemble.py", "marker": "MARK_START/MARK_END",
-         "kind": "marker pair",
-         "ops": ops_for(merge="def merge_codex" in assemble or "MARK_START" in assemble,
-                        check="MARK_START" in verify_body or "agent-bios:central" in verify_body,
-                        remove="MARK_START" in uninstall_body
-                               or "agent-bios:central" in uninstall_body)},
-    ]
-    for region in regions:
-        region["scope"] = "legacy installation"
-    regions.append({
+    ops = (("merge", 'action == "restore"' in shell and "def apply(" in shell),
+           ("check", "def plan(" in shell and "def _strip(" in shell),
+           ("remove", 'action == "remove"' in shell and "def apply(" in shell))
+    regions = [{
         "span": "optional shell connection block", "target": "$ZDOTDIR/.zshrc",
         "authored_in": "launch/shell_integration.py", "marker": "START/END",
         "kind": "marker pair", "scope": "explicit shell restore/remove",
-        "ops": ops_for(merge='action == "restore"' in shell and "def apply(" in shell,
-                       check="def plan(" in shell and "def _strip(" in shell,
-                       remove='action == "remove"' in shell and "def apply(" in shell),
-    })
+        "ops": sorted(name for name, present in ops if present),
+    }]
     return [{
         "regions": regions,
         "authoring_sites": sorted({r["authored_in"] for r in regions}),
         "merge_without_remove": [r["span"] for r in regions if "remove" not in r["ops"]],
         "merge_without_check": [r["span"] for r in regions if "check" not in r["ops"]],
-        "codex_ops": sorted(codex_ops),
     }]
 
 
@@ -407,30 +328,6 @@ def gates() -> list[dict]:
     return out
 
 
-# ── the derived GR-4 result ──────────────────────────────────────────────────
-
-def gr4() -> dict:
-    """Deploy writes minus verify subjects — computed, not asserted."""
-    deploys, verifies = deploy_targets(), verify_subjects()
-    subj = {v["subject"] for v in verifies}
-    rows = []
-    for d in deploys:
-        dst = d["dst"]
-        # A glob deploys into a directory; verify asserts per-basename inside it.
-        covering = [v for v in verifies if v["subject"] == dst or v["subject"].startswith(dst.rstrip("/") + "/")]
-        rows.append({
-            "dst": dst, "src": d["src"], "deploy_line": d["line"],
-            "assertions": [{"fn": v["fn"], "line": v["line"], "strength": v["strength"]} for v in covering],
-            "covered": bool(covering),
-            "strength": (covering[0]["strength"] if covering else None),
-        })
-    uncovered = [r["dst"] for r in rows if not r["covered"]]
-    # No `violation` boolean: it restated `bool(uncovered)` and nothing read it. One value, one
-    # owner — a caller that wants the verdict asks whether `uncovered` is empty.
-    return {"rows": rows, "deploy_count": len(rows), "verify_subject_count": len(subj),
-            "uncovered": uncovered}
-
-
 # Fields produced for a PERSON to read, not for a gate. Everything an extractor returns is
 # gate-facing by default, so a value made and never wired reports as a defect — that default is
 # the point, because `advertised_but_absent` sat here computed and unread until it was looked
@@ -440,13 +337,8 @@ def gr4() -> dict:
 # A registration whose field DOES get a reader is stale, and check-ontology.py says so: the list
 # has to keep describing the code or it becomes a permanent excuse.
 HUMAN_FACING = {
-    "deploy_targets.mode": "descriptive attribute of a deploy target; whether verify should "
-                           "assert the executable bit is an open obligation question, not this "
-                           "field's job",
     "subcommands.advertised_in_usage": "one site's account, kept visible so a person can see "
                                        "WHICH site disagreed; the disagreement itself is gated",
-    "user_owned_regions.codex_ops": "descriptive — which lifecycle verbs the Codex helper "
-                                    "defines; the per-span ops are what a check reads",
     "user_owned_regions.merge_without_remove": "scoped lifecycle inventory for review; private "
                                                "migration cleanup is a separate authority",
     "user_owned_regions.merge_without_check": "scoped verification inventory for review",
@@ -477,14 +369,10 @@ HUMAN_FACING = {
                                                 "unlicensed case would be visible",
     "gates.path": "gate inventory for a reader",
     "gates.modes": "gate inventory for a reader",
-    "gr4_deploy_verify.verify_subject_count": "descriptive count beside the deploy count; the "
-                                              "gated fact is `uncovered`",
 }
 
 
 EXTRACTORS = {
-    "deploy_targets": deploy_targets,
-    "verify_subjects": verify_subjects,
     "subcommands": subcommands,
     "payload_files": payload_files,
     "runtime_authorities": runtime_authorities,
@@ -494,7 +382,6 @@ EXTRACTORS = {
     "launch_profile": launch_profile,
     "tier_binding_sites": tier_binding_sites,
     "gates": gates,
-    "gr4_deploy_verify": gr4,
 }
 
 
@@ -519,13 +406,9 @@ def main() -> None:
     if args.quiet:
         return
 
-    g = evidence["gr4_deploy_verify"]
     sc = evidence["subcommands"]
     lp = evidence["launch_profile"]
     dm = evidence["domain_manifest"]
-    print(f"legacy deploy targets   {g['deploy_count']}")
-    print(f"  uncovered by verify   {len(g['uncovered'])}  {g['uncovered']}")
-    print(f"  existence-only        {sum(1 for r in g['rows'] if r['strength'] == 'existence')}")
     print(f"subcommands             implemented={sc['implemented']}")
     print(f"  advertised-only       {sc['advertised_but_absent']}")
     print(f"  case block alone      {sc['dispatched_in_case']}   early={sc['early_branch']}")

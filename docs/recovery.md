@@ -21,7 +21,7 @@ wiring. Neither activates instructions in a task.
 | `npm install -g agent-bios@0.19.0` | install the CLI package; private setup is a separate explicit command |
 | `agent-bios install` | open the guided installation UI |
 | `agent-bios install --non-interactive --instructions none` | store runtime with no active instructions |
-| `agent-bios onboard --non-interactive --domains builder-base,multi-agent-orchestration` | store the named domains with compatibility core/infra selection |
+| `agent-bios onboard --non-interactive --domains builder-base,multi-agent-orchestration` | store the named domains together with core and infra |
 | `agent-bios setup status --review-id ID` / `resume --review-id ID` | inspect the setup receipt / prepare a safe continuation without executing it |
 | `agent-bios verify` | verify stored bytes/catalog/baseline; not host activation |
 | `agent-bios status` | show the private release, baseline, conflicts, and evidence state |
@@ -46,15 +46,9 @@ bytes no longer match the recorded copy is reported as an owned-path conflict ra
 overwritten. `migrate` is the separate recovery-backed operation for a legacy global
 installation: preview is the default, applying requires `--apply --yes`, ambiguous
 ownership refuses the apply, and later private operations do not fall through to a
-global writer. Setting `AGENT_BIOS_LEGACY_INSTALL=1` selects the old deployer only for
-compatibility and migration regression work; it is not the user default.
-
-The legacy compatibility deployer preserves guide paths named only by a previous
-manifest when the current source no longer establishes their ownership. It names
-these remnants for manual inspection and leaves them out of the new ownership
-manifest, so later uninstall does not claim them. Current source-owned members
-retain normal backup and selection cleanup; private snapshot installation uses its
-own authoritative inventory.
+global writer. The global installer itself is no longer part of the package:
+`AGENT_BIOS_LEGACY_INSTALL=1` makes `install` and its companions stop with a pointer to
+`migrate`.
 
 After updating a legacy global installation, run `agent-bios migrate` before the
 first private `install`. Its preview identifies exact managed regions, legacy

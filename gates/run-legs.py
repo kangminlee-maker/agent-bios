@@ -44,7 +44,11 @@ umbrella exported, and removes when the leg ends. A leg that exits 0 but leaves 
 fails, its output naming up to five of the entries, so no leg's temporary files outlive the run
 unnoticed. The captures and a logged leg's log stay in the umbrella's own TMPDIR.
 
-  python3 gates/run-legs.py SPEC DECLARED ENV ENVIRON
+A commit names the paths it changes in a fifth argument, the file CHANGED. gates/leg_areas.py then says
+which legs those paths need; the others are not started, and the LEGS line counts them by area. Without
+CHANGED every leg runs.
+
+  python3 gates/run-legs.py SPEC DECLARED ENV ENVIRON [CHANGED]
   python3 gates/run-legs.py --self-test
 """
 import concurrent.futures
@@ -59,6 +63,10 @@ import sys
 import tempfile
 import threading
 import time
+
+sys.dont_write_bytecode = True   # a gate leaves no bytecode in the tree it judges
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import leg_areas
 
 JOBS_VAR = "AGENT_BIOS_PARITY_JOBS"
 DEFAULT_JOBS = 6
@@ -261,7 +269,7 @@ class Runner:
 
     def run(self):
         """[(leg, what went wrong)] for every failed leg."""
-        legs = [(i, e) for i, e in enumerate(self.entries) if e["kind"] == "leg"]
+        legs = [(i, e) for i, e in enumerate(self.entries) if e["kind"] == "leg" and not e.get("area")]
         alone = [pair for pair in legs if pair[1]["alone"]]
         shared = [pair for pair in legs if not pair[1]["alone"]]
         # The long legs are marked early in the umbrella and start first; the rest follow in order.
@@ -283,6 +291,8 @@ class Runner:
                     for i, entry in enumerate(self.entries):
                         if entry["kind"] == "slot":
                             self.copy(entry["path"])
+                            continue
+                        if entry.get("area"):
                             continue
                         status, capture = done[i] if i in done else futures[i].result()
                         self.report(entry, status, capture)
@@ -311,12 +321,13 @@ def describe(leg):
 def main(argv):
     if argv == ["--self-test"]:
         return self_test()
-    if len(argv) != 4:
-        print("usage: run-legs.py SPEC DECLARED ENV ENVIRON | --self-test", file=sys.stderr)
+    if len(argv) not in (4, 5):
+        print("usage: run-legs.py SPEC DECLARED ENV ENVIRON [CHANGED] | --self-test", file=sys.stderr)
         return 2
     out = sys.stdout.buffer
     say = lambda text: (out.write(text.encode() + b"\n"), out.flush())
-    spec, declared, env, environ_file = argv
+    spec, declared, env, environ_file = argv[:4]
+    changed, everything = None, []
     try:
         snapshot = pathlib.Path(environ_file).read_bytes()
         read = snapshot_digest(snapshot)
@@ -331,6 +342,17 @@ def main(argv):
             raise SpecError(f"the umbrella declared {declared} legs but the spec holds {total}")
         if total == 0:
             raise SpecError("the spec holds no leg, so a pass would judge nothing")
+        if len(argv) == 5:
+            try:
+                changed = leg_areas.read_changed(pathlib.Path(argv[4]).read_bytes())
+            except ValueError as exc:
+                raise SpecError(str(exc))
+            everything = leg_areas.unplaced(changed)
+            for entry in entries:
+                if entry["kind"] == "leg" and not everything:
+                    entry["area"] = leg_areas.left_out(entry["argv"], changed)
+            if all(e.get("area") for e in entries if e["kind"] == "leg"):
+                raise SpecError("the changed paths leave every leg out, so a pass would judge nothing")
     except (OSError, SpecError) as exc:
         say(f"FAIL: leg runner: {exc}")
         return 2
@@ -346,6 +368,13 @@ def main(argv):
     except Interrupted as stop:
         say(f"FAIL: leg runner interrupted by signal {stop.signum}; the legs still running were stopped")
         return 128 + stop.signum
+    skipped = [entry["area"] for entry in entries if entry.get("area")]
+    if everything:
+        say(f"LEGS all: a changed path needs every leg: {', '.join(everything[:3])}")
+    if skipped:
+        say(f"LEGS left out: {len(skipped)}, which no changed path needs ("
+            + ", ".join(f"{area} {skipped.count(area)}" for area in dict.fromkeys(skipped))
+            + "); gates/full-run.sh runs them all")
     say(f"LEGS: {total} declared, {runner.started} run, {len(failed)} failed ({jobs} at a time)"
         + (":" if failed else ""))
     for leg, status in failed:
@@ -353,8 +382,8 @@ def main(argv):
     # The longest legs bound the run, so they are what a timing claim about this umbrella re-measures.
     longest = sorted(runner.seconds.items(), key=lambda item: -item[1])[:LONGEST_SHOWN]
     say("LEGS longest: " + "; ".join(f"{secs:.0f}s {short(entries[i])}" for i, secs in longest))
-    if runner.started != total:
-        say(f"FAIL: leg runner: {total} legs declared but {runner.started} started")
+    if runner.started != total - len(skipped):
+        say(f"FAIL: leg runner: {total - len(skipped)} legs to run but {runner.started} started")
         return 2
     return 1 if failed else 0
 
@@ -423,7 +452,8 @@ def self_test():
             path.write_bytes(raw if raw is not None else as_env0(environ))
             return str(path), digest(path.read_bytes())
 
-        def run(entries, declared=None, jobs=None, raw=None, runner_env=None, snapshot=None, digested=None):
+        def run(entries, declared=None, jobs=None, raw=None, runner_env=None, snapshot=None, digested=None,
+                changed=None):
             """`digested`: the bytes the shell took its digest of, when the runner is to read others."""
             run_env = dict(env, **({JOBS_VAR: str(jobs)} if jobs is not None else {}))
             path, shell_digest = environ_file(run_env, snapshot)
@@ -432,7 +462,11 @@ def self_test():
             spec = base / "spec"
             spec.write_bytes(raw if raw is not None else spec_of(*entries, env=shell_digest))
             count = sum(1 for e in entries if e[0] == "leg") if declared is None else declared
-            done = subprocess.run([sys.executable, str(here), str(spec), str(count), shell_digest, path],
+            paths = []
+            if changed is not None:
+                (base / "changed").write_bytes(changed)
+                paths = [str(base / "changed")]
+            done = subprocess.run([sys.executable, str(here), str(spec), str(count), shell_digest, path, *paths],
                                   env=runner_env or run_env, capture_output=True, timeout=120)
             left = sorted(p.name for p in private.iterdir())
             return done.returncode, done.stdout.decode(errors="replace"), left
@@ -626,6 +660,25 @@ def self_test():
         # 9. a bound that is not a positive integer is refused, not read as a default
         code, out, left = run(legs, jobs=0)
         control("a-bad-bound-is-refused", code == 2 and JOBS_VAR in out, f"{code} {out!r}")
+        # 9b. a commit's changed paths leave out only the legs of areas they do not touch, and say so
+        planted = base / "session-distill"
+        planted.mkdir()
+        (planted / "planted.sh").write_text("echo distill-ran\n")
+        areas = [("leg", 91, sh("echo always-ran"), 0, 0, None, ""),
+                 ("leg", 92, ["/bin/sh", "session-distill/planted.sh"], 0, 0, None, "", str(base), None)]
+        for name, paths, code_want, ran_want, says in (
+                ("an-untouched-area-is-left-out-by-name", b"design/x.md\0", 0, False,
+                 "LEGS left out: 1, which no changed path needs (session-distill 1)"),
+                ("a-touched-area-runs", b"session-distill/x.py\0", 0, True, "LEGS: 2 declared, 2 run, 0 failed"),
+                ("an-unplaced-path-runs-every-leg", b"brand-new/x\0", 0, True, "LEGS all: a changed path needs every leg: brand-new/x"),
+                ("no-changed-list-runs-every-leg", None, 0, True, "LEGS: 2 declared, 2 run, 0 failed"),
+                ("an-empty-changed-list-is-refused", b"", 2, False, "the changed-path list is empty or was cut short")):
+            code, out, left = run(areas, changed=paths)
+            control(name, code == code_want and ("distill-ran" in out) is ran_want and says in out
+                    and ("always-ran" in out) is (code_want == 0) and not left, f"{code} {out!r} {left}")
+        code, out, left = run(areas[1:], changed=b"design/x.md\0")
+        control("a-commit-that-leaves-every-leg-out-is-refused", code == 2 and "leave every leg out" in out,
+                f"{code} {out!r}")
         # 10. the umbrella's own shell side, run as written in check-parity.sh
         # Both markers, in order, or no block at all: a block cut at only one marker would carry the
         # rest of the umbrella with it, and running that here would run the umbrella's own legs.
