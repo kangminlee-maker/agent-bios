@@ -243,13 +243,13 @@ Binding (2026-10-21):
 | HELM | Claude Opus 5.6 (high) · GPT-6.2 Sol (xhigh) — main Ultra requires explicit selection; bounded FRONTIER Ultra allowed | standing main; Codex defaults bypass, explicit sandbox narrows |
 | WORKHORSE | Claude Sonnet 5.6 (high) · GPT-6.2 Sol (high) | implementation and per-item judgment; the Codex seat shares HELM's model, so it differs by effort alone and buys no cross-model perspective |
 | SWEEP | Claude Haiku 5.5 (medium) · GPT-6 Luna (max) | read-only; one explicit rule per item; not a rebind candidate |
-| VERIFIER-A | plain `codex exec` deep pass — GPT-6.2 Sol at ultra effort, packet on stdin (`-c service_tier="fast"` as explicit fast opt-in) | strongest single reader; cross-family from a Claude main |
-| VERIFIER-B | Claude Code ultracode workflow (keyword-opened, many-agent) | code/execution kind; fan-out counterpart |
+| VERIFIER-A | deep review on Codex — one frontier-tier reviewer per perspective, each a `codex exec` process at xhigh effort in a folder of its own, started by the command the session-start contract names, with its packet on stdin | one reviewer covers what the material states, each further one derives a side it leaves unstated; cross-family from a Claude main |
+| VERIFIER-B | deep review on Claude — one frontier-tier reviewer per perspective, each a `claude -p` process at xhigh effort in a folder of its own, started by the command the session-start contract names, with its packet on stdin | the same procedure; cross-family from a Codex main |
 | INDEPENDENT-PR-REVIEWER | Codex CLI | adversarial `gh pr diff` review |
 | Claude relocation | EnterWorktree, `/cd`, `--worktree`; resume is directory-scoped | verified 2.1.207 |
 | Codex relocation | `codex resume` (cwd-filtered; `--all` lifts), fork | verified 0.144.1 |
 | Claude teammate | named mailbox continuation; completed-agent message may cold-rerun on main model | keep resident; avoid completed resume |
-| Rate-limit fallback | OpenAI limited → VERIFIER-B (Anthropic workflow); Claude limited → VERIFIER-A (Codex exec) | record family collapse |
+| Rate-limit fallback | OpenAI limited → VERIFIER-B (Claude); Claude limited → VERIFIER-A (Codex) | record family collapse |
 
 Codex direct-drive (verified 0.144.1, 2026-07-12):
 

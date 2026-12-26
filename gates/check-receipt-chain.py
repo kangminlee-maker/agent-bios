@@ -31,22 +31,38 @@ Two modes:
                 cell) to prove the gate says so; exits 0 only if all hold.
 """
 import argparse
+import atexit
 import contextlib
 import importlib.util
 import json
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
 import tomllib
 
+from fixture_support import composable_profile_text
 from launcher_fixture_env import launcher_environment
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 LAUNCHER = REPO / "launch" / "agent-launch.py"
-# The repo's own profile, pinned: a deployed profiles.toml would make this gate's space
-# depend on what the machine happens to have installed.
-PROFILE = REPO / "launch" / "agent-launch.toml"
+
+
+def _composable_profile():
+    """The repo's own profile, pinned, with its four reviewing presets authored in the
+    composable form. A deployed profiles.toml would make this gate's space depend on what
+    the machine happens to have installed; and every shipped reviewing preset names a
+    review setup, which projects no plan record, so the shipped file alone gives this
+    chain no subject."""
+    folder = pathlib.Path(tempfile.mkdtemp(prefix="receipt-chain-"))
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    path = folder / "agent-launch.toml"
+    path.write_text(composable_profile_text((REPO / "launch" / "agent-launch.toml").read_text()))
+    return path
+
+
+PROFILE = _composable_profile()
 PACKET = "the review packet this cell fed its reviewer\n"
 # A value no emitted receipt can hold, so the "produced in the main session's own
 # context" refusal is present in every cell rather than inert.

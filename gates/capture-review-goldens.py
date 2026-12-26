@@ -36,14 +36,14 @@ GOLDEN_DIR = REPO / "gates" / "goldens"
 GOLDEN = GOLDEN_DIR / "review-matrix.json"
 
 # The matrix axes. Order is fixed: it determines cell ids, which are the golden's keys.
-SETUPS = ("none", "native-panel", "slash-review", "ultracode")
+SETUPS = ("none", "native-panel", "slash-review", "deep-review")
 HOSTS = ("codex", "claude")
 FAMILIES = ("cross", "same")
 # Both shipped review capabilities are `${backend}`, so a reviewer is absent exactly
 # when a host CLI is. The absence this axis can express without making the MAIN
 # unlaunchable — which would break the two-route agreement control — is the OPPOSITE
 # host's CLI: from a claude main that CLI is both the cross-family dispatcher and the
-# deep-exec reviewer, and from a codex main it is the cross-family claude seat. A main
+# deep reviewer, and from a codex main it is the cross-family claude seat. A main
 # missing its OWN CLI is a different assertion, pinned by the composable
 # `backend-absent`/`codex-exec-absent` scenarios.
 OPPOSITE_CLIS = ("present", "absent")
@@ -98,12 +98,12 @@ tier = "frontier"
 provider = "openai"
 tier = "frontier"
 """},
-    {"id": "base-plus-ultracode", "outcome": "ok", "review": """
+    {"id": "base-plus-claude-headless", "outcome": "ok", "review": """
 [presets.PRESET.review.base]
 provider = "openai"
 tier = "frontier"
 
-[presets.PRESET.review.methods."ultracode"]
+[presets.PRESET.review.methods."claude-headless"]
 provider = "anthropic"
 tier = "frontier"
 """},
@@ -116,7 +116,7 @@ tier = "frontier"
 provider = "openai"
 tier = "frontier"
 
-[presets.PRESET.review.methods."ultracode"]
+[presets.PRESET.review.methods."claude-headless"]
 provider = "anthropic"
 tier = "frontier"
 """},
@@ -134,7 +134,7 @@ tier = "frontier"
 provider = "openai"
 tier = "frontier"
 """},
-    # The claude-hosted workflow reviewer is absent only when the claude CLI is missing.
+    # The claude-hosted deep reviewer is absent only when the claude CLI is missing.
     # Nothing else in this matrix can drop it, which is why it had zero DROPPED rows.
     # codex main only: with no claude CLI a CLAUDE main cannot launch at all, which is
     # correct and a different assertion. Here the question is what a codex main projects
@@ -145,7 +145,7 @@ tier = "frontier"
 provider = "openai"
 tier = "frontier"
 
-[presets.PRESET.review.methods."ultracode"]
+[presets.PRESET.review.methods."claude-headless"]
 provider = "anthropic"
 tier = "frontier"
 """},
@@ -187,7 +187,7 @@ tier = "frontier"
 provider = "openai"
 tier = "frontier"
 
-[presets.PRESET.review.methods."ultracode"]
+[presets.PRESET.review.methods."claude-headless"]
 provider = "anthropic"
 tier = "frontier"
 """},
@@ -243,7 +243,7 @@ tier = "frontier"
 provider = "anthropic"
 tier = "frontier"
 
-[presets.PRESET.review.hosts.codex.methods."ultracode"]
+[presets.PRESET.review.hosts.codex.methods."claude-headless"]
 provider = "anthropic"
 tier = "frontier"
 """},
@@ -304,7 +304,7 @@ service_tier = "fast"
 """},
     # -- failure branches, claude only (host-independent unless stated) ------
     {"id": "err-both-schemas", "outcome": "error", "hosts": ("claude",),
-     "fields": {"review_setup": "ultracode"}, "review": """
+     "fields": {"review_setup": "deep-review"}, "review": """
 [presets.PRESET.review.base]
 provider = "openai"
 tier = "frontier"
@@ -442,6 +442,10 @@ def shipped_cell_id(preset: str, host: str) -> str:
 # Machine-varying strings are replaced by stable tokens. Longest-first so that a
 # path nested inside another (the venv under HOME) is not half-substituted.
 
+def launcher_python() -> str:
+    return os.environ.get("AGENT_LAUNCH_VENV_PYTHON") or sys.executable
+
+
 def normaliser(tmp: pathlib.Path) -> list[tuple[str, str]]:
     home = str(pathlib.Path.home())
     venv = os.environ.get("AGENT_LAUNCH_VENV") or f"{home}/.local/share/agent-launch/venv"
@@ -449,6 +453,9 @@ def normaliser(tmp: pathlib.Path) -> list[tuple[str, str]]:
         (str(tmp.resolve()), "<TMP>"),
         (str(tmp), "<TMP>"),
         (str(REPO), "<REPO>"),
+        # The interpreter the launcher runs under: a deep-review contract names it, because
+        # a reviewer is started through this launcher's own runner.
+        (launcher_python(), "<PYTHON>"),
         (venv, "<VENV>"),
         (home, "<HOME>"),
     ]
@@ -942,7 +949,7 @@ def _capture(*, only: set[str] | None = None) -> dict:
     sys.modules[spec.name] = launcher
     spec.loader.exec_module(launcher)
 
-    python = os.environ.get("AGENT_LAUNCH_VENV_PYTHON") or sys.executable
+    python = launcher_python()
     cells = {}
     with tempfile.TemporaryDirectory() as raw:
         tmp = pathlib.Path(raw)

@@ -113,8 +113,8 @@ RULES = [
      # reminder is the failure mode this advisory-only hook tolerates.
      re.compile(r"\s*(?:(?:!|if|elif|else|then|do|while|until|time)\s+)*"
                 r"(?:\w+=\S*\s+)*(?:\S+/)?(?:git\s+)?grep\s"),
-     "grep can misread text with heavy non-ASCII/NUL as binary and return a "
-     f"false no-match — prefer the Grep tool (ripgrep) or grep -a ({GUIDE}).",
+     "A file holding a NUL byte is skipped as binary with no message, so a match "
+     f"in it reads as absent — search with grep -a or rg -a ({GUIDE}).",
      "grep binary heuristic"),
 ]
 MAX_INJECT = 2

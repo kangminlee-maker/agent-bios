@@ -62,10 +62,21 @@ Codex의 활성화·신뢰 검토는 별도로 적용된다. 새 정의나 바�
 
 리뷰는 기본적으로 반대 모델 계열을 요청한다. 이용할 수 없는 경로의 fallback과
 PROPOSED 판정은 독립 리뷰가 완료됐다는 뜻이 아니다. 내장 slash-review는 호스트
-자신의 명령이며, 다른 계열의 native subagent로 바뀌는 것이 아니다.
+자신의 코드 리뷰(Claude는 `/code-review`, Codex는 `codex review` 명령)이며, 다른 계열의
+native subagent로 바뀌는 것이 아니다. `balanced`와 `fast-batch`는 이 리뷰를 같은
+계열로 쓰고, `deep-review`와 `session-distill`은 반대 계열의 deep review를 쓴다.
 
-Claude workflow reviewer는 prompt의 `ultracode` keyword로 활성화를 요청한다.
-실제 활성화 전제와 가용성·receipt·내부 wrapper 권한은
+Deep review는 두 host에서 같은 절차로 실행한다. Reviewer마다 자기 packet만 받고
+시작한다. 세션이 `agent-launch --run-reviewer`를 reviewer마다 한 번 실행하면, 실행기가
+빈 폴더를 만들어 그 안에서 Codex 자리는 `codex exec`, Claude 자리는 `claude -p`
+process를 띄우고 끝나면 폴더를 지운다. 같은 계열이든 반대 계열이든 방식은 같다.
+Reviewer가 실패하면 CLI가 밝힌 원인에 따라 처리한다. 로그인처럼 사용자가 풀 수 있는
+원인은 사용자에게 요청한 뒤 같은 reviewer를 다시 실행하고, 사용량 한도처럼 남는 원인은
+그 관점을 세션 자신의 계열로 보내며, 원인이 불분명한 실패는 한 번 더 실행한다. 같은
+절차를 `deep-review` skill을 가진 세션에서 요청하면 그 skill로 쓸 수 있고, skill은 그 절차를
+`agent-launch --print-deep-review <host>`에서 읽는다. 세션이 skill을 갖는 경우는 launcher가
+`builder-base` domain을 선택해 활성화했을 때다.
+가용성·receipt·내부 wrapper 권한은
 [영문 리뷰 안내](../../docs/advanced-launch.md#review-routing)에 있다.
 
 스크립트의 configured launch는 검토한 프리셋을 명시한다. 전달 인자가 선택된 모델·계약·

@@ -119,8 +119,12 @@ The checks below describe what each installed CLI demonstrated.
   Claude plugin validation ran on 2.1.346. Codex inline hook discovery and
   local-transport execution controls used 0.177.3. Existing host hooks, enablement and
   native trust remain in force. Discovery alone does not prove execution.
-- Codex deep-review flag checks used 0.177.3. The Claude `ultracode` keyword trigger was
-  read from the 2.1.220 installed bundle. These feature observations are not refreshed
+- The deep-review runner's command lines were run on Codex 0.180.0 (`codex exec` with
+  `-s workspace-write`, `--no-subagents`, `--ignore-user-config`, `--disable apps`,
+  `--ephemeral`, `--approvals-reviewer user`, `--effort`) and Claude 2.1.358 (`claude -p` with `--permission-mode`,
+  `--tools`, `--allowed-tools`, `--strict-mcp-config`, `--no-session-persistence` and
+  `--settings` carrying `disableAllHooks` and the sandbox). `codex review --uncommitted` was run on
+  Codex 0.180.0, and the `code-review` skill on Claude 2.1.358. These feature observations are not refreshed
   by the current `--version` reports. Authenticated instructions-agent execution and post-fix
   authenticated resume remain unverified.
 
@@ -214,12 +218,39 @@ Agent-bios does not install credentials or infer a model account from dependency
   beside that module, and a Chromium-family browser executable. These are not installed
   by instructions delivery. The 2026-09-09 job verification used Node 24.19.0, Playwright 1.62.1,
   pdf-lib 1.17.1 and browser 152.0.7977.83; it is separate from the current host Node report.
-- **Deep review** — uses the configured host CLI rather than another core tool. Codex
-  runs its own read-only exec route with a self-contained packet; the frontier model
-  and effort come from the launch binding. Claude runs headless with the
-  keyword `ultracode` in the prompt to activate its workflow. Native configuration
-  remains inherited unless a hermetic adapter is selected. Personal reviewers register
-  in `review-methods.local.toml`.
+- **Deep review** — uses the configured host CLI rather than another core tool, and
+  follows one procedure on either host: one reviewer covers what the material states and
+  each further reviewer derives one side it leaves unstated. Each reviewer starts from a
+  self-contained packet alone, as a fresh process the launcher's runner starts
+  (`agent-launch --run-reviewer`): `codex exec` on a Codex seat, `claude -p` on a Claude
+  seat, each in an empty folder of its own that the runner removes afterwards. A reviewer
+  reads files anywhere, writes inside that folder and the CLI's temp area, and reads the
+  public web; it has no connected tool servers or apps, runs no session hooks and starts
+  no further agents. The confinement is the CLI's own sandbox: Codex `workspace-write`,
+  where a request to run outside it is refused because a person is named as approvals
+  reviewer and `codex exec` has nobody to ask; the Claude Code shell sandbox (absent on
+  native Windows, where the tool list stands alone). The frontier model
+  and effort come from the launch binding. The user-level instructions and sign-in stay
+  inherited. When a reviewer fails, the procedure has the session act on the cause
+  its CLI states: a cause the user can clear, such as a missing sign-in, is put to the user
+  and the same reviewer runs again afterwards; a cause that stays, such as a usage limit or
+  a sign-in the user is unable to complete, moves that perspective to the backup, the
+  session's own family, through the same runner (a reviewer already on that family is
+  reported as uncovered); a failure with an unclear cause is run once more. Where the
+  other family's CLI is not installed at launch, the contract says so and the reviewers
+  start on the session's own family. The `deep-review` and `session-distill` presets
+  carry the procedure in their contract; the `deep-review` skill gives it on request to
+  another session that carries the skill, reading it from
+  `agent-launch --print-deep-review`. A session carries the skill where the launcher
+  activated it with the `builder-base` domain selected; its instructions then list the
+  skill among the requested procedures with the path of its file. Personal reviewers
+  register in
+  `review-methods.local.toml`.
+- **Built-in code review** — the `balanced` and `fast-batch` presets review with the
+  host's own code review rather than another tool: `/code-review` in Claude Code, and the
+  `codex review` command in Codex, named in the contract with its resolved path and the
+  options that select the change (`--uncommitted`, `--base`, `--commit`). It runs on the
+  host's own settings: the model and effort are the ones that host is configured with.
 - **Cross-family review adapters** — private routes resolve `wrappers/codex-run.sh`,
   `codex-helm.sh` and `claude-run.sh` from the selected package. Their command paths,
   binding, reach and fallback are declared in the launch contract. An unavailable or

@@ -322,6 +322,7 @@ def run_checks() -> int:
         },
     })
     reviewed_workhorse.pop("review_setup", None)
+    reviewed_workhorse.pop("review_family", None)
     reviewed_workhorse_config["presets"]["haiku-workhorse-reviewed"] = reviewed_workhorse
     reviewed_workhorse_plan = launch.build_plan(
         reviewed_workhorse_config, "claude", "haiku-workhorse-reviewed"

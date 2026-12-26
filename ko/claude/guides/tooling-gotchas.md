@@ -116,10 +116,10 @@ core_rules:
 
 ## Tool output is a rendering, not the bytes
 
-- **grep binary heuristic**: grep은 heavy non-ASCII거나 NUL을 담은 text
-  file을 조용히 binary로 취급해서 error 없이 false no-match를 낸다. no-match가
-  다른 evidence(git diff, 이전 read)와 모순되면 harness의 Grep tool(ripgrep)이나
-  `grep -a`로 다시 확인하거나 파일을 직접 읽는다.
+- **grep binary heuristic**: `grep`과 `rg`는 NUL byte가 든 file을 binary로
+  보고 아무 message 없이 건너뛸 수 있어서, 그 안의 match가 없는 것처럼 보인다.
+  없다는 사실이 중요할 때(match된 file 목록, 개수, 어떤 것이 없다는 주장)는
+  `grep -a`나 `rg -a`로 검색한다.
 - **Viewer normalization**: file-read tool은 non-printable byte(NUL)를
   시각적으로 구별되지 않는 빈칸으로 render할 수 있다. correctness가
   byte-exact content(delimiter, encoding)에 걸려 있으면 rendered view가

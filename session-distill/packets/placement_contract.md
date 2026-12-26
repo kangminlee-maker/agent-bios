@@ -1,13 +1,7 @@
 # The placement contract — the bars a person judges
 
-This is the one canonical text of design §7.4's **semantic** bars. It is carried verbatim into the S7
-proposal packet and the S7b review packet, with its sha256, and S7b judges each proposal against it.
-The **decidable** restrictions of the same section are not here: they are
-`session-distill/tables/placement_rules.json`, applied by code before any model sees the proposal.
-Together the table and this text are the single authority for §7.4, and the runbook's contract
-section is generated from them rather than written again.
-
-`design/session-distill/PLACEMENT-FRAMEWORK.md` (2026-07-18) is dated rationale and is not consumed.
+These are the semantic bars a proposal is judged against: the ones that need a reader's judgment. Code
+has already applied the decidable placement rules before a proposal is reviewed.
 
 ## Where a learning goes
 

@@ -151,7 +151,9 @@ Run it at each stage's verification points, and use its Verification Menus to pi
 
 - If the issue boundary expands compared with the previous review, stop and ask the user to choose redesign/rework or continuing the current iteration.
 - Consider the boundary expanded when review reveals a broader affected purpose, failure condition, impact area, concept boundary, architecture boundary, or severity class.
-- When review rounds keep producing material findings, classify each before fixing: a regression the previous round's own fix introduced, or a fresh instance of one pre-existing root cause. Regressions say tighten the increment and continue; recurring instances with zero regressions say instance-patching is a refilling queue — trigger the redesign-versus-continue stop above.
+- When review rounds keep producing material findings, classify each before fixing: caused by the previous round's own fix, surfaced by it (the fix drew attention there, and the defect reproduces on a path the fix never touched), or a fresh instance of one pre-existing root cause. Reverting removes a caused defect and only hides a surfaced one, so reproduce on an untouched path before counting a revert as the fix.
+- Caused findings say tighten the increment and continue. A caused share that rises across rounds says the fixes are generating the work — a fix that adds a lasting concept (a field, a contract, a failure mode) is a design change whatever the size of its diff — and recurring instances with zero caused findings say instance-patching is a refilling queue: either one triggers the redesign-versus-continue stop above.
+- When the stop leads to redesign, keep the pure defect fixes, revert the design change, and record the open design question where the next reader will find it.
 - Before calling the work done, report the current stage, review results, remaining material issues, verification results, and any stop reason.
 
 ## Environment Binding (edit per environment)
@@ -162,5 +164,5 @@ Binding (2026-07):
 
 | Slot | Binding | Notes |
 |---|---|---|
-| Structured multi-lens review | agent-launch review methods: isolated panel + Codex deep exec (`codex exec` at ultra effort) + Claude ultracode workflow | consumes/emits the severity contract defined in Review Loop; personal tools register in the user-owned `review-methods.local.toml` |
+| Structured multi-lens review | agent-launch review methods: isolated panel + deep review, one frontier-tier reviewer per perspective at xhigh effort (`codex exec` on Codex, `claude -p` on Claude) | consumes/emits the severity contract defined in Review Loop; personal tools register in the user-owned `review-methods.local.toml` |
 | Subagent review | host CLI's native review mechanism | e.g. Claude Code `/code-review` or Agent-tool reviewers |

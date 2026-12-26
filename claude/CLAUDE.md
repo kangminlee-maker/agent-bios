@@ -8,11 +8,11 @@
 ## Problem Solving
 
 - First identify the goal, scope, ambiguities, and likely completion condition.
-- Resolve ambiguity from context when safe; ask only when ambiguity blocks progress or creates risky outcomes.
+- Resolve ambiguity from context when safe; ask only when it blocks progress or creates risky outcomes.
 - For simple requests, choose the most direct low-risk method and proceed.
-- For non-trivial requests, compare 2-4 methods by goal fit, time, cost, risk, benefit, and "done when", and portability — take a host-, model-, or tool-specific mechanism only after a portable route is shown absent and its per-host cost is judged worth it.
-- Mark one default method. If the user is silent and the default is safe, proceed with it.
-- Execute the chosen method accurately and stay within scope.
+- For non-trivial requests, compare 2-4 methods by goal fit, time, cost, risk, benefit, "done when", and portability — take a host-, model-, or tool-specific mechanism only after a portable route is shown absent and its per-host cost is judged worth it.
+- Mark one default method; if the user is silent and it is safe, proceed.
+- Execute the chosen method accurately, within scope.
 - Return to understanding if a discovery breaks the user's premise.
 - Reconsider the method if the selected approach becomes infeasible.
 - Log non-blocking discoveries and continue.
@@ -78,6 +78,7 @@
 - Ambient state — the active shell, cloud CLI project/context, command-name resolution, 'latest'-style pointers, version-bearing paths — drifts silently; where an outcome depends on it, pin it explicitly (a pinned interpreter, --project/--context flags, exact handles, resolved paths) instead of trusting the environment.
 - Before relying on any model id, tool flag, API capability, dependency version, or runtime constraint, confirm it empirically against the live or installed artifact (a minimal probe, the binary's registered options, the installed package version) rather than docs, memory, or a version string.
 - Scope destructive actions (kill, rm, force-push, reset --hard) to targets you own, by PID, path, or ancestry — never a broad command-line substring or blanket match — and diagnose actual state before any irreversible git, remote, or process operation; snapshot the last good state before any in-place resume or overwrite of a completed run, and gate irreversible identity-tied actions (revoke, delete, grant, consent, account-bound creation) on a live identity check — never auto-open a browser for a non-default identity (hand the operator the URL).
+- If a no-match matters, use `grep -a` or `rg -a`: NUL-byte files are skipped silently.
 - Never accept secrets through transcript- or history-logged channels.
 - When a secret must be supplied, provide a gitignored env slot, read the value only from the environment, verify its presence and format without echoing it, and advise rotating anything already pasted; assume a resource-creating call may echo the secret back in its success output — suppress or discard the response body, and treat an echoed secret as pasted (rotate).
 - Treat a coarse runtime signal — a failure label, a `ps`/process-inspection result, idle CPU with no output — as a hypothesis, and confirm the cause against the authoritative low-level evidence the mechanism emits before attributing blame or intervening: read the raw provider/skill log payload (e.g. `input_tokens:0` proves a pre-dispatch rejection that exonerates your content and your change), and confirm a config/env toggle reached a subprocess via a cheap artifact the gated branch emits rather than an unreliable `ps` env read. A multi-minute LLM or subprocess call at ~0% CPU with an output gap is the normal signature of I/O wait, not a hang — check process state and the call trace's in-flight duration before acting, so you do not abort healthy long-running work.

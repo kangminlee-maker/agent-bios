@@ -9,7 +9,7 @@ use_when:
   - porting a prompt written for an older gpt model
   - deciding a reasoning-effort level for gpt work
 core_rules:
-  - apply the shared recipe and the section for the actual target model. Use GPT-6.3 Astra's own guidance for migration and review prompts
+  - apply the shared recipe and the section for the actual target model. When migrating a prompt to GPT-6.3 Astra or asking it for a review, use its section
   - describe the destination, not the route — state outcome, success bar, real constraints, and available evidence
   - keep only what changes behavior; cut repeated statements, style rules, and examples that do not
   - replace blanket ALWAYS/NEVER with decision rules naming the condition each choice applies under

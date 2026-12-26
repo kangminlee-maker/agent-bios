@@ -176,7 +176,7 @@ installs global instructions nor enables native instructions hooks or agents.
 - **Authority** — `RECEIPT_KEYS` and `verify_review_receipts` in
   `launch/agent-launch.py`; the producers are the adapters in `wrappers/`. The chain is
   exercised end to end by `gates/check-receipt-chain.py`, over a space derived from the
-  config rather than a list of scenarios. A Codex capture's evidence (the call's frames, usage and
+  shipped profile in its composable form rather than a list of scenarios. A Codex capture's evidence (the call's frames, usage and
   effective context, reduced to an allow-list) is produced by `wrappers/codex_frame_filter.py`.
 
 ### Capability withholding
@@ -551,8 +551,8 @@ Checked by repository gates or deterministic runtime validators:
 - UI bundle root-pin agreement, wheel metadata/hashes/licenses, offline isolated
   imports/rendering and cleanup through `gates/build-ui-runtime.py` `--check` and
   `--self-test`; the root pin is `TEXTUAL_PIN` in `launch/provision-venv.sh`
-- the receipt chain end to end for every preset and host the config declares, on the
-  seat each plan projects (`gates/check-receipt-chain.py`) — and it reports, every run,
+- the receipt chain end to end for every preset and host of the shipped profile in its
+  composable form, on the seat each plan projects (`gates/check-receipt-chain.py`) — and it reports, every run,
   which hosts' panel dispatch is not yet adapter-backed
 - **this catalog against the code** (`gates/check-surfaces.py`): an authority path below
   that matches no file is a stale declaration. A delivery route the catalog does not know
