@@ -49,6 +49,7 @@ if not gate.is_file():
 print(f"check-package --self-test: {len(rels)} tracked files copied per case")
 PY
   bad=0 ran=0 n=0 JOBS="${AGENT_BIOS_PACKAGE_CASE_JOBS:-6}"
+  [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "check-package --self-test: AGENT_BIOS_PACKAGE_CASE_JOBS must be a positive integer, not $JOBS" >&2; exit 2; }
   mkdir "$T/r"
   # Each case plants its mutation in a copy of its own, so the gates of several cases run at once and
   # none sees another's. The next few copies are made ahead. `cp -c` clones on APFS; elsewhere, copy.
@@ -116,7 +117,7 @@ PY
   judge() {
     local id kind name want out rc
     wait
-    for id in $(seq 1 "$n"); do
+    for ((id = 1; id <= n; id++)); do
       ran=$((ran + 1))
       { IFS= read -r -d '' kind; IFS= read -r -d '' name; IFS= read -r -d '' want; } <"$T/r/$id.case"
       rc="$(cat "$T/r/$id.rc" 2>/dev/null)" || rc=""
@@ -213,6 +214,15 @@ PY
   sub session-distill/runlib/records.py '"wrappers" / "jsonl_lines.py"' '"wrappers" / "jsonl_lines_gone.py"'
   case_is "a module loaded from beside its loader that files[] does not ship" \
           "wrappers/jsonl_lines.py   (referenced by wrappers/claude_hermetic_evidence.py)"
+  # what code reads that is no module: a data file, a shell script, a directory of templates
+  fresh; dropline package.json '"claude/settings.template.json"'
+  case_is "a data file the catalog reads that files[] does not ship" "claude/settings.template.json   (referenced by"
+  fresh; dropline package.json '"launch/agent-launch.zsh"'
+  case_is "the shell script the connection installs that files[] does not ship" "launch/agent-launch.zsh   (referenced by"
+  fresh; dropline package.json '"codex/agents/"'
+  case_is "a template directory migration reads that files[] does not ship" "codex/agents   (referenced by"
+  fresh; dropline package.json '"wrappers/codex-run.sh"'
+  case_is "a review wrapper the launcher runs that files[] does not ship" "wrappers/codex-run.sh   (referenced by"
   # one constant root-relative path, `release / "compose/app_desktop/server.py"`, is a load too;
   # nothing else references the Desktop server, so only that recognition can name it
   fresh; dropline package.json '"compose/app_desktop/"'
@@ -720,6 +730,7 @@ PY
           "runlib.measures: FileNotFoundError"
 
   judge
+  [ "$ran" -gt 0 ] || { echo "check-package --self-test: judged no case" >&2; bad=1; }
   if [ "$bad" -ne 0 ]; then
     echo "check-package --self-test: FAILED" >&2
     exit 1
@@ -899,6 +910,11 @@ def rel_key(raw):
     return posixpath.normpath(raw.rstrip("/"))
 
 
+def author_side(rel):
+    return (rel in AUTHOR_SIDE_FILES
+            or any(rel == d.rstrip("/") or rel.startswith(d) for d in AUTHOR_SIDE_DIRS))
+
+
 found = {}
 for src in SOURCES:
     text = (REPO / src).read_text(encoding="utf-8")
@@ -953,7 +969,7 @@ def path_loads(text):
                and isinstance(base.right, ast.Constant) and isinstance(base.right.value, str)):
             segments.insert(0, base.right.value)
             base = base.left
-        if not segments or not segments[-1].endswith(".py"):
+        if not segments:
             continue
         if len(segments) > 1 or "/" in segments[0]:  # also one constant root-relative path: release / "a/b.py"
             chains.append("/".join(segments))
@@ -977,12 +993,16 @@ while queue:
         continue
     seen.add(rel)
     chains, siblings = path_loads((REPO / rel).read_text(encoding="utf-8")) if rel.endswith(".py") else ([], [])
+    # Code reads data and scripts by the same chains it loads modules by, a directory included. One of
+    # those that is author-side is a read the code makes only when the file is there (the curation ledger);
+    # an author-side MODULE is never one.
     named = [rel_key(c) for c in chains if c.split("/", 1)[0] in TOP] + \
             [rel_key(posixpath.join(posixpath.dirname(rel), s)) for s in siblings]
     for path in named:
-        if (REPO / path).is_file():
+        if (REPO / path).exists() and "__pycache__" not in path and (path.endswith(".py") or not author_side(path)):
             found.setdefault(path, set()).add(rel)
-            queue.append(path)
+            if path.endswith(".py"):
+                queue.append(path)
     for m in IMPORT.finditer((REPO / rel).read_text(encoding="utf-8")):
         mod = m.group(1) or m.group(2)
         for d in MODULE_DIRS:
@@ -1029,11 +1049,6 @@ def shipped(rel):
         if rel == e or rel.startswith(e + "/"):
             return True
     return False
-
-def author_side(rel):
-    return (rel in AUTHOR_SIDE_FILES
-            or any(rel == d.rstrip("/") or rel.startswith(d) for d in AUTHOR_SIDE_DIRS))
-
 
 # Whether a reference points INTO this repository is decided by its first segment,
 # not by whether the target happens to exist. Deciding it by existence meant a
@@ -1128,7 +1143,7 @@ for rel in sorted(found):
     if not (REPO / rel).exists():
         unguarded.append((rel, sorted(found[rel]), "no such path in this repo"))
         continue
-    if not shipped(rel):
+    if not shipped(rel) and not ((REPO / rel).is_dir() and any(rel_key(e).startswith(rel + "/") for e in POSITIVE)):
         missing.append((rel, sorted(found[rel])))
 
 # Third direction: SHIPPED PROSE that sends the reader to an unshipped path. The
@@ -1163,7 +1178,7 @@ PREREQ = "Requires an agent-bios checkout"
 
 
 # The declaration has ONE reader, and it is the shipped one. `compose/assemble.py`
-# withholds an `audience: author` file from delivery; this gate only tolerates the
+# owns the `audience: author` reading; this gate tolerates the
 # references that withholding makes safe. Parsing the frontmatter a second time
 # here would let the two drift into exempting a file the assembler still installs
 # — the exact defect the pair was written to close. Author-side may import shipped

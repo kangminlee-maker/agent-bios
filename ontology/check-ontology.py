@@ -930,6 +930,13 @@ def self_test(graph: dict, ev: dict, human_facing: dict, sources: dict) -> int:
         print("FAIL: subcommand extractor accepted a removed private dispatch", file=sys.stderr)
         return 1
 
+    # Over the real installer: a command that only a refusal names is not implemented.
+    installer = extractor.read(extractor.INSTALL)
+    if "  update)         cmd_update ;;\n" not in installer or "update" in extractor.subcommands(
+            installer.replace("  update)         cmd_update ;;\n", ""))["implemented"]:
+        print("FAIL: subcommand extractor counts `update` as implemented with its dispatch removed", file=sys.stderr)
+        return 1
+
     usage_fixture = ('usage() {\n  cat <<\'EOF\'\n'
                      '  agent-bios setup start   inspect the setup entrypoint\n'
                      '  agent-bios install  install the package\n'

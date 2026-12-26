@@ -8820,63 +8820,6 @@ def _instructions_info(
         pass
 
 
-def _instructions_rollback_choice(version: str, ui: "TextualUI | None") -> str:
-    """The rollback confirmation prompt, so the Esc handling wraps exactly it."""
-    return choose(
-        t("distill.rollback.title").format(version=version),
-        [
-            MenuOption(
-                "cancel",
-                t("distill.rollback.cancel.label"),
-                t("distill.rollback.cancel.description"),
-            ),
-            MenuOption(
-                "rollback",
-                t("distill.rollback.confirm.label").format(version=version),
-                t("distill.rollback.confirm.description"),
-            ),
-        ],
-        "cancel",
-        ui,
-        allow_back=True,
-    )
-
-
-def _instructions_rollback(status: dict[str, Any], version: str, ui: TextualUI | None) -> None:
-    # Esc means the same thing the Cancel entry means, and this screen offered both while
-    # honouring only one: BackRequested propagated out of a destructive confirmation as an
-    # exception, past every caller that had nothing to do with it. A screen that shows a
-    # Cancel option and a back hint has already told the user those are the same answer.
-    try:
-        confirm = _instructions_rollback_choice(version, ui)
-    except BackRequested:
-        return
-    if confirm != "rollback":
-        return
-    # Checked AFTER the confirmation was the worst possible order: the user answered
-    # "roll back", and the launcher died of KeyError instead of doing it or saying it
-    # could not. A projection with no repo path cannot roll anything back, and that is
-    # an outcome this screen already knows how to report.
-    repo = status.get("repo")
-    if not isinstance(repo, str) or not repo:
-        _instructions_info(ui, t("distill.rollback.failed"),
-                     [t("panel.unprojected")], back_hint=t("distill.back.hint"))
-        return
-    script = pathlib.Path(repo) / "compose/instructions-state.py"
-    result = subprocess.run(
-        [sys.executable, str(script), "rollback", "--version", version],
-        capture_output=True,
-        text=True,
-    )
-    output = (result.stdout + result.stderr).strip().splitlines()
-    tail = output[-1] if output else ""
-    verdict = (
-        t("distill.rollback.done") if result.returncode == 0
-        else t("distill.rollback.failed")
-    )
-    _instructions_info(ui, verdict, [tail] if tail else [])
-
-
 def _instructions_versions(ui: TextualUI | None) -> None:
     while True:
         status = load_instructions_status()
@@ -8928,14 +8871,8 @@ def _instructions_versions(ui: TextualUI | None) -> None:
             return
         if selected == "back":
             return
-        if selected == current:
-            _instructions_info(
-                ui,
-                t("distill.version.applied.title").format(version=selected),
-                [t("distill.version.applied.line")],
-            )
-            continue
-        _instructions_rollback(status, selected, ui)
+        chosen = next(option for option in options if option.value == selected)
+        _instructions_info(ui, chosen.label, [chosen.description])
 
 
 def _instructions_packages(ui: TextualUI | None) -> None:
@@ -8972,7 +8909,7 @@ def _instructions_packages(ui: TextualUI | None) -> None:
 
 
 def distill_hub(config: dict[str, Any], ui: TextualUI | None) -> str:
-    """Session Distill area: status, packages, versions/rollback, session start.
+    """Session Distill area: status, packages, versions, session start.
 
     Returns "start" to launch the session-distill preset, "back" otherwise.
     """

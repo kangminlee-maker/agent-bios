@@ -285,15 +285,12 @@ The third: **shipped prose may not name a path the user will not have.** It cove
 the instructions markdown and shipped config alike, because a launch preset's mission
 instructs an agent exactly as a guide does. A file may name author-side paths only
 by declaring `audience: author` and stating `Requires an agent-bios checkout` in
-its own text — and `compose/assemble.py` withholds such a file from delivery, so
-the declaration now decides what a packaged user receives instead of only
-excusing a reference. A nonexistent path fails regardless of the declaration:
+its own text. The private catalog delivers such a file all the same (`FINDINGS.md` F-47). A nonexistent path fails regardless of the declaration:
 `audience: author` excuses naming a path the reader will not have, never one
 nobody has.
 
 The declaration has one reader: `check-package.sh` imports `author_only` from
-`compose/assemble.py` rather than parsing the frontmatter again, because the gate
-only tolerates what that withholding makes safe. The direction is fixed —
+`compose/assemble.py` rather than parsing the frontmatter again. The direction is fixed —
 author-side imports shipped, never the reverse, since the payload cannot depend
 on `gates/`. A self-test case breaks the assembler's reader and requires the
 gate's exemption to vanish with it, so the single-sourcing is proven, not stated.
@@ -629,10 +626,9 @@ A green gate means "it ran", not "it checked your change".
   that misses: enumerate the real subjects and look at them, and `grep` for the
   consumers of any new field or label — if the only reader is the thing that
   produced it, it does nothing yet. `audience: author` was such a label: obliging
-  a stated prerequisite still left the gate as its only reader, and the guide
-  went on being installed by every selection until `compose/assemble.py` began
-  withholding it. A label that changes only what a gate tolerates changes nothing
-  a user receives.
+  a stated prerequisite left the gate as its only reader, and the guide
+  went on being delivered to every selection. A label that changes only what a gate
+  tolerates changes nothing a user receives.
 - **Verify against the artifact, not a document about it.** Design records,
   handoffs, and dashboards are dated claims — count the ledger, read the code.
 

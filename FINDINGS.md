@@ -405,3 +405,52 @@ Alternatives:
 - Read the module's callers across the shipped tree, so a function another module calls is a root.
 - Make every public top-level function a root and leave only underscored helpers to the reachability rule; this
   widens each module's audit at once and may name effects the suites now pass.
+
+## F-47 — an author-only guide is delivered to users who do not have the checkout
+
+`compose/assemble.py` `author_only` has gates as its only callers. `compose/instructions_catalog.py` compiles
+`audience: author` guides like any other, so a session of a packaged install lists `session-distill-workflow.md`,
+which sends its reader to `design/session-distill/` files the package does not carry. Found by the cross-provider
+review of the global installer's removal, 2026-12-26; the retired installer withheld these files, the private one
+never did.
+
+Alternatives:
+
+- Leave author-only items out of the compiled snapshot when the package root is not a checkout, and keep them in the
+  inventory migration reads.
+- Drop the audience and make each such guide useful without the checkout.
+
+## F-48 — migrate does not see a global installation when the private state root is redirected
+
+The retired global installer always recorded its deployment under `$HOME/.local/share/agent-bios`.
+`compose/instructions_install.py` looks for that record under `AGENT_BIOS_STATE_DIR` when the variable is set, so
+the preview names nothing to retire and the private install then refuses the old launcher as somebody else's file.
+Found by the same review.
+
+Alternatives:
+
+- Resolve the old deployment's record from `$HOME` whatever the private root is, and refuse when both roots hold one.
+- Refuse migrate under a redirected root when the home root holds a manifest, naming the command to run without it.
+
+## F-49 — migrated learning records are submitted again
+
+`compose/instructions_install.py` moves the global installation's learning events into the private store and leaves
+their upload state (`personal/.learnings-upload-state.json`) behind, so with a configured transport the next `learn`
+submits records that were already accepted or permanently rejected, up to its per-run limit. Found by the same review.
+
+Alternatives:
+
+- Transfer the settled ids of the transferred events into the private per-host upload state, under the upload lock.
+- Rely on the receiving service to discard a known `learning_id`, and record that dependency in `ENDPOINTS.md`.
+
+## F-50 — the launcher shows no version and no update notice on a private installation
+
+`launch/agent-launch.py` `version_label` reads `version.json`, which only the retired global installer wrote. A
+private installation therefore shows neither its version nor an available update, and never starts the daily
+`agent-bios update --check`. Found by the same review.
+
+Alternatives:
+
+- Read the active package's `package.json`. This also starts the daily registry lookup for every private
+  installation, which is the owner's call.
+- Show the version only, and leave the lookup to an explicit `agent-bios update --check`.

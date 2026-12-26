@@ -204,6 +204,10 @@ cmd_stamp() {
   [ -f provenance.json ] && [ ! -L provenance.json ] \
     || die "PACK BLOCKED: provenance.json is not a regular file after the write — npm would not pack it"
   printf 'provenance: %s (dirty=%s)\n' "$commit" "$dirty"
+  # A tarball published by hand runs no lifecycle, so --guard never asks. Packing is not publishing (tests
+  # and CI pack too), so the missing record is said here rather than refused.
+  [ "$dirty" = true ] || bash "$(dirname "$0")/full-run.sh" --recorded HEAD \
+    || printf 'pack: NOTE no full gate run passed on this tree; before publishing this tarball run: bash gates/full-run.sh\n' >&2
 }
 
 cmd_guard() {

@@ -122,6 +122,50 @@ class InstructionsMigrationTests(unittest.TestCase):
         self.assertTrue(mine.is_file())
         self.assertEqual([], [path for path in copied[:7] if path.exists()])
 
+    def test_the_saved_domain_selection_survives(self):
+        known = sorted(json.loads((self.repo / 'compose/domains.json').read_text())['domains'])
+        self.assertTrue(known)
+        for number, saved in enumerate(([], known[:1])):
+            with self.subTest(saved=saved):
+                if number:
+                    self.tearDown()
+                    self.setUp()
+                instance, _ = self.legacy()
+                selection = self.state / 'selection.json'
+                selection.write_text(json.dumps({'version': 1, 'domains': saved}))
+                preview = instance.migrate()
+                self.assertEqual(([], saved), (preview['needs_action'], preview['selection']))
+                instance.migrate(apply=True, yes=True)
+                self.assertFalse(selection.exists())
+                self.assertEqual([f'@agent-bios/core/{name}' for name in saved], instance._old_record()['selection'])
+
+    def test_an_unreadable_domain_selection_stops_before_any_write(self):
+        instance, _ = self.legacy()
+        selection = self.state / 'selection.json'
+        for body in ('{', '{"domains": "all"}', '{"domains": ["no-such-domain"]}'):
+            with self.subTest(body=body):
+                selection.write_text(body)
+                self.assertIn('saved domain selection', ' '.join(instance.migrate()['needs_action']))
+                with self.assertRaises(InstallError):
+                    instance.migrate(apply=True, yes=True)
+                self.assertEqual(body, selection.read_text())
+
+    def test_an_edited_config_marker_is_refused_with_the_settings_after_it_kept(self):
+        instance, _ = self.legacy()
+        config = self.codex / 'config.toml'
+        begin, end = '# >>> agent-bios additions >>>', '# <<< agent-bios additions <<<'
+        for block in (f'{begin}\na = 1\n{end} my note\n', f'{end}\n{begin}\na = 1\n', f'{begin}\na = 1\n'):
+            with self.subTest(block=block):
+                body = f'model = "x"\n{block}[projects]\nmine = 1\n'
+                config.write_text(body)
+                self.assertIn('Codex config additions', ' '.join(instance.migrate()['needs_action']))
+                with self.assertRaises(InstallError):
+                    instance.migrate(apply=True, yes=True)
+                self.assertEqual(body, config.read_text())
+        config.write_text(f'model = "x"\n{begin}\na = 1\n{end}\n[projects]\nmine = 1\n')
+        instance.migrate(apply=True, yes=True)
+        self.assertEqual('model = "x"\n[projects]\nmine = 1\n', config.read_text())
+
     def test_central_only_and_plain_codex_do_not_require_learning_source(self):
         self.codex.mkdir(parents=True)
         for body in ('personal instructions\n', f'user\n{CENTRAL_START}\ncentral\n{CENTRAL_END}\n'):

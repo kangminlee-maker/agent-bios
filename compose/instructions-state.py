@@ -15,6 +15,7 @@ Subcommands:
 """
 import argparse
 import datetime
+import io
 import json
 import contextlib
 try:
@@ -285,7 +286,31 @@ def self_test() -> int:
             problems.append("an interrupted status write altered the recorded status")
         globals()["STATUS"] = saved_status
 
-
+        # ---- A lock held past the bound is refused BY NAME, not waited on forever. ----
+        # The bounds are scaled; the holder is a child that lets go after 8 s, so a writer that
+        # waits without a bound returns late and is caught here rather than hanging the suite.
+        bounds = sys.modules[lock_within.__module__]
+        saved_bounds = (bounds.LOCK_WAIT_S, bounds.LOCK_NOTICE_S)
+        held_path = root / "held.lock"
+        holder = subprocess.Popen([sys.executable, "-c", "import fcntl, sys, time; f = open(sys.argv[1], 'a'); "
+                                   "fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(8)",
+                                   str(held_path)], stdout=subprocess.PIPE, text=True)
+        notice = io.StringIO()
+        try:
+            holder.stdout.readline()
+            bounds.LOCK_WAIT_S, bounds.LOCK_NOTICE_S = 0.6, 0.2
+            with contextlib.redirect_stderr(notice), _flock(held_path, "the planted lock"):
+                problems.append("a writer took a lock another holder still held")
+        except SystemExit as exc:
+            if f"the planted lock ({held_path}) is still held after 0.6 s" not in str(exc.code):
+                problems.append(f"a lock held past the bound was refused without naming it: {exc.code!r}")
+            if "waiting for the planted lock" not in notice.getvalue():
+                problems.append("a writer waiting on a held lock did not say what it waited for")
+        finally:
+            bounds.LOCK_WAIT_S, bounds.LOCK_NOTICE_S = saved_bounds
+            holder.kill()
+            holder.wait()
+            holder.stdout.close()
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

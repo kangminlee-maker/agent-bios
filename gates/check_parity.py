@@ -13462,7 +13462,7 @@ def distill_hub(fx):
         "numbered distill hub (TERM=dumb)",
         (
             (b"Session distill", b"3\n"),
-            (b"Versions & rollback", b"4\n"),
+            (b"Versions", b"4\n"),
             (english["mode.builder.description"].encode(), b"2\n"),
             (english["preset.balanced.description"].encode(), b"1\n"),
         ),

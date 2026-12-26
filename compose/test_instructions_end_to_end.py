@@ -1,10 +1,12 @@
 """Public npm-layout entrypoints, real store, and native loader projection."""
 import json
 import os
+import re
 import shlex
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -55,6 +57,15 @@ class PackagedInstructionsTests(unittest.TestCase):
                 return json.loads(result.stdout)
             installed = cli('install', '--non-interactive', '--domains', 'none')
             self.assertTrue(installed['stored'])
+            # Installation creates no upload endpoint or token, and the real resolver finds none.
+            transport = home / '.config/agent-bios'
+            self.assertEqual([], [name for name in ('ingest-url', 'token') if (transport / name).exists()])
+            probe = subprocess.run([sys.executable, '-c', 'import importlib.util, sys\n'
+                                    'spec = importlib.util.spec_from_file_location("collector", sys.argv[1])\n'
+                                    'module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)\n'
+                                    'print(module.transport_config()[0])', str(package / 'learn/collect-learning.py')],
+                                   env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual((0, 'None'), (probe.returncode, probe.stdout.strip()), probe.stderr)
             self.assertTrue(cli('verify')['stored'])
             self.assertFalse((home / '.codex/skills').exists())
             self.assertFalse((home / '.claude/skills').exists())
@@ -250,6 +261,31 @@ class LearningSubmissionTests(unittest.TestCase):
                                 env=dict(self.env), text=True, capture_output=True, timeout=20)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("agent-bios instructions history --json", result.stdout)
+
+    def test_guide_invocation_uses_active_package_despite_path_shadow(self):
+        active = self.root / "active package"
+        shadow = self.root / "path-package"
+        for package in (active, shadow):
+            (package / "learn").mkdir(parents=True)
+            shutil.copy2(REPO / "install.sh", package / "install.sh")
+            (package / "learn/collect-learning.py").write_text(f"print({package.name!r})\n")
+        binary = self.root / "bin"
+        binary.mkdir()
+        (binary / "agent-bios").symlink_to(shadow / "install.sh")
+        env = dict(self.env, AGENT_BIOS_PACKAGE_ROOT=str(active),
+                   PATH=str(binary) + os.pathsep + self.env["PATH"])
+        control = subprocess.run(["agent-bios", "learn"], env=env, input="{}", text=True,
+                                 capture_output=True, timeout=20)
+        self.assertEqual(0, control.returncode, control.stderr)
+        self.assertEqual(shadow.name, control.stdout.strip())
+        for source in ("claude", "ko/claude"):
+            guide = REPO / source / "guides/learning-flow.md"
+            match = re.search(r"^\s*\| (.+) --host <claude\|codex>$", guide.read_text(), re.M)
+            self.assertIsNotNone(match, f"missing runnable learning submission in {guide}")
+            result = subprocess.run(["bash", "-c", match[1] + " --host codex"], env=env,
+                                    input="{}", text=True, capture_output=True, timeout=20)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(active.name, result.stdout.strip(), str(guide))
 
 
 if __name__ == '__main__':

@@ -144,7 +144,7 @@ cmd_update() {
     log "  npm install -g agent-bios@latest && agent-bios install"
     log "Then confirm what actually landed — right after a publish the cached"
     log "packument can serve the PREVIOUS version at exit 0:"
-    log "  agent-bios status   # must show the version you expected, and no DRIFT"
+    log "  npm ls -g agent-bios   # must show the version you expected"
   fi
 }
 
@@ -227,14 +227,11 @@ if [ $# -gt 0 ]; then shift; fi
 
 # An environment that still selects the retired global installer is told so: running the private
 # command in its place would do something other than what was asked.
-if [ "${AGENT_BIOS_LEGACY_INSTALL:-0}" = 1 ]; then
-  case "$CMD" in
-    install|onboard|update|verify|status|uninstall)
-      log "AGENT_BIOS_LEGACY_INSTALL=1 selects the global installer, which this release does not have."
-      log "Unset it. To retire what that installer deployed: agent-bios migrate (a preview), then"
-      log "agent-bios migrate --apply --yes"
-      exit 2 ;;
-  esac
+if [ "${AGENT_BIOS_LEGACY_INSTALL:-0}" = 1 ] && [[ " install onboard update verify status uninstall " == *" $CMD "* ]]; then
+  log "AGENT_BIOS_LEGACY_INSTALL=1 selects the global installer, which this release does not have."
+  log "Unset it. To retire what that installer deployed: agent-bios migrate (a preview), then"
+  log "agent-bios migrate --apply --yes"
+  exit 2
 fi
 if [ "$CMD" = "instructions" ] || [ "$CMD" = "corpus" ]; then
   exec "$PY" "$REPO/compose/instructions.py" --repo "$REPO" "$@" <&3

@@ -3,11 +3,20 @@
   "classes_from": "schemas/run.schema.json properties.destinations.required",
   "writers": [
     {
+      "writer": "compose/assemble.py",
+      "destinations": [],
+      "writes_without_override": "install_roots",
+      "root_from": "argument",
+      "$comment": "replace_atomically and merge_settings write the launcher's status and a migrated host settings file; the module has no command and derives no path.",
+      "$comment_root_from": "both take the destination as an argument from compose/instructions-state.py and compose/instructions_install.py, which own their roots",
+      "release_1_invoked": false
+    },
+    {
       "writer": "compose/instructions-state.py",
       "writes_without_override": "install_roots",
       "fixed_roots": [
         {
-          "derived_at_line": 39,
+          "derived_at_line": 40,
           "root": "STATE_DIR = pathlib.Path.home() / \".local/share/agent-bios\""
         }
       ],

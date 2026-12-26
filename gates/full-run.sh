@@ -10,7 +10,8 @@
 # content is what the branch was judged on needs no second run, and any other content does.
 #
 # The commit is judged in a throwaway clone, never in the checkout: uncommitted files cannot decide the
-# answer, and a gate that ran git against the wrong repository could only reach the clone.
+# answer, and a gate that ran git against the wrong repository could only reach the clone. The commit
+# sits on a branch there, because the publish gate's self-test clones again and seats itself on a branch.
 # The record is a file under the repository's shared git directory, seen from every worktree. It is a
 # note between cooperating tools, not a signature.
 set -u
@@ -33,7 +34,7 @@ trap 'rm -rf "$work"' EXIT
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
 git clone -q --no-checkout "$common" "$work/tree" \
   && git -C "$work/tree" fetch -q origin "$commit" \
-  && git -C "$work/tree" checkout -q --detach "$commit" \
+  && git -C "$work/tree" checkout -q -B agent-bios-full-run "$commit" \
   || { echo "full-run: cannot check $commit out into a clone" >&2; exit 1; }
 [ "$(git -C "$work/tree" rev-parse 'HEAD^{tree}')" = "$tree" ] || { echo "full-run: the clone holds another tree" >&2; exit 1; }
 
