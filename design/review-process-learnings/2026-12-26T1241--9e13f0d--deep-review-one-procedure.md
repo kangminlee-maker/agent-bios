@@ -25,12 +25,14 @@ open items it closes.
   per reviewer, with that reviewer's self-contained packet on stdin, and reads the report from
   stdout. The runner makes an empty temporary folder, starts the host's CLI inside it
   (`codex exec` or `claude -p`), returns the CLI's exit status and removes the folder when the
-  CLI exits or a signal the runner handles (SIGTERM, SIGHUP) stops it. Same-family and
+  CLI exits or a signal the runner handles (SIGTERM, SIGHUP) stops it; a folder it cannot
+  remove is named on stderr. Same-family and
   cross-family reviews, with delegation on or off, use this start; no reviewer is a subagent
   of the session. The start a session is given is one command line with every word written
   for the shell, so a path or a model identifier with a space stays one argument, and it
-  names the profile the launch read (`--config`), so the reviewer starts from the CLI that
-  profile names whatever the session's environment names by then.
+  names the profile the launch read (`--config`), made absolute and otherwise as it was
+  named, so the reviewer starts from the CLI that profile names whatever the session's
+  environment names by then.
 - **One reach.** A reviewer reads files anywhere, writes inside its folder and the CLI's temp
   area, runs commands in the CLI's sandbox (no shell network), and reads the public web. It
   has no connected tool servers or apps, runs no session hooks and has no tool that starts
@@ -82,7 +84,9 @@ open items it closes.
 - **With the other host's CLI missing or the other host not configured**, the deep route
   starts its reviewers on the session's family through the same runner. The contract's
   family line, the launch summary, the setup menu and the printed procedure each state the
-  cause, from one function (`deep_review_cause`).
+  cause. The menu, the printed procedure and the family line for a missing CLI read it from
+  `deep_review_cause`; the family line for a host that is not configured and the summary
+  word the same two causes themselves, and the gate reads all four for both.
 - **Names.** The method and capability for the Claude seat are `claude-headless`; `codex-exec`
   keeps its name. The named setup is `deep-review` and its route token `deep`. The former names
   are gone from the launcher, the profile, the gates, the goldens, the docs and the lexicon. An
@@ -110,8 +114,10 @@ open items it closes.
 | `--print-deep-review <session host>` (`print_deep_review_command`) | prints the review section a deep-review launch on that host carries, after the cause sentence where the reviewers run on the session's family; refuses an unknown host, tiers that are incomplete, a frontier model that does not accept `DEEP_REVIEW_EFFORT`, and a profile in which neither host's CLI resolves |
 | `claude/skills/deep-review/SKILL.md` | runs the print option for its host, then follows the printed procedure, with the review-request guide where the session's instructions name its path |
 | `deep_seat_command` | whether a deep seat is available: the backend CLI of that host resolves, which is what the runner starts |
-| `PINNED_CONFIG` (`pin_config`) | the profile a run read, absolute and in the spelling it was named by; every rendered runner command names it with `--config` |
-| `review_setup_options` | the Review setup menu: each entry says where it would run, from `deep_review_cause` for a deep route and from the route itself for the built-in review |
+| `PINNED_CONFIG` (`pin_config`) | the profile a run read, made absolute and otherwise as it was named (a `..` behind a linked folder stays); every rendered runner command names it with `--config`. `main` sets it, so it is the state of one launcher process |
+| `deep_reviewer_model` | the frontier model a deep reviewer runs on, for the seat and for the backup; refused where it does not accept `DEEP_REVIEW_EFFORT` |
+| `review_setup_options` | the Review setup menu: each entry says where it would run, from `deep_review_cause` for a deep route and from `route_availability` for a route that is sent to the other family, and names a route that is unavailable now |
+| `{command}` of a registered method (`render_review_method`) | on the runner's adapter the whole reviewer start; on any other adapter the resolved tool path as it stands, as before this change (`FINDINGS.md` F-60) |
 | `LEGACY_DEEP_CAPABILITY` | the capability whose install hint the menu shows for a deep route that is unavailable, keyed by the host the reviewers run on |
 
 Availability is the reviewer's host CLI resolving: the backend of that host, which is what
@@ -296,18 +302,26 @@ words and gives the skill the reviewer command this installation resolves; that 
 - Where the reviewers run on the session's family, the printed procedure, the contract's
   family line, the launch summary and the setup menu each state the cause, on both launch
   hosts and for both deep presets: the other CLI missing, and the other host not
-  configured. The launched text is read for the reviewer start, the sign-in request and the
-  backup as well. With both CLIs present the menu names the other family for the deep
-  entry and no family for the built-in review.
+  configured. The printed text and the text each launch gives its session are compared
+  whole with the procedure written out for that host, and the menu is read for both
+  presets. With both CLIs present the menu names the other family for the deep entry and
+  no family for the built-in review; the native entry names the other family where its
+  dispatcher resolves and says it is unavailable where it does not.
 - Availability follows the CLI the runner starts, on both hosts: a reviewer capability
   naming a program that exists makes no seat available and sends no reviewer to the other
   family.
 - The print option refuses, on both hosts and by the diagnostic that names the cause:
-  incomplete tiers, neither CLI resolving, and a frontier model that takes no effort.
+  incomplete tiers, neither CLI resolving, and a frontier model that takes no effort, on
+  the seat and on the backup.
 - Every runner command names the profile its process read: with `--config` naming the
   installed profile while the environment names another, with the environment alone
   naming one, and through a link whose target has other local files beside it, where the
-  command names the link.
+  command names the link. Four of these starts are typed into a shell as printed, against
+  a second profile whose CLI answers with another status: the environment naming another
+  profile, the installed profile, the link, and a path that steps back out of a linked
+  folder.
+- A registered method on an adapter other than the runner's keeps the tool path it
+  resolved to inside a template that quotes it.
 - The built-in review sentence of `balanced` and `fast-batch` on both hosts, the Codex
   command written as one shell word for a CLI installed under a path with a space.
 - The skill names the print option for each host with the session it belongs to, and names
@@ -326,7 +340,8 @@ words and gives the skill the reviewer command this installation resolves; that 
   their setups. The save and reload checks run on presets the gate authors.
 - The runner, run against recording CLIs: the exact command line per host, the packet on
   stdin, an empty start folder outside the caller's tree, the CLI's exit status returned, the
-  folder removed after a normal exit and after SIGTERM, an unknown host refused by name. The
+  folder removed after a normal exit and after SIGTERM, a folder that cannot be removed
+  named on stderr with the CLI's status kept, an unknown host refused by name. The
   printed start is also typed into a shell as printed, from a profile under a folder with a
   space and with a model identifier that has a space: the CLI receives the model as one
   argument and the packet on stdin.
@@ -368,9 +383,26 @@ named route and the skill sent a session to a guide its instructions may not nam
 frontier model that takes no effort was given `DEEP_REVIEW_EFFORT`; tool paths in the
 native route and in a registered method were written raw; the cleanup on stop was stated
 for stops the runner cannot handle; and the gate passed defects the reviewers planted.
-Sixteen defects of those kinds were planted again after the change, and each fails a
-check. What stood and was left is in `FINDINGS.md` (F-51 to F-58) and in the open items
-below.
+What stood and was left is in `FINDINGS.md` (F-51 to F-58) and in the open items below.
+
+A third round read that step alone, staged-diff `c808d94f66ba`: one frontier reviewer of
+the other family, a fresh process at `DEEP_REVIEW_EFFORT`, on what the step broke, on
+sentences in this record and in F-51 to F-58 the code does not keep, and on checks that
+pass with their claim false. It recommended holding. Four findings came from the second
+round's own changes. The pin was made absolute with a call that also removes `..`, which
+behind a linked folder names another file; it is made absolute and left as named. The
+tool path of a registered method on an adapter other than the runner's was written as a
+shell word, which broke a template that quotes it; that path is as it was before this
+change, and the question of who quotes it is F-60. F-57 misstated which one-host profile
+fails, and this record gave a count of planted defects its evidence did not hold. The
+findings that were older and were changed: the backup's model was not held to
+`DEEP_REVIEW_EFFORT` as the seat's is; the menu's native entry named the other family
+with its dispatcher missing; a folder the runner could not remove stayed with nothing
+said; and three planted defects passed, in the recovery sentences of one launch
+condition, in the menu of the second deep preset, and in a linked profile resolved only
+when the runner read it. The planted defects of all three rounds, twenty-five, were run
+once more on the tree after these changes and each fails a check. What stood and was
+left is F-59 and the open items below. This last step was read by no reviewer.
 
 ## Open at the time of writing
 
@@ -409,8 +441,15 @@ below.
   inside a project, the folder is inside that project and its instruction files apply.
 - A preset saved from the earlier launcher's menu keeps its saved bindings; nothing at
   launch says its deep reviewer runs at another effort than `DEEP_REVIEW_EFFORT`.
-- A reviewer a user registered by copying the earlier Codex descriptor renders the runner
-  followed by the earlier arguments, and fails when it is started.
+- A method on the runner's adapter whose template adds arguments after `{command}`, such
+  as one copied from the earlier Codex descriptor or one that appends the model and effort
+  itself, renders the whole start followed by those arguments and fails when it is
+  started; its row still reads OK.
+- A rule keeps naming a guide that is switched off, so the skill and the named route can
+  send a session to a review-request guide that is not there (`FINDINGS.md` F-59).
+- `PINNED_CONFIG` is set by `main`. Code that renders a contract inside one process
+  without `main`, as the gate does, gets a start with no profile, or with the profile an
+  earlier `main` call in that process named, unless it sets the value itself.
 - Save and reload of a composable deep preset derived from the shipped profile is not
   exercised.
 - A session that starts from `balanced` in the Custom menu and switches to the deep setup

@@ -1598,9 +1598,10 @@ def run_reviewer_command(host: str, model: str, effort: str, config_path: pathli
 
     The runner makes the reviewer's folder, starts the host's CLI inside it, and removes
     the folder when the CLI exits or a signal it handles (SIGTERM, SIGHUP) stops the
-    runner, so the report reaches the caller through stdout and nothing a reviewer wrote
-    outlives it. A stop that gives the process no turn, such as SIGKILL or the process
-    termination of native Windows, leaves the folder and the CLI as they were."""
+    runner, so the report reaches the caller through stdout. A folder it cannot remove,
+    such as one holding a directory the reviewer made read-only, stays, and one line on
+    stderr names it. A stop that gives the process no turn, such as SIGKILL or the
+    process termination of native Windows, leaves the folder and the CLI as they were."""
     if host not in LAUNCH_HOSTS:
         raise LaunchError(
             f"no reviewer runs on host {host!r}; known hosts: {', '.join(LAUNCH_HOSTS)}"
@@ -1643,6 +1644,11 @@ def run_reviewer_command(host: str, model: str, effort: str, config_path: pathli
                 process.kill()
                 process.wait()
         shutil.rmtree(folder, ignore_errors=True)
+        if os.path.lexists(folder):
+            print(
+                f"agent-launch: the reviewer's folder could not be removed: {folder}",
+                file=sys.stderr,
+            )
         for number, handler in restore.items():
             signal.signal(number, handler)
 
@@ -1818,12 +1824,12 @@ def render_review_method(
         # A runner-started reviewer is reached through this launcher, so what the main
         # types is the whole start: the runner on the binding's host with its model and
         # effort. `mechanism.command` stays the host CLI: that is what has to resolve for
-        # the seat to exist. Any other adapter's command is its resolved tool, written as
-        # one shell word.
+        # the seat to exist. Any other adapter's command is its resolved tool as it
+        # stands, and the template that names it owns its quoting (FINDINGS F-60).
         "command": (
             reviewer_runner_command(binding.host, binding.model, binding.effort)
             if mechanism.adapter == REVIEWER_ADAPTER
-            else shell_words([mechanism.command]) if mechanism.command else ""
+            else mechanism.command or ""
         ),
         "model": binding.model,
         "effort": binding.effort,
@@ -4563,10 +4569,12 @@ def default_config_path() -> pathlib.Path:
 
 
 def pin_config(config_path: pathlib.Path) -> None:
-    """Set PINNED_CONFIG for this run: the profile read, absolute and in the spelling it
-    was named by, so the local files beside it are the ones this run read as well."""
+    """Set PINNED_CONFIG for this run: the profile read, made absolute and otherwise left
+    as it was named, so the file a reviewer opens and the local files beside it are the
+    ones this run read. A `..` stays as written: behind a linked folder it leads somewhere
+    else than the path with the pair removed."""
     global PINNED_CONFIG
-    PINNED_CONFIG = pathlib.Path(os.path.abspath(config_path.expanduser()))
+    PINNED_CONFIG = config_path.expanduser().absolute()
 
 
 def user_presets_path(config_path: pathlib.Path) -> pathlib.Path:
@@ -4914,6 +4922,23 @@ def deep_review_command(plan: dict[str, Any]) -> str | None:
     return deep_seat_command(plan, deep_review_seat(plan))
 
 
+def deep_reviewer_model(host: str, tiers: dict[str, Any]) -> str:
+    """The frontier model a deep reviewer on `host` runs on. A model that does not accept
+    DEEP_REVIEW_EFFORT is refused here, for the seat and for the backup alike, before a
+    procedure names a start its CLI rejects."""
+    model = tiers.get("frontier", {}).get("model", "<frontier-tier model>")
+    if "frontier" in tiers and (
+        not model_requires_effort(host, model)
+        or model_rejects_effort(host, model, DEEP_REVIEW_EFFORT)
+    ):
+        raise LaunchError(
+            f"deep review starts every reviewer at {DEEP_REVIEW_EFFORT} effort, which "
+            f"{model} on {host} does not accept; bind the {host} frontier tier to a model "
+            f"that accepts it"
+        )
+    return model
+
+
 def deep_reviewer_clause(plan: dict[str, Any]) -> str:
     """DEEP_REVIEW_PROCEDURE for the route's seat: this launcher's runner for that host,
     the seat's frontier model and DEEP_REVIEW_EFFORT. One shape on either host, in either
@@ -4921,23 +4946,15 @@ def deep_reviewer_clause(plan: dict[str, Any]) -> str:
     run. Where the seat is the other family, the session's own host and frontier model
     follow, because they are what the backup command is built from."""
     seat = deep_review_seat(plan)
-    tiers = plan["tiers"] if seat == plan["host"] else plan["review_tiers"]
-    model = tiers.get("frontier", {}).get("model", "<frontier-tier model>")
-    if "frontier" in tiers and (
-        not model_requires_effort(seat, model)
-        or model_rejects_effort(seat, model, DEEP_REVIEW_EFFORT)
-    ):
-        raise LaunchError(
-            f"deep review starts every reviewer at {DEEP_REVIEW_EFFORT} effort, which "
-            f"{model} on {seat} does not accept; bind the {seat} frontier tier to a model "
-            f"that accepts it"
-        )
+    model = deep_reviewer_model(
+        seat, plan["tiers"] if seat == plan["host"] else plan["review_tiers"]
+    )
     clause = DEEP_REVIEW_PROCEDURE.format(
         command=reviewer_runner_command(seat, model, DEEP_REVIEW_EFFORT), model=model,
         effort=DEEP_REVIEW_EFFORT, host=seat, severities=", ".join(SEVERITY_LADDER),
     ) + "."
     if seat != plan["host"]:
-        own = plan["tiers"].get("frontier", {}).get("model", "<frontier-tier model>")
+        own = deep_reviewer_model(plan["host"], plan["tiers"])
         clause += f" This session runs on {plan['host']}; its frontier model is {own}."
     return clause
 
@@ -4949,8 +4966,10 @@ def deep_review_route(plan: dict[str, Any]) -> str:
 
 def deep_review_cause(plan: dict[str, Any]) -> str | None:
     """Why the deep reviewers run on the session's own family where the other one was
-    asked for, or None where they run as asked. One owner for what the contract's family
-    line, the launch summary, the setup menu and the printed procedure each say."""
+    asked for, or None where they run as asked. The setup menu, the printed procedure and
+    the contract's family line for a missing CLI read it. The family line for a host that
+    is not configured and the launch summary word the same two causes themselves; a gate
+    reads all four surfaces for both."""
     review_host = plan["review_host"]
     family = plan.get("review_family", "cross")
     if plan.get("review_family_requested", family) == "same":
@@ -8151,8 +8170,8 @@ def save_preset(
 def review_setup_options(plan: dict[str, Any]) -> list[MenuOption]:
     """The Review setup menu of `plan`: each named setup with what it is for, where it
     would run on this machine and what is unavailable now. Where a deep route runs comes
-    from `deep_review_cause`, the owner the contract, the summary and the printed
-    procedure read."""
+    from `deep_review_cause`; whether a route reaches the other family comes from
+    `route_availability`, which the launch reads as well."""
     available_routes = route_availability(plan)
     cross = plan.get("review_family", "cross") == "cross"
     deep_cause = deep_review_cause(plan)
@@ -8160,16 +8179,17 @@ def review_setup_options(plan: dict[str, Any]) -> list[MenuOption]:
     for name, spec in REVIEW_SETUPS.items():
         description = review_description(plan["host"], name)
         routes = REVIEW_ROUTES[name]
+        # A route of the session's own CLI runs there under either family, so only a
+        # route that can be sent to the other family counts here.
+        sendable = [route for route in routes if route not in SAME_FAMILY_ROUTES]
         if "deep" in routes and available_routes["deep"] and deep_cause:
             description = f"Runs on this session's family: {deep_cause}. {description}"
-        elif cross and any(route not in SAME_FAMILY_ROUTES for route in routes):
-            # A route of the session's own CLI runs there under either family, so only a
-            # route that can be sent to the other family is announced as cross-family.
+        elif cross and any(available_routes[route] for route in sendable):
             description = f"Runs cross-family on {plan['review_host']} models. {description}"
         missing = [
             route
-            for route in routes
-            if legacy_route_capability(plan, route) and not available_routes[route]
+            for route in (sendable if cross else routes)
+            if (cross or legacy_route_capability(plan, route)) and not available_routes[route]
         ]
         if missing:
             note = "degrades to same-family native (PROPOSED)" if cross else "degrades to native"

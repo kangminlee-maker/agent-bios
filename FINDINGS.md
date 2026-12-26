@@ -541,7 +541,8 @@ Alternatives:
 The runner removes the reviewer's folder and stops the CLI from a handler for SIGTERM and SIGHUP and a
 `finally` block. A stop that gives the process no turn skips both: SIGKILL anywhere, and on Windows
 `TerminateProcess`, which `Popen.terminate` and a task manager use. The folder stays under the temp location
-and the CLI runs to its own end. Derived from the code for Windows.
+and the CLI runs to its own end. Derived from the code for Windows. A folder the runner cannot remove, such
+as one holding a directory the reviewer made read-only, stays as well; the runner names it on stderr.
 
 Alternatives:
 
@@ -552,9 +553,10 @@ Alternatives:
 
 `launch/agent-launch.py` `main` sets `config["hosts"]["codex"]["agent_templates"]` whenever private
 instructions are enabled, before it knows which hosts the profile configures. A profile with no `[hosts.codex]`
-table ends there with `KeyError: 'codex'` on a Claude launch, a dry run included. The deep route's handling of
-an other host that is not configured (reviewers on the session's family, with the cause shown) is therefore
-reached only without private instructions.
+table ends there with `KeyError: 'codex'` on a Claude launch, a dry run included. A profile with no
+`[hosts.claude]` table launches on Codex. So with private instructions on, the deep route's handling of an
+other host that is not configured (reviewers on the session's family, with the cause shown) is reached from
+a profile that configures Codex alone and not from one that configures Claude alone.
 
 Alternatives:
 
@@ -572,3 +574,35 @@ Alternatives:
 
 - Take the host from the row's binding, as the launcher does.
 - Have the real mode read the mechanism the launcher resolved for the row and resolve none itself.
+
+## F-59 — a rule keeps naming a guide that is switched off
+
+A guide, the rule that names it and a skill are items a user selects one by one (`compose/domains.json`). The
+instructions compiler rewrites a guide's path to the private copy only for a guide that is selected
+(`compose/instructions_catalog.py` `_resource_rewrites`). With `guide-review-request` off and the rule that
+names it on, the session's instructions keep
+`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/guides/review-request.md`, a file a private installation does not write.
+The `deep-review` skill and the named deep route send a session to the guide where its instructions name it,
+so that session is sent to a file that is not there; the read fails and the printed procedure is what it has.
+The same holds for every guide a rule names. A reviewer reproduced it on an installation with `builder-base`
+selected and that guide switched off; read here from the compiler.
+
+Alternatives:
+
+- Switching a guide off switches off the rules that name it, or asks about them.
+- The compiler leaves out a rule's sentence that names a guide that is not selected.
+- A selection is refused while a selected rule names a guide that is off.
+
+## F-60 — a registered review method's tool path is written into the session's text as it stands
+
+`render_review_method` fills `{command}` of a method on an adapter other than the reviewer runner's with the
+resolved tool path as it stands. The shipped panel template names the slot bare
+(`dispatch {command} as a fresh read-only process …`), so with the dispatcher under a path that has a space
+the session is given a command that splits. A template that quotes the slot itself works, and a launcher
+that quoted the path would break those templates, which is why the path is left as it stands.
+
+Alternatives:
+
+- The launcher quotes the path and refuses, by name, a template that quotes `{command}` itself.
+- A second slot carries the quoted form and the shipped templates move to it.
+- Templates own the quoting, and the shipped panel template quotes the slot.
