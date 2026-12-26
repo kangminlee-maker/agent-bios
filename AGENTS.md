@@ -114,7 +114,7 @@ Existing `HANDOFF.md` / `DESIGN.md` files are not retroactively split — they a
 themselves history. Numbers in them are claims about a past tree; re-derive from
 the artifact (`ledger.json`, the code) before acting on any of them.
 
-## 3. The gates run before every commit — ENFORCED once per clone, CONVENTION until then
+## 3. The gates run before every commit, all of them before main — ENFORCED once per clone, CONVENTION until then
 
 Once per clone:
 
@@ -122,19 +122,33 @@ Once per clone:
 git config core.hooksPath .githooks
 ```
 
-`.githooks/pre-commit` runs `gates/check-package.sh` and `gates/check-parity.sh`
-and aborts the commit on failure. Budget **minutes, not seconds** — on the author's
-machine the commit hook ran 293s at `9dadb8f` (2026-11-02, load about 10), bounded by the
-umbrella's longest leg, the inventory self-test (202s); `gates/check-package.sh` ran 0.7s. The umbrella
-records its external legs and `gates/run-legs.py` runs them `AGENT_BIOS_PARITY_JOBS` at a time
-(default 6), so a run is bounded by its longest legs, not their sum: the same day, on a clean clone
-with the real HOME and venv, the legs took 1370s one after another and 475s, 472s and 486s six at a
-time, before the dispatch and inventory self-tests stopped re-parsing unchanged files. No leg changes
-the tracked source tree, so none runs alone (`-a`); Python's bytecode caches (`__pycache__/`, which git
-ignores) are the one write a leg still makes there. Under the same conditions the umbrella took 260s at
-`d30268e`, when the install scenarios still ran alone first, and 192s without that (2026-11-02, load 3-8).
-Each leg runs with a TMPDIR of its own and fails for anything it leaves there. The
-runner's closing `LEGS longest:` line names each run's longest legs. Measure with `time`, and never
+**The gates run in two stages.**
+
+| Stage | What runs | What holds it |
+| --- | --- | --- |
+| Every commit | `gates/check-package.sh`, and the legs of `gates/check-parity.sh` the staged paths need | `.githooks/pre-commit` aborts the commit on failure |
+| Before a merge to `main`, and before a publish | every leg: `bash gates/full-run.sh` | `.githooks/pre-push` refuses a push to `main`, and `gates/check-publish.sh --guard` a publish, whose tree no full run passed on |
+
+`gates/leg_areas.py` owns which long legs which paths need. The rest, every check of the repo's own
+content among them, run for every commit. A leg its tables do not name runs for every commit, and a
+changed path they do not name runs every leg, so a gap in them costs time and hides nothing. What was
+left out is counted on the runner's `LEGS left out:` line. A gate's own `--self-test` comes in when that
+gate changes, not when its subject does; a planted mutation that went stale because its target moved
+shows in the full run.
+
+`gates/full-run.sh` judges a commit in a throwaway clone and records its TREE under the shared git
+directory (`agent-bios-full-run/`), so a merge that changes no content needs no second run. A pull
+request is merged on GitHub, where no hook runs: **run it before merging one** (CONVENTION; the push of
+the branch reminds you). `./gates/check-parity.sh` run by hand runs every leg.
+
+The umbrella records its external legs and `gates/run-legs.py` runs them `AGENT_BIOS_PARITY_JOBS` at a
+time (default 6). Twelve at a time made a signal-timing test fail under load (2026-12-26), so raise it
+only for a run you attend. No leg changes the tracked source tree, so none runs alone (`-a`); Python's
+bytecode caches (`__pycache__/`, which git ignores) are the one write a leg still makes there. Each leg
+runs with a TMPDIR of its own and fails for anything it leaves there. The runner's closing
+`LEGS longest:` line names each run's longest legs; a timing claim is re-measured from it and `time`,
+with the load average beside it, because sessions on this machine share its cores: the same tree took
+559s on a quiet machine and 921s beside two other umbrellas (`9e13f0d5`, 2026-12-26). Never
 `pkill -f check-parity` while a commit runs, because that kills your own commit.
 
 The distill, inventory, dispatch and projection self-tests, run with
@@ -178,9 +192,8 @@ it differs. A tree hash is decidable, which is why this one blocks. Coordinate i
 writes with any parallel session rather than racing them.
 
 The Windows workflow in `.github/workflows/windows.yml` builds and exercises the
-native Windows installer. There is no npm test script; the commit hook remains the
-full author-side gate. Run the umbrella directly any time with
-`./gates/check-parity.sh`.
+native Windows installer. There is no npm test script; the commit hook and
+`gates/full-run.sh` are the author-side gates.
 
 It is an umbrella — the mirror generator's `--check`, the domain manifest gate,
 the assembler scenario suite, the payload gate's self-test, the learning-record

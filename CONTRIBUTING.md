@@ -8,7 +8,7 @@ Requires an agent-bios checkout. [AGENTS.md](AGENTS.md) owns the working rules; 
 
 1. Edit the English canonical sources in `claude/`, and the Korean canonical in `ko/claude/` for user-facing changes.
 2. Run `python3 gates/emit-mirrors.py`. Do not hand-edit generated `codex/` or `ko/codex/`.
-3. Enable the commit hook once per clone with `git config core.hooksPath .githooks`. Run `bash gates/check-package.sh` and `bash gates/check-parity.sh`; allow several minutes.
+3. Enable the commit hook once per clone with `git config core.hooksPath .githooks`. It runs the checks your staged paths need. Before a change is merged to `main`, run `bash gates/full-run.sh`, which runs every check; allow several minutes.
 4. Commit the validated changes. To deploy that checkout locally, run `bash install.sh install --non-interactive` from its root. The globally installed `agent-bios install` deploys its npm package instead.
 
 The hook judges a snapshot of the index and refuses a commit if the index changes during validation. The Windows workflow builds and checks the native installer; the full author suite remains in the hook. Do not treat an unrun hook as evidence. Publication has a separate clean/reachable-commit guard and archive provenance. See [AGENTS.md](AGENTS.md) before publishing or changing a gate.
@@ -32,7 +32,7 @@ The hook judges a snapshot of the index and refuses a commit if the index change
 | `install.sh`, `session-cost.py` | the `agent-bios` command dispatcher/private installer entry and the cost meter |
 | `decisions/` | the decision record for developing this repo — what was decided and which alternative it closed; author-side, never shipped |
 | `packages/` | authored instructions packages, organized by package identity rather than by concept home |
-| `.githooks/` | the pre-commit hook that runs the gates against the index, enabled per clone with `core.hooksPath` |
+| `.githooks/` | the pre-commit hook that runs the gates against the index, and the pre-push hook that asks for a full run before `main`; enabled per clone with `core.hooksPath` |
 | `SURFACES.md` | where knowledge and tools reach a model, and what each place admits — every entry names the code that realizes it |
 | `FINDINGS.md` | open implementation defects, live; closing one deletes its entry |
 | `design/`, `benchmarks/` | design records and the instruction-behavior benchmark |

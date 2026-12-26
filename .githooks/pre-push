@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# A push to main must carry a tree every gate passed on (gates/full-run.sh records it). A commit ran
+# only the legs its own paths need, so without this nothing has judged the rest.
+# Any other branch is only told, because a pull request is merged on GitHub, where no hook runs.
+set -u
+here="$(git rev-parse --show-toplevel)" || exit 1
+blocked=0
+while read -r _local_ref sha remote_ref _remote_sha; do
+  case "$sha" in *[!0]*) ;; *) continue ;; esac          # a deletion pushes no content
+  case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac
+  bash "$here/gates/full-run.sh" --recorded "$sha" && continue
+  if [ "$remote_ref" = refs/heads/main ]; then
+    echo "pre-push: BLOCKED: no full gate run passed on the tree of $sha; run: bash gates/full-run.sh $sha" >&2
+    blocked=1
+  else
+    echo "pre-push: note: before this branch is merged to main, run: bash gates/full-run.sh $sha" >&2
+  fi
+done
+exit "$blocked"

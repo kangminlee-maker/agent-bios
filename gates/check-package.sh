@@ -25,7 +25,7 @@ cd "$REPO"
 if [ "${1:-}" = "--self-test" ]; then
   [ $# -eq 1 ] || { echo "check-package: --self-test takes no arguments" >&2; exit 2; }
   T=$(mktemp -d "${TMPDIR:-/tmp}/pkg-selftest-XXXXXX") || exit 1
-  trap 'rm -rf "$T"' EXIT
+  trap 'wait; rm -rf "$T"' EXIT   # a stop midway leaves cases running in $T
   # Copied in python rather than through `git ls-files | rsync`: a pipeline hides
   # the exit status of every stage but the last, so a git that listed nothing
   # would have produced an empty copy and blamed the positive control. This also
@@ -48,9 +48,28 @@ if not gate.is_file():
     sys.exit(f"check-package --self-test: {gate} is missing from the copy")
 print(f"check-package --self-test: {len(rels)} tracked files copied per case")
 PY
-  bad=0 ran=0 W="$T/w"
-
-  fresh() { rm -rf "$W"; cp -R "$T/pristine" "$W"; }
+  bad=0 ran=0 n=0 JOBS="${AGENT_BIOS_PACKAGE_CASE_JOBS:-6}"
+  mkdir "$T/r"
+  # Each case plants its mutation in a copy of its own, so the gates of several cases run at once and
+  # none sees another's. The next few copies are made ahead. `cp -c` clones on APFS; elsewhere, copy.
+  copy_tree() { cp -cR "$T/pristine" "$1" 2>/dev/null || { rm -rf "$1"; cp -R "$T/pristine" "$1"; }; }
+  copy_ahead() { [ -n "${copied[$1]:-}" ] || { copy_tree "$T/w.$1" & copied[$1]=$!; }; }
+  copied=()
+  fresh() {
+    local k
+    n=$((n + 1)); W="$T/w.$n"
+    for k in 0 1 2 3; do copy_ahead $((n + k)); done
+    wait "${copied[$n]}" || { echo "check-package --self-test: could not copy the tree for case $n" >&2; exit 1; }
+  }
+  # Runs the current case's gate in the background, at most JOBS at a time.
+  start() {
+    local dir="$W" id="$n"
+    printf '%s\0%s\0%s\0' "$1" "$2" "${3:-}" >"$T/r/$id.case"
+    while [ "$(ls "$T/r" | grep -c '\.run$')" -ge "$JOBS" ]; do sleep 0.05; done
+    : >"$T/r/$id.run"
+    ( set +e; "$dir/gates/check-package.sh" >"$T/r/$id.out" 2>&1; echo $? >"$T/r/$id.rc"
+      rm -rf "$dir"; rm -f "$T/r/$id.run" ) &
+  }
   # Edit a file in the copy by literal substring, failing loudly when the target
   # text is gone: a mutation that silently applies to nothing plants no violation
   # and the case then "passes" over an unmutated tree.
@@ -90,44 +109,35 @@ p.write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
 PY
   }
 
-  case_ok() {   # name: the planted text is no violation, so the gate still passes
-    local name="$1" out rc
-    ran=$((ran + 1))
-    set +e; out=$("$W/gates/check-package.sh" 2>&1); rc=$?; set -e
-    if [ "$rc" -ne 0 ]; then
-      echo "check-package --self-test: FAIL: $name — the gate failed on text that is no violation" >&2
-      printf '%s\n' "$out" | sed 's/^/    got: /' >&2
-      bad=1
-    fi
-  }
-  case_is() {   # name, expected substring in the failure output
-    local name="$1" want="$2" out rc
-    ran=$((ran + 1))
-    set +e; out=$("$W/gates/check-package.sh" 2>&1); rc=$?; set -e
-    if [ "$rc" -eq 0 ]; then
-      echo "check-package --self-test: FAIL: $name — the planted violation passed" >&2
-      bad=1
-    # a here-string, not a pipe: under pipefail a match that stops grep early SIGPIPEs the
-    # printf of a long failure report, and the planted case would read as "not by name"
-    elif ! grep -qF -- "$want" <<<"$out"; then
-      echo "check-package --self-test: FAIL: $name — failed, but not by name" >&2
-      echo "    wanted: $want" >&2
-      printf '%s\n' "$out" | sed 's/^/    got: /' >&2
-      bad=1
-    fi
+  case_ok() { start ok "$1"; }        # the planted text is no violation, so the gate still passes
+  case_is() { start is "$1" "$2"; }   # name, expected substring in the failure output
+
+  # Judged after every case ran, in the order written.
+  judge() {
+    local id kind name want out rc
+    wait
+    for id in $(seq 1 "$n"); do
+      ran=$((ran + 1))
+      { IFS= read -r -d '' kind; IFS= read -r -d '' name; IFS= read -r -d '' want; } <"$T/r/$id.case"
+      rc="$(cat "$T/r/$id.rc" 2>/dev/null)" || rc=""
+      out="$(cat "$T/r/$id.out" 2>/dev/null)" || out=""
+      if [ -z "$rc" ]; then
+        echo "check-package --self-test: FAIL: $name — its gate never reported an exit status" >&2; bad=1
+      elif [ "$kind" = ok ] && [ "$rc" -ne 0 ]; then
+        echo "check-package --self-test: FAIL: $name — the gate failed on text that is no violation" >&2
+        printf '%s\n' "$out" | sed 's/^/    got: /' >&2; bad=1
+      elif [ "$kind" = is ] && [ "$rc" -eq 0 ]; then
+        echo "check-package --self-test: FAIL: $name — the planted violation passed" >&2; bad=1
+      elif [ "$kind" = is ] && ! grep -qF -- "$want" <<<"$out"; then
+        echo "check-package --self-test: FAIL: $name — failed, but not by name" >&2
+        echo "    wanted: $want" >&2
+        printf '%s\n' "$out" | sed 's/^/    got: /' >&2; bad=1
+      fi
+    done
   }
 
-  # Positive control first. Every case below reads "the gate went from clean to
-  # failing BECAUSE of this mutation" — which is only true if the copy was clean.
   fresh
-  set +e; out=$("$W/gates/check-package.sh" 2>&1); rc=$?; set -e
-  ran=$((ran + 1))
-  if [ "$rc" -ne 0 ]; then
-    echo "check-package --self-test: FAIL: the unmutated copy does not pass, so no" >&2
-    echo "    case below can attribute its failure to the planted violation" >&2
-    printf '%s\n' "$out" | sed 's/^/    /' >&2
-    bad=1
-  fi
+  case_ok "the unmutated copy, without which no case below can attribute its failure"
 
   fresh; pkg add 'claude/**'
   case_is "a glob in files[] is refused rather than guessed at" "contains glob pattern"
@@ -719,6 +729,7 @@ PY
   case_is "a module outside the driver's start reads a withheld table at import" \
           "runlib.measures: FileNotFoundError"
 
+  judge
   if [ "$bad" -ne 0 ]; then
     echo "check-package --self-test: FAILED" >&2
     exit 1

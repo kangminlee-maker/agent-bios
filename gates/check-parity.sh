@@ -18,6 +18,11 @@ fail=0
 # The stop-at-first-failure mode some self-tests honour shortens a run for a person who asked for
 # it. A gate judges every control, so an inherited setting never reaches the legs below.
 unset AGENT_BIOS_SELF_TEST_STOP_AT_FIRST_FAILURE
+# The commit hook names a file holding the paths the commit changes, and the leg runner then leaves out
+# the legs those paths do not need (gates/leg_areas.py). Run without it, every leg runs. Taken out of the
+# environment here, so a leg that runs an umbrella of its own is not narrowed by it.
+legs_changed="${AGENT_BIOS_PARITY_CHANGED:-}"
+unset AGENT_BIOS_PARITY_CHANGED
 
 # leg runner: begin (gates/run-legs.py --self-test runs this block as written)
 # The external legs below are not run where they are written. `leg` records each one, and
@@ -123,7 +128,8 @@ legs_run() {
     echo "FAIL: the exported environment could not be written for the leg runner, so none of the $legs_declared recorded leg(s) ran"
     return 1
   fi
-  python3 gates/run-legs.py "$LEGS_SPEC" "$legs_declared" "$(LC_ALL=C sort -z <"$LEGS_DIR/environ" | cksum)" "$LEGS_DIR/environ"
+  python3 gates/run-legs.py "$LEGS_SPEC" "$legs_declared" "$(LC_ALL=C sort -z <"$LEGS_DIR/environ" | cksum)" "$LEGS_DIR/environ" \
+    ${legs_changed:+"$legs_changed"}
 }
 legs_exit() {
   local status=$?
@@ -148,6 +154,9 @@ legs_begin
 # runner that reported every leg as passing could not then also pass its own controls.
 python3 gates/run-legs.py --self-test >/dev/null \
   || { echo "FAIL: leg runner self-test missed a negative control (run python3 gates/run-legs.py --self-test)"; fail=1; }
+# The same holds for the tables that say which legs a commit may leave out.
+python3 gates/leg_areas.py --self-test \
+  || { echo "FAIL: leg area tables (run python3 gates/leg_areas.py --self-test)"; fail=1; }
 
 # Project purpose reaches the repository entrypoints and public README coherently.
 if [ -f gates/check-product-purpose.py ]; then

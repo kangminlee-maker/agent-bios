@@ -8,7 +8,7 @@ agent-bios checkout이 필요하다. 작업 규칙의 기준은 [AGENTS.md](../A
 
 1. `claude/`의 영어 정본과 필요한 `ko/claude/` 한글 정본을 수정한다.
 2. `python3 gates/emit-mirrors.py`로 Codex 투영을 생성한다. 생성된 트리는 손으로 수정하지 않는다.
-3. 클론마다 `git config core.hooksPath .githooks`를 설정한다. 패키지·파리티 게이트를 통과시킨 뒤 커밋한다.
+3. 클론마다 `git config core.hooksPath .githooks`를 설정한다. 커밋할 때 바뀐 경로에 필요한 검사만 돌아간다. `main`에 합치기 전에는 모든 검사를 돌리는 `bash gates/full-run.sh`를 통과시킨다. 몇 분 걸린다.
 4. 작업 중인 checkout을 로컬에 배포하려면 루트에서 `bash install.sh install --non-interactive`를 사용한다. 전역 CLI는 설치된 npm 패키지를 배포한다.
 
 게이트는 인덱스 스냅샷을 검사하며 검증 중 인덱스가 바뀌면 커밋을 거부한다. Windows 워크플로는 네이티브 설치 파일을 빌드하고 검사한다. 전체 author 검사는 커밋 훅에서 수행한다. 게시에는 별도의 출처·깨끗한 커밋·원격 도달성 검사가 적용된다.
@@ -32,7 +32,7 @@ agent-bios checkout이 필요하다. 작업 규칙의 기준은 [AGENTS.md](../A
 | `install.sh`, `session-cost.py` | CLI와 비용 측정기 — 직접 실행하는 두 가지(설치 후에는 `agent-bios`와 `agent-bios cost`) |
 | `decisions/` | 이 레포를 개발하며 내린 결정의 기록 — 무엇을 정했고 어떤 대안을 닫았는지. author-side라 배포되지 않는다 |
 | `packages/` | 저작된 지침 패키지. concept home이 아니라 패키지 정체성으로 조직된다 |
-| `.githooks/` | 게이트를 인덱스에 대고 돌리는 pre-commit 훅. 클론마다 `core.hooksPath`로 한 번 켠다 |
+| `.githooks/` | 게이트를 인덱스에 대고 돌리는 pre-commit 훅과, `main`에 올리기 전에 전체 실행을 요구하는 pre-push 훅. 클론마다 `core.hooksPath`로 한 번 켠다 |
 | `design/`, `benchmarks/` | 설계 기록과 instruction-behavior 벤치마크 |
 | `research/` | corpus 연구(12,749개 AGENTS.md/CLAUDE.md 분류): 보고서·스크립트·라벨링 기록; 벌크 데이터는 `.gitignore` 규칙으로 로컬에 남는다 |
 | `docs/` | 사용자 운영·세션·복구·실행·학습 문서와 UI 이미지 |
