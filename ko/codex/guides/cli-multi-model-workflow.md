@@ -221,13 +221,13 @@ Binding (2026-10-21):
 | HELM | Claude Opus 5.6 (high) · GPT-6.2 Sol (xhigh) — main Ultra는 명시 선택 필요; bounded FRONTIER Ultra allowed | standing main; Codex 기본 bypass, explicit sandbox로 축소 |
 | WORKHORSE | Claude Sonnet 5.6 (high) · GPT-6.2 Sol (high) | implementation/per-item judgment; Codex seat은 HELM과 같은 model이므로 effort만으로 구분되고 cross-model perspective를 사지 않는다 |
 | SWEEP | Claude Haiku 5.5 (medium) · GPT-6 Luna (max) | 읽기 전용; 항목마다 명시적 규칙 하나 적용; 리바인드 후보 아님 |
-| VERIFIER-A | plain `codex exec` deep pass — GPT-6.2 Sol, ultra effort, packet은 stdin(`-c service_tier="fast"`는 명시적 fast opt-in) | 가장 강한 single reader; Claude main에서 cross-family |
-| VERIFIER-B | Claude Code ultracode workflow (keyword로 열리는 many-agent) | code/execution kind; fan-out 대응물 |
+| VERIFIER-A | Codex의 deep review — 관점마다 frontier-tier reviewer 하나, 각각 자기 폴더에서 도는 xhigh effort의 `codex exec` process이며, session-start contract가 알려 주는 명령으로 시작하고 packet은 stdin | reviewer 하나가 자료에 적힌 것을 다루고, 추가 reviewer는 각자 적히지 않은 한쪽을 도출한다; Claude main에서 cross-family |
+| VERIFIER-B | Claude의 deep review — 관점마다 frontier-tier reviewer 하나, 각각 자기 폴더에서 도는 xhigh effort의 `claude -p` process이며, session-start contract가 알려 주는 명령으로 시작하고 packet은 stdin | 같은 절차; Codex main에서 cross-family |
 | INDEPENDENT-PR-REVIEWER | Codex CLI | adversarial `gh pr diff` review |
 | Claude relocation | EnterWorktree, `/cd`, `--worktree`; resume는 directory-scoped | verified 2.1.207 |
 | Codex relocation | `codex resume` (cwd-filtered; `--all` lifts), fork | verified 0.144.1 |
 | Claude teammate | named mailbox continuation; completed-agent message는 main model로 cold rerun 가능 | resident 유지; completed resume 회피 |
-| Rate-limit fallback | OpenAI 제한 → VERIFIER-B(Anthropic workflow); Claude 제한 → VERIFIER-A(Codex exec) | family collapse 기록 |
+| Rate-limit fallback | OpenAI 제한 → VERIFIER-B(Claude); Claude 제한 → VERIFIER-A(Codex) | family collapse 기록 |
 
 Codex direct-drive(0.144.1, 2026-07-12 확인):
 

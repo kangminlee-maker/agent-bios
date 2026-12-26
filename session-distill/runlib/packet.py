@@ -145,6 +145,8 @@ def host_schema(schema):
             return inline(defs[name], seen | {name})
         out = {}
         for key, value in node.items():
+            if key == "$comment":
+                continue  # an author's note: what a model must know is in the packet, which every seat receives
             if key in SUBSCHEMA_MAPS and isinstance(value, dict):
                 out[key] = {name: inline(sub, seen) for name, sub in value.items()}
             elif key in SUBSCHEMAS:
@@ -548,7 +550,7 @@ def self_test():
     for name, (held, sent_text) in host_bound.items():
         marked = json.loads(json.dumps(held))
         for entry, sub in marked["$defs"].items():
-            sub["$comment"] = f"FOLLOWS-{name}-{entry}"
+            sub["title"] = f"FOLLOWS-{name}-{entry}"
         made, problem = None, None
         try:
             made = schema_bytes(marked).decode("utf-8")

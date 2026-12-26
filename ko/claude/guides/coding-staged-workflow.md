@@ -146,7 +146,9 @@ verification은 그 자체로 하나의 주제다 — 깊이, 도메인별 메�
 
 - 이슈 경계가 이전 review보다 넓어지면 멈추고, 재설계/재작업 대 현재 iteration 지속 중 무엇을 할지 사용자에게 묻는다.
 - review가 더 넓은 영향 목적, 실패 조건, 영향 영역, concept 경계, architecture 경계, severity 계급을 드러내면 경계가 넓어진 것으로 본다.
-- review 라운드가 계속 material 발견을 낼 때는 고치기 전에 분류한다: 직전 라운드의 수정이 만든 회귀인지, 사전 존재하던 하나의 근본원인의 새 사례인지. 회귀면 증분을 조이고 계속한다; 회귀 0건에 사례만 재발하면 인스턴스별 패치는 다시 차는 큐다 — 위의 재설계-vs-지속 정지를 발동한다.
+- review 라운드가 계속 material 발견을 낼 때는 고치기 전에 분류한다: 직전 라운드의 수정이 만든 것인지, 그 수정이 드러낸 것인지(수정 때문에 그곳을 보게 됐고, 결함은 수정이 건드리지 않은 경로에서도 재현된다), 사전 존재하던 하나의 근본원인의 새 사례인지. 되돌리면 수정이 만든 결함은 사라지고 드러난 결함은 가려질 뿐이므로, 되돌림을 수정으로 세기 전에 건드리지 않은 경로에서 재현해 본다.
+- 수정이 만든 발견이면 증분을 조이고 계속한다. 그 비중이 라운드를 거치며 커지면 수정이 일을 만들어 내고 있다는 뜻이고 — 오래 남는 concept(field, contract, failure mode)를 더하는 수정은 diff 크기와 무관하게 설계 변경이다 — 수정이 만든 발견 0건에 사례만 재발하면 인스턴스별 패치는 다시 차는 큐다: 어느 쪽이든 위의 재설계-vs-지속 정지를 발동한다.
+- 정지가 재설계로 이어지면 순수한 결함 수정은 남기고, 설계 변경은 되돌리고, 열린 설계 질문을 다음 독자가 읽을 곳에 기록한다.
 - 작업 완료를 선언하기 전에 현재 단계, review 결과, 남은 material 이슈, verification 결과, 정지 사유를 보고한다.
 
 ## Environment Binding (환경마다 수정)
@@ -157,5 +159,5 @@ Binding (2026-07):
 
 | Slot | Binding | Notes |
 |---|---|---|
-| Structured multi-lens review | agent-launch review methods: isolated panel + Codex deep exec(`codex exec` ultra effort) + Claude ultracode workflow | Review Loop에 정의된 severity 계약을 소비/산출한다; 개인 도구는 user-owned `review-methods.local.toml`에 등록 |
+| Structured multi-lens review | agent-launch review methods: isolated panel + deep review, 관점마다 xhigh effort의 frontier-tier reviewer 하나(Codex는 `codex exec`, Claude는 `claude -p`) | Review Loop에 정의된 severity 계약을 소비/산출한다; 개인 도구는 user-owned `review-methods.local.toml`에 등록 |
 | Subagent review | host CLI의 네이티브 review 메커니즘 | 예: Claude Code `/code-review` 또는 Agent-tool reviewer |

@@ -12,7 +12,7 @@
 - 단순한 요청은 가장 직접적이고 저위험인 방법을 골라 진행한다.
 - 사소하지 않은 요청은 2~4개 방법을 goal fit, 시간, 비용, 위험, 이득, "done when", 그리고 이식성 기준으로 비교한다 — host·model·tool에 특정한 메커니즘은 이식 가능한 경로가 없음을 보이고 host마다 드는 비용이 그만한 값어치가 있다고 판단한 뒤에만 택한다.
 - 기본 방법 하나를 표시한다. 사용자가 말이 없고 그 기본이 안전하면 그대로 진행한다.
-- 선택한 방법을 정확히 실행하고 범위를 벗어나지 않는다.
+- 선택한 방법을 범위 안에서 정확히 실행한다.
 - 발견이 사용자의 전제를 무너뜨리면 이해 단계로 돌아간다.
 - 선택한 접근이 실행 불가능해지면 방법을 재고한다.
 - 진행을 막지 않는 발견은 기록하고 계속한다.
@@ -78,6 +78,7 @@
 - Ambient state — 활성 shell, cloud CLI project/context, command-name resolution, 'latest' 스타일 pointer, version을 담은 경로 — 는 조용히 drift한다; 결과가 그것에 의존할 때는 환경을 신뢰하는 대신 명시적으로 고정한다(pinned interpreter, --project/--context flag, 정확한 handle, resolved path).
 - model id, tool flag, API capability, dependency 버전, runtime 제약에 의존하기 전에, 문서·기억·버전 문자열이 아니라 live하거나 설치된 artifact(최소 probe, 바이너리에 등록된 옵션, 설치된 패키지 버전)에 대해 경험적으로 확인한다.
 - destructive 동작(kill, rm, force-push, reset --hard)은 PID, 경로, ancestry로 식별한 자신 소유의 대상으로만 한정하고 — 넓은 command-line substring이나 blanket match는 절대 쓰지 않는다 — 되돌릴 수 없는 git·remote·process 작업 전에 실제 상태를 진단한다; 완료된 run을 in-place로 resume하거나 overwrite하기 전에는 마지막 정상 상태를 snapshot하고, revoke·delete·grant·consent, 계정에 귀속되는 생성 같은 irreversible하고 identity에 결부된 동작은 live identity check로 gate한다 — 기본이 아닌 identity에 대해서는 절대 브라우저를 자동으로 열지 않는다(URL을 operator에게 건넨다).
+- no-match가 중요할 때는 `grep -a`나 `rg -a`로 검색한다: NUL byte가 든 file은 조용히 건너뛴다.
 - transcript나 history에 기록되는 채널로는 secret을 절대 받지 않는다.
 - secret을 받아야 할 때는 gitignore된 env slot을 제공하고, 값은 환경에서만 읽고, echo하지 않고 존재와 형식을 검증하고, 이미 붙여넣어진 것은 rotate하도록 안내한다; resource를 생성하는 호출은 success output에 secret을 그대로 되돌려 줄 수 있다고 가정한다 — response body는 억제하거나 버리고, echo된 secret은 pasted된 것으로 취급한다(rotate).
 - 거친 runtime signal — failure label, `ps`/process 검사 결과, 출력 없는 idle CPU — 은 가설로 다루고, 원인을 탓하거나 개입하기 전에 메커니즘이 내보내는 authoritative low-level evidence에 대해 원인을 확인한다: raw provider/skill log payload를 읽고(예: `input_tokens:0`은 pre-dispatch rejection을 증명하므로 네 콘텐츠와 네 변경을 면책한다), config/env toggle이 subprocess에 도달했는지는 신뢰할 수 없는 `ps` env 읽기가 아니라 gated branch가 내보내는 값싼 artifact로 확인한다. ~0% CPU에서 출력 간격이 있는 다분(multi-minute) LLM이나 subprocess 호출은 hang이 아니라 I/O wait의 정상 signature다 — 개입하기 전에 process 상태와 call trace의 in-flight 지속시간을 확인해서 건강하게 오래 도는 작업을 중단시키지 않는다.

@@ -119,11 +119,10 @@ depends on it, pin it explicitly instead of trusting the environment.
 
 ## Tool output is a rendering, not the bytes
 
-- **grep binary heuristic**: grep silently treats heavy non-ASCII or
-  NUL-containing text files as binary and returns a false no-match without
-  error. When a no-match contradicts other evidence (git diff, an earlier
-  read), re-check with the harness Grep tool (ripgrep) or `grep -a`, or read
-  the file directly.
+- **grep binary heuristic**: `grep` and `rg` can treat a file holding a NUL
+  byte as binary and skip it with no message, so a match in it reads as
+  absent. Search with `grep -a` or `rg -a` when absence matters: a list of
+  matching files, a count, or a claim that something is not there.
 - **Viewer normalization**: file-read tools can render non-printable bytes
   (NUL) as visually indistinguishable blanks. When correctness rides on
   byte-exact content (delimiters, encodings), verify with `hexdump`/`od` or a

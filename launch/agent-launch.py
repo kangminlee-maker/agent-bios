@@ -10,7 +10,9 @@ import hashlib
 import json
 import os
 import pathlib
+import shlex
 import shutil
+import signal
 import string
 import subprocess
 import sys
@@ -407,72 +409,93 @@ REVIEW_SETUPS = {
         "requirements": {"codex": (), "claude": ()},
         "description": {
             "claude": (
-                "The built-in /code-review command (add `ultra` for the deep cloud pass). "
+                "The built-in /code-review command. "
                 "Cheapest good diff review; same-family, so it is a weaker check than cross."
             ),
             "codex": (
-                "The built-in /review command. Cheapest good diff review; same-family, "
-                "so it is a weaker check than cross."
+                "Codex's built-in code review, codex review. Cheapest good diff review; "
+                "same-family, so it is a weaker check than cross."
             ),
         },
         "contract": {
             "claude": (
-                "Use Claude Code's built-in /code-review when review gates fire; use "
-                "/code-review ultra for a deep multi-agent pass on high-risk changes."
+                "Use Claude Code's built-in /code-review when review gates fire."
             ),
-            "codex": "Use Codex's built-in /review when review gates fire.",
+            # `{command}` is this host's resolved CLI: the built-in review is a subcommand
+            # the session runs.
+            "codex": (
+                "Use Codex's built-in code review when review gates fire: run {command} "
+                "review on the change, naming it with --uncommitted, --base BRANCH or "
+                "--commit SHA."
+            ),
         },
     },
-    "ultracode": {
+    "deep-review": {
         "label": "Deep review",
-        "requirements": {"codex": ("codex-exec",), "claude": ("codex-exec",)},
+        "requirements": {"codex": ("codex-exec",), "claude": ("claude-headless",)},
         "description": (
-            "The review family's deep mechanism: plain codex exec at ultra effort on "
-            "a Codex seat, the Claude workflow when review lands on a Claude seat."
+            "The review-request guide's method on the review family: one reviewer covers "
+            "what the material states, each further frontier-tier reviewer derives one "
+            "side it leaves unstated, every one a fresh process at xhigh effort."
         ),
-        # A dict, like slash-review's, because the description above promises the
-        # mechanism FOLLOWS the seat and a single string cannot. Both readers already
-        # branch on it and key on the seat the route runs on; only this entry was flat,
-        # so a deep review landing on a Claude seat was handed the Codex command line.
-        # The Claude text says what is true there rather than the nearest Codex analogue:
-        # the deep pass exists, and it is the user's to start, so a contract telling the
-        # agent to run it would describe a dispatch that cannot happen.
-        "contract": {
-            "codex": (
-                "Run the Codex CLI in non-interactive exec mode (codex exec -s read-only -m "
-                '<frontier-tier model> -c model_reasoning_effort="ultra", self-contained packet '
-                "on stdin) as a Codex-backed deep review route when review gates fire."
-            ),
-            "claude": (
-                "The deep route on a Claude seat is /code-review ultra, which is "
-                "user-triggered and billed — you cannot start it. When review gates fire, "
-                "say that a deep pass is warranted and what it should cover, then continue "
-                "with the routes you can dispatch."
-            ),
-        },
+        # When a session of this setup runs the route: at its review gates, in the words
+        # every reviewing setup uses, and when its user asks for a review. A host takes a
+        # review its user asks for as work of its own, and a route that costs several
+        # reviewers is then left unrun, so the sentence names that request. The procedure
+        # follows it in the contract (`deep_review_route`).
+        "contract": (
+            "Use deep review when review gates fire and when the user asks for a review."
+        ),
     },
 }
+# How the deep review procedure opens on every surface that states it. The guide is an
+# item a user selects apart from the route, so the opening sends a session to it where its
+# instructions name it, and the procedure that follows is whole without it.
+DEEP_REVIEW_LEAD = (
+    "Deep review: where the instructions of this session name the review-request "
+    "guide, choose the perspectives and write the packets as it describes;"
+)
+# The deep review procedure, one text for every surface that states it: the deep-review
+# setup's contract, the output of `--print-deep-review` that the deep-review skill reads,
+# and the two shipped method descriptors, which a gate holds equal to it. The slots are
+# the method slots of the same names; `{command}` is the whole start of one reviewer, the
+# runner with its host, model and effort.
+DEEP_REVIEW_PROCEDURE = (
+    "one reviewer covers what the material states, and each further reviewer derives one "
+    "side the material leaves unstated. Start each reviewer by running {command} as a "
+    "fresh process, with a self-contained packet of its own on stdin and its "
+    "report on stdout. Write every path in a packet as an absolute path: a reviewer starts "
+    "in an empty folder of its own. When a reviewer exits with an error or an empty report, "
+    "read the cause its CLI states and act on it. A cause the user can clear, such as a "
+    "missing sign-in, goes to the user as a request, and the same reviewer runs again once "
+    "it is cleared. A cause that stays, such as a usage limit or a sign-in the user is "
+    "unable to complete, sends that perspective to the backup, the family of this session, "
+    "where the reviewer ran on the other one — the same command with the host and "
+    "frontier model of this session in place of {host} and {model} — and otherwise to "
+    "the report as uncovered. A failure with an unclear cause is run once more unchanged. "
+    "Name in the report each perspective that ran on the family of this session and each "
+    "uncovered one, with its cause. Require every finding to carry one of {severities}. "
+    "Re-check both sides of every finding and report coverage and uncertainty"
+)
 
 # Each review setup decomposes into review routes. "native" is same-model
-# multi-perspective subagent review (needs delegation); "ultracode" is an
-# external route gated on a resolvable capability command. A missing external
-# route degrades to native instead of failing closed; only the delegation
-# contradiction (native required with delegation off) stays fail-closed.
-# The legacy route token "ultracode" is SETUP vocabulary, not a capability id — it was
-# used as one, so renaming the tool silently repointed the legacy route at whatever else
-# held the bare name. Bound explicitly here: the token stays frozen, the tool it resolves
-# to is stated once, and the two can differ.
-LEGACY_ULTRACODE_CAPABILITY = "codex-exec"
-# Every legacy route that gates on an installed tool, and which capability that is. The
-# token and the id were the same string in four places — availability, the install hint,
-# the executable line and the lowering — so each was a separate way for a rename to
-# repoint a frozen route at the wrong tool. One map, one place to be right.
-LEGACY_ROUTE_CAPABILITY = {"ultracode": LEGACY_ULTRACODE_CAPABILITY}
+# multi-perspective subagent review (needs delegation); "deep" gates on the CLI of the
+# seat its reviewers run on. A missing deep route degrades to native instead of
+# failing closed; only the delegation contradiction (native required with delegation
+# off) stays fail-closed.
+# The capability the deep route runs through, keyed on the host its reviewers run ON:
+# each host's deep reviewer is that host's own CLI in non-interactive mode. One map, read
+# by availability and the install hint, so the two name one tool.
+LEGACY_DEEP_CAPABILITY = {"codex": "codex-exec", "claude": "claude-headless"}
+# The effort every deep reviewer runs at in the legacy layer, on either host. A legacy
+# setup carries no binding, so the value is stated once here; a composable preset states
+# it in the method's binding.
+DEEP_REVIEW_EFFORT = "xhigh"
 REVIEW_ROUTES = {
     "none": (),
     "native-panel": ("native",),
     "slash-review": ("slash",),
-    "ultracode": ("ultracode",),
+    "deep-review": ("deep",),
 }
 # Routes that are host-native review commands: they always resolve (no capability
 # to install) but run on the main's own family, so cross-family mode cannot dispatch
@@ -481,7 +504,7 @@ SAME_FAMILY_ROUTES = {"slash"}
 ROUTE_LABELS = {
     "native": "native same-model multi-perspective review",
     "slash": "host-native slash-command review",
-    "ultracode": "Codex-backed deep exec review",
+    "deep": "deep review by the review-request guide",
 }
 # review_family selects whether review runs on the opposite model family (cross,
 # the default) or the same family as the main (same, today's projection).
@@ -530,7 +553,7 @@ LEGACY_REVIEW_LOWERING = {
     "none": (False, ()),
     "native-panel": (True, ()),
     "slash-review": (True, ("host-review",)),
-    "ultracode": (True, ("codex-exec",)),
+    "deep-review": (True, ("codex-exec", "claude-headless")),
 }
 
 
@@ -893,15 +916,15 @@ def read_review_arms(preset: dict[str, Any]) -> dict[str, Any]:
 def read_review(
     preset: dict[str, Any], preset_name: str, config: dict[str, Any], host: str | None = None
 ) -> ReviewPlan:
-    """The single reader for both schemas. Legacy names are a quarantined
-    compatibility path — they are not method ids and do not compose, so carrying
-    both schemas on one preset is a configuration error rather than a merge."""
+    """The single reader for both schemas. A named setup is a whole route chosen by
+    name — it is not a method id and does not compose, so carrying both schemas on one
+    preset is a configuration error rather than a merge."""
     legacy_keys = [key for key in ("review_setup", "review_family") if key in preset]
     if "review" in preset:
         if legacy_keys:
             raise LaunchError(
                 f"presets.{preset_name}: {' and '.join(legacy_keys)} cannot be combined with "
-                "[review]; the legacy names are a compatibility reader, not composable methods"
+                "[review]; a preset names a review setup or carries a [review] block, one of the two"
             )
         return parse_review_block(preset["review"], config, preset_name, host)
     setup = preset.get("review_setup", "none")
@@ -944,10 +967,17 @@ def review_is_requested(review: ReviewPlan) -> bool:
 # configured away.
 REVIEW_ADAPTERS = {
     "exec-stdio-v1": "fresh read-only subprocess, self-contained packet on stdin",
+    "exec-workdir-v1": "fresh subprocess in a folder of its own, self-contained packet on stdin",
     "mcp-stdio-v1": "stdio MCP server call in a fresh session",
     "host-workflow-v1": "headless host workflow command in a fresh process",
     "http-json-v1": "stateless HTTP JSON call",
 }
+# The one adapter whose command core derives instead of reading it from the capability:
+# the reviewer is the host's own CLI, started by this launcher's runner in a folder of its
+# own. The runner owns the command line, so the limits a reviewer runs under are code, and
+# the main types one short line.
+REVIEWER_ADAPTER = "exec-workdir-v1"
+RUN_REVIEWER_FLAG = "--run-reviewer"
 # The panel needs no capability: it is the always-present base, so its mechanism is a
 # fresh host subprocess (or the shipped codex-helm fan-out) rather than a tool.
 PANEL_METHOD = "panel"
@@ -1402,6 +1432,14 @@ def parse_capability_offers(name: str, raw: Any) -> tuple:
                 f"{context}.adapter {adapter!r} is not a core adapter: "
                 f"{', '.join(sorted(REVIEW_ADAPTERS))}"
             )
+        if adapter == REVIEWER_ADAPTER and raw.get("command") != HOST_BACKEND_COMMAND:
+            # The runner knows how to start a HOST CLI and nothing else, so this adapter
+            # over any other command would describe a start that cannot happen.
+            raise LaunchError(
+                f"{context}.adapter {adapter!r} starts the host's own CLI through this "
+                f"launcher's runner, so capabilities.{name}.command must be "
+                f"{HOST_BACKEND_COMMAND!r}"
+            )
         hosts = offer.get("hosts", [])
         if not isinstance(hosts, list) or not hosts or not all(
             isinstance(host, str) and host for host in hosts
@@ -1470,6 +1508,198 @@ def host_dispatch_command(host: str, config: dict[str, Any]) -> str | None:
         return resolve_command(backend.get("command", ""))
     except LaunchError:
         return None
+
+
+# Every tool a reviewer on a Claude seat has: three that read files, the shell, and two
+# that read the public web. A list of what exists, so a tool that edits files or starts
+# an agent is absent whatever the CLI adds next. A reviewer is one reader.
+REVIEWER_TOOLS = ("Read", "Glob", "Grep", "Bash", "WebSearch", "WebFetch")
+# The ones it uses without a grant, since a non-interactive session has nobody to give
+# one: the file readers wherever the material lives (its folder starts empty, so the
+# material is always outside it) and the web readers. The shell is granted by its sandbox.
+REVIEWER_GRANTED_TOOLS = ("Read", "Glob", "Grep", "WebSearch", "WebFetch")
+# The settings every Claude reviewer starts with. The hooks a user and their plugins
+# register serve the session a person sits in — a completion notice, a session collector,
+# a terminal's status feed — so a reviewer runs none of them, as a Codex reviewer runs
+# none once the user's config.toml stays unread.
+CLAUDE_REVIEWER_SETTINGS = {"disableAllHooks": True}
+# The Claude shell sandbox, added wherever Claude Code has one: every command runs
+# sandboxed, and a session whose sandbox cannot start is refused instead of running its
+# shell unconfined.
+CLAUDE_REVIEWER_SANDBOX = {
+    "enabled": True,
+    "autoAllowBashIfSandboxed": True,
+    "allowUnsandboxedCommands": False,
+    "failIfUnavailable": True,
+}
+
+
+# The profile this process read. A rendered runner command names it, so a reviewer starts
+# from the CLI of the profile that described it, whatever the environment of the session
+# names by then.
+PINNED_CONFIG: pathlib.Path | None = None
+
+
+def shell_words(parts: list[str]) -> str:
+    """`parts` as one command line. A POSIX shell reads it back as the same words. On
+    native Windows the words follow the C runtime's argument rules, which is what a
+    process started with them parses; a shell there reads some paths another way
+    (FINDINGS F-53)."""
+    return subprocess.list2cmdline(parts) if os.name == "nt" else shlex.join(parts)
+
+
+def reviewer_runner_command(host: str, model: str, effort: str) -> str:
+    """What the main types to start one reviewer on `host` at `model` and `effort`: this
+    launcher, named by the interpreter and the file that rendered the contract, so the
+    runner a session calls is the code that described it, reading the profile that process
+    read (PINNED_CONFIG). Every word goes through `shell_words`, so a path or a model
+    identifier with a space in it stays one argument."""
+    parts = [sys.executable, str(pathlib.Path(__file__).resolve())]
+    if PINNED_CONFIG is not None:
+        parts += ["--config", str(PINNED_CONFIG)]
+    return shell_words([*parts, RUN_REVIEWER_FLAG, host, model, effort])
+
+
+def reviewer_argv(host: str, executable: str, model: str, effort: str, folder: str) -> list[str]:
+    """The whole command line of one reviewer on `host`, working in `folder`.
+
+    Both hosts give a reviewer the same reach: files readable anywhere, writes inside its
+    folder, a sandboxed shell, a tool that reads the public web, and no session hooks.
+    Codex: the workspace-write sandbox rooted at the folder, no subagent tools, no
+    connected apps, no session file, and no user config.toml, which would add its tool
+    servers and session hooks to every reviewer; the CLI's own web tool stays. The
+    approvals reviewer is named because the CLI's default has an automatic reviewer grant
+    a request to run a command outside the sandbox; with a person named, `codex exec` —
+    which has nobody to ask — refuses the request, so a refused write stays refused.
+    Claude: the permission mode named here, so the user's default mode decides nothing,
+    REVIEWER_TOOLS and nothing else, no configured tool servers, no session file,
+    CLAUDE_REVIEWER_SETTINGS, and the shell sandboxed wherever Claude Code has a sandbox —
+    on native Windows it has none, and there the tool list stands alone."""
+    if host == "codex":
+        return [
+            executable, "exec", "-s", "workspace-write", "-C", folder,
+            "--skip-git-repo-check", "--no-subagents", "--ignore-user-config",
+            "--disable", "apps", "--ephemeral", "--approvals-reviewer", "user",
+            "-m", model, "--effort", effort,
+        ]
+    if host == "claude":
+        argv = [
+            executable, "-p", "--model", model, "--effort", effort,
+            "--permission-mode", "default",
+            "--tools", *REVIEWER_TOOLS,
+            "--allowed-tools", *REVIEWER_GRANTED_TOOLS,
+            "--strict-mcp-config", "--no-session-persistence",
+        ]
+        settings = dict(CLAUDE_REVIEWER_SETTINGS)
+        if os.name != "nt":
+            settings["sandbox"] = CLAUDE_REVIEWER_SANDBOX
+        return argv + ["--settings", json.dumps(settings, separators=(",", ":"))]
+    raise LaunchError(
+        f"no reviewer runs on host {host!r}; known hosts: {', '.join(LAUNCH_HOSTS)}"
+    )
+
+
+def run_reviewer_command(host: str, model: str, effort: str, config_path: pathlib.Path) -> int:
+    """Run one reviewer to completion: packet on stdin, report on stdout, the CLI's exit
+    status returned.
+
+    The runner makes the reviewer's folder, starts the host's CLI inside it, and removes
+    the folder when the CLI exits or a signal it handles (SIGTERM, SIGHUP) stops the
+    runner, so the report reaches the caller through stdout. A folder it cannot remove,
+    such as one holding a directory the reviewer made read-only, stays, and one line on
+    stderr names it. A stop that gives the process no turn, such as SIGKILL or the
+    process termination of native Windows, leaves the folder and the CLI as they were."""
+    if host not in LAUNCH_HOSTS:
+        raise LaunchError(
+            f"no reviewer runs on host {host!r}; known hosts: {', '.join(LAUNCH_HOSTS)}"
+        )
+    config = load_config(config_path)
+    executable = resolve_command(config.get("backends", {}).get(host, {}).get("command", ""))
+    if host == "claude" and os.name == "nt":
+        print(
+            "agent-launch: Claude Code has no shell sandbox on native Windows; this "
+            "reviewer runs under its tool list alone",
+            file=sys.stderr,
+        )
+
+    def stop(signum: int, _frame: Any) -> NoReturn:
+        raise SystemExit(128 + signum)
+
+    restore = {}
+    for name in ("SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)
+        if number is not None:
+            try:
+                restore[number] = signal.signal(number, stop)
+            except ValueError:
+                # Not the main thread: the caller owns signals, and `finally` still runs
+                # on every exit this function can see.
+                pass
+    folder = tempfile.mkdtemp(prefix="reviewer-")
+    process = None
+    try:
+        process = subprocess.Popen(
+            reviewer_argv(host, executable, model, effort, folder), cwd=folder
+        )
+        return process.wait()
+    finally:
+        if process is not None and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        shutil.rmtree(folder, ignore_errors=True)
+        if os.path.lexists(folder):
+            print(
+                f"agent-launch: the reviewer's folder could not be removed: {folder}",
+                file=sys.stderr,
+            )
+        for number, handler in restore.items():
+            signal.signal(number, handler)
+
+
+PRINT_DEEP_REVIEW_FLAG = "--print-deep-review"
+
+
+def print_deep_review_command(host: str, config_path: pathlib.Path) -> int:
+    """Print the deep review procedure for a session on `host`, with the reviewer command
+    this installation resolves. It is what the deep-review skill reads. It reads the
+    profile's tiers for the host and asks for the other family, so it equals what a
+    launch carries after the sentence that says when where the launch does the same, as
+    the shipped deep presets do; a launch that asks for the same family, or binds other
+    tiers, carries its own procedure."""
+    if host not in LAUNCH_HOSTS:
+        raise LaunchError(
+            f"no session runs on host {host!r}; known hosts: {', '.join(LAUNCH_HOSTS)}"
+        )
+    config = load_config(config_path)
+    tiers = config.get("hosts", {}).get(host, {}).get("tiers")
+    if not isinstance(tiers, dict):
+        raise LaunchError(f"host {host!r} is not configured in this profile")
+    validate_host_tiers(host, tiers)
+    family, review_tiers, _ = effective_review_family(config, host, "cross")
+    plan = {
+        "host": host, "review_host": REVIEW_HOST[host], "review_family": family,
+        "review_family_requested": "cross",
+        "tiers": tiers, "review_tiers": review_tiers,
+        "backends": config.get("backends", {}),
+    }
+    if deep_review_command(plan) is None:
+        raise LaunchError(
+            f"this profile starts no deep reviewer for a session on {host}: neither host's "
+            f"CLI resolves ({', '.join(LAUNCH_HOSTS)})"
+        )
+    procedure = deep_review_procedure(plan)
+    cause = deep_review_cause(plan)
+    if cause:
+        procedure = (
+            f"{cause[0].upper()}{cause[1:]}, so the reviewers run on the family of this "
+            f"session. {procedure}"
+        )
+    print(procedure)
+    return 0
 
 
 HOST_BACKEND_COMMAND = "${backend}"
@@ -1601,7 +1831,17 @@ def render_review_method(
             "instruction and ReviewPlan/v1 seat require an explicit effort"
         )
     slots = {
-        "command": mechanism.command or "",
+        # A runner-started reviewer is reached through this launcher, so what the main
+        # types is the whole start: the runner on the binding's host with its model and
+        # effort. `mechanism.command` stays the host CLI: that is what has to resolve for
+        # the seat to exist. Any other adapter's command is written as the mechanism
+        # holds it — a registered capability's as its profile spells it — and the
+        # template that names it owns its quoting (FINDINGS F-60).
+        "command": (
+            reviewer_runner_command(binding.host, binding.model, binding.effort)
+            if mechanism.adapter == REVIEWER_ADAPTER
+            else mechanism.command or ""
+        ),
         "model": binding.model,
         "effort": binding.effort,
         "provider": binding.provider,
@@ -4323,14 +4563,29 @@ def understand_initial_prompt(prompt_path: str) -> str:
             "Do not fabricate user answers or continue before the user replies.")
 
 
-def default_config_path() -> pathlib.Path:
-    explicit = os.environ.get("AGENT_LAUNCH_CONFIG")
-    if explicit:
-        return pathlib.Path(explicit).expanduser()
+def installed_config_path() -> pathlib.Path:
+    """The profile an installation reads with nothing named: the installed one, else the
+    one this package carries."""
     installed = pathlib.Path.home() / ".config/agent-launch/profiles.toml"
     if installed.is_file():
         return installed
     return pathlib.Path(__file__).resolve().parent.parent / "launch/agent-launch.toml"
+
+
+def default_config_path() -> pathlib.Path:
+    explicit = os.environ.get("AGENT_LAUNCH_CONFIG")
+    if explicit:
+        return pathlib.Path(explicit).expanduser()
+    return installed_config_path()
+
+
+def pin_config(config_path: pathlib.Path) -> None:
+    """Set PINNED_CONFIG for this run: the profile read, made absolute and otherwise left
+    as it was named, so the file a reviewer opens and the local files beside it are the
+    ones this run read. A `..` stays as written: behind a linked folder it leads somewhere
+    else than the path with the pair removed."""
+    global PINNED_CONFIG
+    PINNED_CONFIG = config_path.expanduser().absolute()
 
 
 def user_presets_path(config_path: pathlib.Path) -> pathlib.Path:
@@ -4653,53 +4908,133 @@ def cross_helm_command(plan: dict[str, Any]) -> str | None:
     return review_wrapper_command("codex", "codex-helm")
 
 
-def cross_ultracode_command(plan: dict[str, Any]) -> str | None:
-    """The cross-family deep reviewer command, or None. For a claude main it is
-    the Codex CLI itself (codex-exec, non-interactive exec mode); for a codex
-    main it is the claude backend (Claude Code /workflows ultracode)."""
-    if plan["review_host"] == "codex":
-        # Through capability_command, because the shipped codex-exec command is
-        # `${backend}` — rereading the raw value would resolve the literal token.
-        value = capability_command(
-            plan.get("capabilities", {}).get(LEGACY_ULTRACODE_CAPABILITY, {}), plan, "codex"
-        )
-    else:
-        value = plan["review_backend"]
+def deep_seat_command(plan: dict[str, Any], seat: str) -> str | None:
+    """The resolved CLI that starts one deep reviewer on `seat`, or None when it does not
+    resolve on this machine: the backend of that host, which is what the runner starts."""
     try:
-        return resolve_command(value)
+        return resolve_command(plan.get("backends", {}).get(seat, {}).get("command", ""))
     except LaunchError:
         return None
 
 
-def route_availability(plan: dict[str, Any]) -> dict[str, bool]:
-    """Which review routes can run right now. In same-family mode native gates on
-    delegation and ultracode on a resolvable capability. In cross-family mode
-    native/ultracode gate on the opposite-family dispatcher resolving."""
-    capabilities = plan.get("capabilities", {})
+def deep_review_seat(plan: dict[str, Any]) -> str:
+    """The host the deep route's reviewers run on: the review host when review runs
+    cross-family and that host's CLI resolves here, the launch host otherwise. A CLI that
+    is missing at launch is a cause that stays, so the reviewers start where the
+    procedure sends such a cause: the family of this session."""
     if plan.get("review_family", "cross") == "same":
-        available = {"native": bool(plan["delegation"]), "slash": True}
-        for route, capability_id in LEGACY_ROUTE_CAPABILITY.items():
-            if plan["host"] == "claude":
-                # Same-family review lands on the launch host, and on a Claude seat the
-                # deep mechanism is the host's own workflow (/code-review ultra) — user-
-                # triggered, nothing to install or resolve, so it is available the way
-                # the slash route is. Gating it on the Codex CLI hardwired the review
-                # host to Codex against the setup's own description (round 18, #4).
-                available[route] = True
-                continue
-            # Through capability_commands, because the shipped codex-exec command is
-            # `${backend}`: the raw value is a token, not something PATH can answer.
-            available[route] = any(
-                _resolves(command)
-                for command in capability_commands(capabilities.get(capability_id, {}), plan)
-            )
-        return available
+        return plan["host"]
+    review_host = plan["review_host"]
+    return review_host if deep_seat_command(plan, review_host) else plan["host"]
+
+
+def deep_review_command(plan: dict[str, Any]) -> str | None:
+    """The resolved CLI of the route's seat, or None when no seat resolves."""
+    return deep_seat_command(plan, deep_review_seat(plan))
+
+
+def deep_reviewer_model(host: str, tiers: dict[str, Any]) -> str:
+    """The frontier model a deep reviewer on `host` runs on. A model that does not accept
+    DEEP_REVIEW_EFFORT is refused here, for the seat and for the backup alike, before a
+    procedure names a start its CLI rejects."""
+    model = tiers.get("frontier", {}).get("model", "<frontier-tier model>")
+    if "frontier" in tiers and (
+        not model_requires_effort(host, model)
+        or model_rejects_effort(host, model, DEEP_REVIEW_EFFORT)
+    ):
+        raise LaunchError(
+            f"deep review starts every reviewer at {DEEP_REVIEW_EFFORT} effort, which "
+            f"{model} on {host} does not accept; bind the {host} frontier tier to a model "
+            f"that accepts it"
+        )
+    return model
+
+
+def deep_reviewer_clause(plan: dict[str, Any]) -> str:
+    """DEEP_REVIEW_PROCEDURE for the route's seat: this launcher's runner for that host,
+    the seat's frontier model and DEEP_REVIEW_EFFORT. One shape on either host, in either
+    family and with delegation on or off, so the reviewers are the same wherever they
+    run. Where the seat is the other family, the session's own host and frontier model
+    follow, because they are what the backup command is built from."""
+    seat = deep_review_seat(plan)
+    model = deep_reviewer_model(
+        seat, plan["tiers"] if seat == plan["host"] else plan["review_tiers"]
+    )
+    clause = DEEP_REVIEW_PROCEDURE.format(
+        command=reviewer_runner_command(seat, model, DEEP_REVIEW_EFFORT), model=model,
+        effort=DEEP_REVIEW_EFFORT, host=seat, severities=", ".join(SEVERITY_LADDER),
+    ) + "."
+    if seat != plan["host"]:
+        own = deep_reviewer_model(plan["host"], plan["tiers"])
+        clause += f" This session runs on {plan['host']}; its frontier model is {own}."
+    return clause
+
+
+def deep_review_procedure(plan: dict[str, Any]) -> str:
+    """The deep review procedure as a session reads it: the opening and the procedure for
+    the seat. It is what `--print-deep-review` prints, for a session that runs it because
+    the user asked."""
+    return f"{DEEP_REVIEW_LEAD} {deep_reviewer_clause(plan)}"
+
+
+def deep_review_route(plan: dict[str, Any]) -> str:
+    """The deep setup's review section of a contract: when the session runs the route,
+    then the procedure. A session launched under the setup is told when; a session that
+    reads the printed procedure is not, so its own setup keeps deciding its review gates."""
+    return f"{REVIEW_SETUPS['deep-review']['contract']} {deep_review_procedure(plan)}"
+
+
+def deep_review_cause(plan: dict[str, Any]) -> str | None:
+    """Why the deep reviewers run on the session's own family where the other one was
+    asked for, or None where they run as asked. The setup menu, the printed procedure and
+    the contract's family line for a missing CLI read it. The family line for a host that
+    is not configured and the launch summary word the same two causes themselves; a gate
+    reads all four surfaces for both."""
+    review_host = plan["review_host"]
+    family = plan.get("review_family", "cross")
+    if plan.get("review_family_requested", family) == "same":
+        return None
+    if family == "same":
+        return f"the {review_host} host is not configured on this machine"
+    if deep_review_seat(plan) != review_host:
+        return f"the {review_host} reviewer is unavailable on this machine"
+    return None
+
+
+def setup_contract(plan: dict[str, Any], setup: str) -> str:
+    """A named setup's contract sentence for the launch host, with `{command}` filled by
+    that host's CLI: the resolved path where it resolves, the configured value otherwise."""
+    contract = REVIEW_SETUPS[setup]["contract"]
+    if isinstance(contract, dict):
+        contract = contract[plan["host"]]
+    if "{command}" in contract:
+        configured = plan.get("backends", {}).get(plan["host"], {}).get("command", "")
+        try:
+            command = resolve_command(configured)
+        except LaunchError:
+            command = configured
+        contract = contract.format(command=shell_words([command]))
+    return contract
+
+
+def legacy_route_capability(plan: dict[str, Any], route: str) -> str | None:
+    """The capability a legacy route gates on, or None when the route needs no tool."""
+    return LEGACY_DEEP_CAPABILITY[deep_review_seat(plan)] if route == "deep" else None
+
+
+def route_availability(plan: dict[str, Any]) -> dict[str, bool]:
+    """Which review routes can run right now. Native gates on delegation same-family
+    and on the opposite-family dispatcher cross-family; deep gates, in either family, on
+    the CLI of the seat its reviewers run on."""
+    deep = deep_review_command(plan) is not None
+    if plan.get("review_family", "cross") == "same":
+        return {"native": bool(plan["delegation"]), "slash": True, "deep": deep}
     return {
         "native": cross_native_command(plan) is not None,
         # The host's own review command exists, but only for its own family; the
         # cross branch of effective_review routes it to the PROPOSED floor.
         "slash": True,
-        "ultracode": cross_ultracode_command(plan) is not None,
+        "deep": deep,
     }
 
 
@@ -4709,7 +5044,7 @@ def install_hint(plan: dict[str, Any], routes: list[str]) -> str:
     capabilities = plan.get("capabilities", {})
     hints = []
     for route in routes:
-        hint = capabilities.get(LEGACY_ROUTE_CAPABILITY.get(route, route), {}).get("install")
+        hint = capabilities.get(legacy_route_capability(plan, route) or route, {}).get("install")
         if hint and hint not in hints:
             hints.append(hint)
     return f"; install: {' && '.join(hints)}" if hints else ""
@@ -5620,8 +5955,8 @@ def resolve_review_for_plan(
             # plan the toggle is accepted and then does nothing — a false success the
             # operator reads as discipline in force (criterion round, #0).
             raise LaunchError(
-                f"{context} declares criterion = true, but its review uses the legacy "
-                f"schema; the discipline clause renders only through composable review "
+                f"{context} declares criterion = true, but its review names a review "
+                f"setup; the discipline clause renders only through composable review "
                 f"rows, so the toggle would be silently inert — author a composable "
                 f"[review] block or drop the toggle"
             )
@@ -7852,6 +8187,70 @@ def save_preset(
         raise LaunchError(f"cannot save preset to {target}: {exc}") from exc
 
 
+def setup_launch_outcome(
+    plan: dict[str, Any], setup: str
+) -> tuple[str | None, list[str], str | None]:
+    """What a launch of `plan` under `setup` does: the message it stops with (None where
+    it starts), the routes that run and the same-family floor. Read where the launch
+    itself decides: `effective_review`, and for a deep route the rendering of its
+    procedure, which refuses a reviewer or backup model that takes no
+    DEEP_REVIEW_EFFORT."""
+    candidate = {**plan, "review_setup": setup}
+    try:
+        effective, _, floor = effective_review(candidate)
+        if "deep" in effective:
+            deep_review_route(candidate)
+    except LaunchError as exc:
+        return str(exc), [], None
+    return None, effective, floor
+
+
+def review_setup_options(plan: dict[str, Any]) -> list[MenuOption]:
+    """The Review setup menu of `plan`: each named setup with what it is for, where it
+    would run on this machine and what is unavailable now. Where a deep route runs comes
+    from `deep_review_cause`; whether a route reaches the other family comes from
+    `route_availability`; whether a launch under the setup starts, and what runs in place
+    of an unavailable route, comes from `setup_launch_outcome`. The launch reads all
+    three, so an entry promises what selecting it does."""
+    available_routes = route_availability(plan)
+    cross = plan.get("review_family", "cross") == "cross"
+    deep_cause = deep_review_cause(plan)
+    review_options = []
+    for name, spec in REVIEW_SETUPS.items():
+        description = review_description(plan["host"], name)
+        routes = REVIEW_ROUTES[name]
+        refusal, effective, floor = setup_launch_outcome(plan, name)
+        # A route of the session's own CLI runs there under either family, so only a
+        # route that can be sent to the other family counts here.
+        sendable = [route for route in routes if route not in SAME_FAMILY_ROUTES]
+        if refusal:
+            description = f"Stops at launch: {refusal}. {description}"
+        elif "deep" in routes and available_routes["deep"] and deep_cause:
+            description = f"Runs on this session's family: {deep_cause}. {description}"
+        elif cross and any(available_routes[route] for route in sendable):
+            description = f"Runs cross-family on {plan['review_host']} models. {description}"
+        missing = [
+            route
+            for route in (sendable if cross else routes)
+            if (cross or legacy_route_capability(plan, route)) and not available_routes[route]
+        ]
+        if missing:
+            if refusal:
+                fallback = ""
+            elif floor == "native":
+                fallback = "; degrades to same-family native (PROPOSED)"
+            elif "native" in effective:
+                fallback = "; degrades to native"
+            else:
+                fallback = "; nothing runs in its place"
+            description = (
+                f"{description} ({', '.join(missing)} unavailable now{fallback}"
+                f"{install_hint(plan, missing)})"
+            )
+        review_options.append(MenuOption(name, spec["label"], description))
+    return review_options
+
+
 def customize(
     plan: dict[str, Any],
     config: dict[str, Any],
@@ -7876,25 +8275,6 @@ def customize(
             )
             for tier in TIER_ORDER
         ]
-    available_routes = route_availability(plan)
-    cross = plan.get("review_family", "cross") == "cross"
-    review_options = []
-    for name, spec in REVIEW_SETUPS.items():
-        description = review_description(plan["host"], name)
-        if cross and name != "none":
-            description = f"Runs cross-family on {plan['review_host']} models. {description}"
-        missing = [
-            route
-            for route in REVIEW_ROUTES[name]
-            if route in LEGACY_ROUTE_CAPABILITY and not available_routes[route]
-        ]
-        if missing:
-            note = "degrades to same-family native (PROPOSED)" if cross else "degrades to native"
-            description = (
-                f"{description} ({', '.join(missing)} unavailable now; {note}"
-                f"{install_hint(plan, missing)})"
-            )
-        review_options.append(MenuOption(name, spec["label"], description))
     if plan["host"] == "codex":
         policies = [
             MenuOption(
@@ -8063,6 +8443,9 @@ def customize(
                         raise LaunchError(sweep_review_reason)
                     review_editor(plan, config, ui, config_path)
                 else:
+                    # Built when the menu is shown: an entry says what a launch of the
+                    # plan as it stands does, and the plan changes inside this menu.
+                    review_options = review_setup_options(plan)
                     available_review_options = review_options
                     composer_option = MenuOption(
                         AUTHOR_COMPOSABLE,
@@ -9783,39 +10166,21 @@ def _same_review_route(plan: dict[str, Any], effective: list[str], dropped: list
         kept = ", ".join(ROUTE_LABELS[route] for route in effective) or "no additional review route"
         route = f"{', '.join(dropped)} unavailable at launch; degraded to {kept}."
     else:
-        route = REVIEW_SETUPS[requested]["contract"]
-        if isinstance(route, dict):
-            route = route[plan["host"]]
-    if "ultracode" in effective and plan["host"] == "codex":
-        # Through capability_commands: the shipped codex-exec command is `${backend}`,
-        # and route_availability has already proven one of these resolves. Codex only:
-        # on a Claude seat the deep route is the host's own workflow, and naming a
-        # Codex executable beside it described a dispatch that does not happen.
-        executable = next(
-            resolve_command(command)
-            for command in capability_commands(
-                plan["capabilities"].get(LEGACY_ULTRACODE_CAPABILITY, {}), plan
-            )
-            if _resolves(command)
-        )
-        route = f"{route} Deep-exec executable: {executable}."
-    if "ultracode" in REVIEW_ROUTES[requested]:
-        # A child fallback exists only where children are projected: with delegation off
-        # the tiers clause says no child binding is projected, and this sentence promised
-        # one anyway (round 19, #5).
-        route = (
-            f"{route} If the deep route is unavailable or unauthenticated at use time, "
-            + ("fall back to native same-model subagent review."
-               if plan["delegation"] else
-               "report that rather than substituting a route: delegation is off, so no "
-               "child fallback is available.")
-        )
+        route = setup_contract(plan, requested)
+    if "deep" in effective:
+        # route_availability has already proven this resolves; the same call names it.
+        # The procedure states what happens to a reviewer that fails at use time.
+        route = deep_review_route(plan)
     return route
 
 
 def _cross_review_route(
     plan: dict[str, Any], effective: list[str], dropped: list[str], floor: str | None
 ) -> str:
+    if "deep" in effective:
+        # The deep route states its own seat, its backup and what a failed reviewer
+        # leads to, so it is the whole review section on either seat.
+        return deep_review_route(plan)
     review_host = plan["review_host"]
     main_family = LEGACY_HOST_FAMILY[plan["host"]][0]
     review_family = LEGACY_HOST_FAMILY[review_host][0]
@@ -9846,9 +10211,10 @@ def _cross_review_route(
             "cross-family in this session."
         ]
     if "native" in effective:
-        native = cross_native_command(plan)
+        native = shell_words([cross_native_command(plan)])
         if review_host == "codex":
             helm = cross_helm_command(plan)
+            helm = shell_words([helm]) if helm else None
             fanout = f" (or {helm} --mode review for review fan-out)" if helm else ""
             parts.append(
                 f"native: dispatch {native} --profile hermetic --model <review tier> "
@@ -9861,26 +10227,6 @@ def _cross_review_route(
                 "--permission-mode plan --append-system-prompt <read-only reviewer role>, "
                 "self-contained packet, bounded report."
             )
-    if "ultracode" in effective:
-        ultracode = cross_ultracode_command(plan)
-        if review_host == "codex":
-            # `ultra` is the mechanism, not a seat binding: the whole point of this
-            # route is the deepest single pass, so the effort is stated as a literal
-            # the way the claude arm states its keyword. The model stays the review
-            # host's own frontier tier — the seat table remains the model authority.
-            deep_model = plan["review_tiers"].get("frontier", {}).get("model", "<frontier model>")
-            parts.append(
-                f'deep exec: run {ultracode} exec -s read-only -m {deep_model} '
-                f'-c model_reasoning_effort="ultra" with a self-contained review packet '
-                f"on stdin for {review_family} deep review (append -c "
-                f'service_tier="fast" only when a faster, shallower pass is explicitly wanted).'
-            )
-        else:
-            parts.append(
-                f"ultracode: run {ultracode} --effort ultracode -p <self-contained review packet> "
-                f"(Claude Code /workflows ultracode mode, headless) for {review_family} "
-                "workflow-orchestration review."
-            )
     if dropped:
         parts.append(f"Unavailable cross-family route(s) at launch: {', '.join(dropped)}.")
     if floor == "native":
@@ -9889,13 +10235,10 @@ def _cross_review_route(
             "subagent review labeled PROPOSED (family collapse)."
         )
     elif floor:
-        setup_contract = REVIEW_SETUPS[plan["review_setup"]]["contract"]
-        if isinstance(setup_contract, dict):
-            setup_contract = setup_contract[plan["host"]]
         parts.append(
             f"This review route runs on this main's own family, so it cannot be "
             f"dispatched cross-family; its verdicts are PROPOSED (family collapse). "
-            f"{setup_contract}"
+            f"{setup_contract(plan, plan['review_setup'])}"
         )
     if effective:
         parts.append(
@@ -10004,6 +10347,13 @@ def run_contract(
             family_line += (
                 f" (configured {requested_family}; the {plan['review_host']} host is not "
                 f"configured on this machine, so review runs same-family)"
+            )
+        elif "deep" in effective and deep_review_cause(plan):
+            # The reviewers of this launch run on the session's family, so the line that
+            # states the family says so, with the cause.
+            family_line = (
+                f"Review family=same (configured {family}; {deep_review_cause(plan)}, so "
+                f"review runs same-family)"
             )
         review_section = f"{family_line}. Review setup={requested}: {route} "
     # The MCP registrations, from THE projection `project_args` writes rather than from a
@@ -10660,6 +11010,16 @@ def print_summary(
             # from this plan correctly says does not exist (round 21, #8).
             if no_review_route(plan, effective):
                 pass
+            elif (
+                family == "cross" and "deep" in effective
+                and deep_review_seat(plan) != plan["review_host"]
+            ):
+                # The same disclosure the contract opens with: the other family's reviewer
+                # does not resolve on this machine, so the reviewers run on this one.
+                review_display += (
+                    f" · {plan['review_host']} reviewer unavailable → reviewers on "
+                    f"{plan['host']} via deep"
+                )
             elif family == "cross":
                 review_display += f" · cross-family review on {plan['review_host']}"
                 if effective:
@@ -10673,6 +11033,10 @@ def print_summary(
                     f" → effective {'+'.join(effective) or 'none'} "
                     f"({','.join(dropped)} unavailable{install_hint(plan, dropped)})"
                 )
+            elif "deep" in effective and plan.get("review_family_requested", family) == family:
+                # A deep setup under a preset that chose same-family: its reviewers are
+                # the session's own family, which the setup's name alone does not say.
+                review_display += f" · same-family reviewers on {plan['host']} via deep"
         print(
             f"  Review setup   {review_display} · "
             "configured/requested · completed: not enforced",
@@ -10915,6 +11279,17 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
              f"when registered, {SCHEMA_FLAG_ABSENT_EXIT} when the binary runs and does "
              f"not register it",
     )
+    parser.add_argument(
+        RUN_REVIEWER_FLAG, nargs=3, metavar=("SEAT_HOST", "MODEL", "EFFORT"),
+        help="run one reviewer as SEAT_HOST's own CLI in a new empty folder that is "
+             "removed when it exits: packet on stdin, report on stdout, the CLI's exit "
+             "status returned",
+    )
+    parser.add_argument(
+        PRINT_DEEP_REVIEW_FLAG, metavar="SESSION_HOST",
+        help="print the deep review procedure for a session on SESSION_HOST, with the "
+             "reviewer command this installation resolves",
+    )
     # REMAINDER and not "+": the adapter's own command line carries flags, and "+" stops
     # at the first token starting with a dash — which handed `--model` to the host
     # positional and rejected the run before the adapter was ever dispatched.
@@ -10928,10 +11303,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("host", nargs="?", choices=LAUNCH_HOSTS)
     parser.add_argument("forward", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
+    pin_config(args.config)
     hostless = (
         args.verify_receipts or args.emit_receipt or args.fold_receipts
         or args.check_adapter or args.compile_criterion or args.check_findings
-        or args.check_schema_flag or args.instructions
+        or args.check_schema_flag or args.run_reviewer or args.instructions
+        or args.print_deep_review
     )
     if args.host is None and not hostless:
         parser.error("the following arguments are required: host")
@@ -11195,6 +11572,10 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         return check_schema_flag_command(
             args.check_schema_flag, args.config.expanduser()
         )
+    if args.run_reviewer:
+        return run_reviewer_command(*args.run_reviewer, config_path=args.config.expanduser())
+    if args.print_deep_review:
+        return print_deep_review_command(args.print_deep_review, args.config.expanduser())
     if args.check_adapter:
         if len(args.check_adapter) < 2:
             raise LaunchError("--check-adapter takes a seat and then the adapter command")

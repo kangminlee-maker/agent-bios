@@ -91,6 +91,17 @@ has.
   is rejected; a guide for a situation fewer than five promoted items share is premature; an instruction aimed at a
   consumer that reads only code is misaimed; a blocking gate on a criterion a person must judge is refused; a hook
   that blocks or judges is outside a hook's charter.
+- **Placement claims** (`placement`), read by code to hold the destination to its rules. Every field is present; write
+  `null` only where it does not apply to this proposal, since a null where a rule needs the value is refused.
+  - `consumer`: who the instruction is aimed at. `artifact_form`: `instruction` when the item instructs someone, else
+    what it is (code, a gate, a hook registration).
+  - `blocking`: whether the proposed gate or hook blocks. `criterion`: `semantic` when a person must judge it,
+    `decidable` when code can. `judges`: whether the proposed hook judges.
+  - `situation_promoted_items`: how many promoted items already share this situation. `situation_covered_by_guide`:
+    whether a guide already covers it. `names_situation_of_guide`: for a type C principle placed in a guide, whether it
+    names the situation of that guide. `owner_only`: for session-level injection, whether the item is the owner's alone.
+- **`harmful`**: true only when the evidence shows that following the unit did harm; a `reduce` of a unit that is
+  covered and followed needs it, and your reason says on what evidence.
 - **Reason fields, in Korean** (the person reads these): what happened, the proposal, the reason, the cost, whom it
   serves, and the falsifier - what would show this proposal to be wrong.
 - A **keep** or a **drop** carries its reason; a drop that accepts a miss says why the miss is acceptable. A `reduce`

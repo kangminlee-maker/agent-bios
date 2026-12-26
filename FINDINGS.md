@@ -454,3 +454,188 @@ Alternatives:
 - Read the active package's `package.json`. This also starts the daily registry lookup for every private
   installation, which is the owner's call.
 - Show the version only, and leave the lookup to an explicit `agent-bios update --check`.
+
+## F-51 — a session the launcher activates does not start on native Windows
+
+`wrappers/codex_protocol.py` `raise_on_termination` installs its handler for `signal.SIGTERM` and
+`signal.SIGHUP`, and Python on Windows has no `SIGHUP`. The launcher calls it, through
+`compose/instructions_session.py`, before every launch that has an instruction snapshot, a dry run included,
+and both Windows distributions enter the launcher with private instructions on (`compose/native_cli.py`). Read
+from the code, such a launch ends with `AttributeError` before the host starts; with the attribute removed on
+macOS both hosts' dry runs ended that way. Nothing was run on Windows. The Windows qualification
+(`packages/windows/smoke.py`, `script-smoke.py`) starts no configured launch, so it does not reach the line. The
+reviewer runner in `launch/agent-launch.py` looks the same two signals up by name and skips one that is
+missing. Found by the second review of the deep-review route
+(`design/review-process-learnings/2026-12-26T1241--9e13f0d--deep-review-one-procedure.md`), as are the entries
+below.
+
+Alternatives:
+
+- Install the handler for the signals the platform has, as the runner does. A terminal closed on Windows then
+  ends the launcher by the platform's default.
+- Add the Windows console events as well, so a closed terminal still ends a Codex server's process group there.
+- With either, add a configured `--dry-run` launch on each host to the Windows qualification, so the line is
+  reached before a release.
+
+## F-52 — the launch command line passes the native Windows limit
+
+The launcher hands a host its instruction snapshot on the command line: on Claude in each child definition
+(`--agents`) and again in the main prompt (`--append-system-prompt`), on Codex in `developer_instructions`. From
+a default private installation the dry-run argument list, written as Windows writes a command line, measured
+103,533 to 105,126 UTF-16 units on Claude and 28,617 to 30,120 on Codex for `balanced` and `deep-review`.
+`CreateProcessW` takes 32,767, and `cmd.exe`, which runs an npm `.cmd` shim, takes 8,191. Measured on macOS
+from the argument list; not run on Windows.
+
+Alternatives:
+
+- Give the host its instructions through a file where its CLI reads one, and keep the command line to paths.
+- Put the snapshot in the main prompt once and have each child definition point at it.
+
+## F-53 — commands a session is told to type are not in the syntax of a native Windows shell
+
+`shell_words` writes a command for a POSIX shell, and on Windows by the C runtime's argument rules
+(`subprocess.list2cmdline`). A process parses that text; the shells a session types into there read it another
+way. PowerShell takes a quoted first word as a string and needs the call operator before it, Git Bash drops the
+backslashes of a path that got no quotes, and Command Prompt splits at an `&` in a path that got none. The
+reviewer start, the Codex built-in review command and the tool paths of the other routes all go through that
+function. Derived from the code and the shells' documentation; not run on Windows.
+
+Alternatives:
+
+- Write each command for the shell the host's session uses there, chosen per host when the text is rendered.
+- Give the session a form no shell parses: the launcher writes the reviewer's arguments to a file at launch,
+  and the command is the launcher with that one path.
+- State native Windows as unsupported for the routes that hand a session a command, until one of these is
+  built.
+
+## F-54 — an extensionless npm shim is accepted as a backend path on native Windows
+
+`resolve_command` accepts a configured path that has a separator when the file exists and
+`os.access(path, os.X_OK)` holds, and on Windows that call does not say whether the file can be started. npm
+writes `codex`, `codex.cmd` and `codex.ps1` side by side, and the first is a shell script. A backend set to that
+path makes the seat available and is then handed to `Popen`, which cannot start it. A bare command name
+resolves through `PATHEXT` and is unaffected. Derived from the code; not run on Windows.
+
+Alternatives:
+
+- On Windows accept a path only with an extension in `PATHEXT`, and try those extensions for a path that has
+  none.
+- Decide availability by starting the CLI with `--version`, once per launch.
+
+## F-55 — a relative backend command is resolved against each reader's working directory
+
+`[backends.<host>].command` written as a relative path (`./bin/claude`) is resolved by the launch against its
+working directory, and by the reviewer runner, which reads the profile again, against the directory the
+session ran it from. A printed reviewer start run from two directories started the executable found at that
+path in each, exit 0 both times: the seat was called available for one file and the reviewer ran another. The
+main session's own backend has one reader, so the route with a second reader is where it shows.
+
+Alternatives:
+
+- Resolve a relative backend command against the folder of the profile that names it, for every reader.
+- Refuse a backend command that is a relative path with a separator when the profile is loaded.
+- Have the rendered start carry the executable the launch resolved, and the runner start that file.
+
+## F-56 — a reviewer runner stopped without a turn leaves its folder and its CLI
+
+The runner removes the reviewer's folder and stops the CLI from a handler for SIGTERM and SIGHUP and a
+`finally` block. A stop that gives the process no turn skips both: SIGKILL anywhere, and on Windows
+`TerminateProcess`, which `Popen.terminate` and a task manager use. The folder stays under the temp location
+and the CLI runs to its own end. Derived from the code for Windows. A folder the runner cannot remove, such
+as one holding a directory the reviewer made read-only, stays as well; the runner names it on stderr.
+
+Alternatives:
+
+- On Windows start the CLI in a job object that ends with the runner.
+- On every platform have a runner remove reviewer folders older than a day when it starts.
+
+## F-57 — a profile that configures one host fails when private instructions are on
+
+`launch/agent-launch.py` `main` sets `config["hosts"]["codex"]["agent_templates"]` whenever private
+instructions are enabled, before it knows which hosts the profile configures. A profile with no `[hosts.codex]`
+table ends there with `KeyError: 'codex'` on a Claude launch, a dry run included. A profile with no
+`[hosts.claude]` table launches on Codex. So with private instructions on, the deep route's handling of an
+other host that is not configured (reviewers on the session's family, with the cause shown) is reached from
+a profile that configures Codex alone and not from one that configures Claude alone.
+
+Alternatives:
+
+- Set the templates only where the profile has that host.
+- Refuse a profile without both hosts when it is loaded, with a diagnostic that names the missing table.
+
+## F-58 — the receipt chain's real mode picks the adapter by the launch host
+
+`gates/check-receipt-chain.py --real` asks `host_dispatch_command` for the host of the first covering launch,
+while the launcher picks a method's mechanism by the host of its binding (`review_mechanism`). For a
+cross-family row the two differ, so the real mode can call a chainable method unchainable or chain it through
+the other host's adapter. The gate runs the offline mode, which pins a stub to the plan's seat.
+
+Alternatives:
+
+- Take the host from the row's binding, as the launcher does.
+- Have the real mode read the mechanism the launcher resolved for the row and resolve none itself.
+
+## F-59 — a rule keeps naming a guide that is switched off
+
+A guide, the rule that names it and a skill are items a user selects one by one (`compose/domains.json`). The
+instructions compiler rewrites a guide's path to the private copy only for a guide that is selected
+(`compose/instructions_catalog.py` `_resource_rewrites`). With `guide-review-request` off and the rule that
+names it on, the session's instructions keep
+`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/guides/review-request.md`, a path outside the private store, which a
+private installation does not write. The `deep-review` skill and the named deep route send a session to the
+guide where its instructions name it, so that session is sent to that path. Where no file is there the read
+fails and the procedure is what the session has. Where a file is there, left by a global installation, the
+session reads it: the guide its user switched off, in whatever version that file holds. The same holds for
+every guide a rule names. Two reviewers reproduced it on an installation with `builder-base` selected and
+that guide switched off, one of them with a file placed at the kept path, which the session's path then
+read; read here from the compiler.
+
+Alternatives:
+
+- Switching a guide off switches off the rules that name it, or asks about them.
+- The compiler leaves out a rule's sentence that names a guide that is not selected.
+- A selection is refused while a selected rule names a guide that is off.
+
+## F-60 — a registered review method's tool path is written into the session's text as it stands
+
+`render_review_method` fills `{command}` of a method on an adapter other than the reviewer runner's with the
+mechanism's command as it stands: the resolved dispatcher for the panel, and for a registered capability the
+command as its profile spells it. The session types that text into a shell, so the shell reads the path:
+
+- The shipped panel template names the slot bare (`dispatch {command} as a fresh read-only process …`), and
+  a path with a space splits.
+- A `$NAME` in the path is expanded, bare or inside double quotes. With `tools$EDITION/proof` registered,
+  `EDITION` unset and a second program at `tools/proof`, the session's command ran the second program and
+  the method's row read OK. Inside single quotes the path stays literal.
+- A registered `~/tools/proof` is found when the method is resolved, where `~` is expanded, and runs bare;
+  inside either kind of quotes the shell leaves `~` as it is and the command ends with 127.
+
+A launcher that quoted the path would break the templates that quote it themselves, which is why the command
+is left as it stands, as on the base launcher. The three cases were typed into `/bin/sh` from the rows the
+launcher rendered.
+
+Alternatives:
+
+- The launcher quotes the path and refuses, by name, a template that quotes `{command}` itself.
+- A second slot carries the quoted form and the shipped templates move to it.
+- Templates own the quoting, and the shipped panel template quotes the slot.
+
+## F-61 — a cross-family native launch does not say when its review runs
+
+Each reviewing setup's sentence in `REVIEW_SETUPS` names its occasion, "when review gates fire", and a
+same-family launch carries the sentence. A cross-family launch of `native-panel` renders its review section
+in `_cross_review_route` and leaves the sentence out: with the dispatcher available it says to run every
+review route on the other family's models and how to dispatch one, and on the native floor it says
+same-family subagent review is used. A session of the deep setup whose contract stated its procedure and no
+occasion reviewed a change alone when asked for a review
+(`design/review-process-learnings/2026-12-26T1241--9e13f0d--deep-review-one-procedure.md`), so a session of
+this launch may do the same; no session was run on it. No shipped preset selects `native-panel`; the Custom
+menu reaches it. Two reviewers read it from the contracts both hosts render and from the seven such cases
+in `gates/goldens/review-matrix.json`.
+
+Alternatives:
+
+- `_cross_review_route` opens the native dispatch with the occasion, in the words the setup's sentence uses.
+- The cross-family section carries a sentence of its own for the setup, which names the other family's
+  reviewers and the occasion.
+- The `native-panel` setup leaves the menu, as no shipped preset selects it.

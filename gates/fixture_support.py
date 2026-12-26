@@ -11,6 +11,85 @@ import subprocess
 import tempfile
 
 
+# The four reviewing presets authored in the composable form: per launch host, a base panel
+# on the other provider and, on the deep pair, the other host's deep method. Every shipped
+# reviewing preset names a review setup instead, so the checks of composable review — rows,
+# the plan record, receipts, criterion, save and reload, degrade on one host — take their
+# subjects from a copy of the shipped profile rewritten by `composable_profile_text`.
+COMPOSABLE_PRESET_BLOCKS = """
+[presets.balanced.review.hosts.claude.base]
+provider = "openai"
+tier = "helm"
+
+[presets.balanced.review.hosts.codex.base]
+provider = "anthropic"
+tier = "helm"
+
+[presets.deep-review.review.hosts.claude.base]
+provider = "openai"
+tier = "frontier"
+
+[presets.deep-review.review.hosts.claude.methods."codex-exec"]
+provider = "openai"
+model = "gpt-6.3-astra"
+effort = "xhigh"
+
+[presets.deep-review.review.hosts.codex.base]
+provider = "anthropic"
+tier = "frontier"
+
+[presets.deep-review.review.hosts.codex.methods."claude-headless"]
+provider = "anthropic"
+model = "claude-fable-5-2"
+effort = "xhigh"
+
+[presets.fast-batch.review.hosts.claude.base]
+provider = "openai"
+tier = "workhorse"
+
+[presets.fast-batch.review.hosts.codex.base]
+provider = "anthropic"
+tier = "workhorse"
+
+[presets.session-distill.review.hosts.claude.base]
+provider = "openai"
+tier = "frontier"
+
+[presets.session-distill.review.hosts.claude.methods."codex-exec"]
+provider = "openai"
+model = "gpt-6.3-astra"
+effort = "xhigh"
+
+[presets.session-distill.review.hosts.codex.base]
+provider = "anthropic"
+tier = "frontier"
+
+[presets.session-distill.review.hosts.codex.methods."claude-headless"]
+provider = "anthropic"
+model = "claude-fable-5-2"
+effort = "xhigh"
+"""
+NAMED_SETUP_LINES = (
+    'review_setup = "slash-review"\nreview_family = "same"\n',
+    'review_setup = "deep-review"\n',
+)
+
+
+def composable_profile_text(text):
+    """`text`, a copy of the shipped profile, with its four reviewing presets authored in
+    the composable form: each one's named-setup lines removed and its [review] block added.
+    Fails when the shipped presets no longer carry those lines, so a subject cannot go on
+    being a composable preset by accident."""
+    for lines in NAMED_SETUP_LINES:
+        if text.count(lines) != 2:
+            raise AssertionError(
+                f"the shipped profile carries {lines!r} {text.count(lines)} times, want 2: "
+                "the composable subjects are derived from the four reviewing presets"
+            )
+        text = text.replace(lines, "")
+    return text.rstrip("\n") + "\n" + COMPOSABLE_PRESET_BLOCKS
+
+
 @contextlib.contextmanager
 def patched_environment(values):
     """Restore each overridden variable, including its original absence."""
@@ -166,7 +245,13 @@ def self_test():
                         config = launch.load_config(repo / "launch/agent-launch.toml")
                         for binding in config["backends"].values():
                             binding["command"] = sys.executable
-                        args = launch.project_args(launch.build_plan(config, "codex", "balanced"), materialize_agents=False)
+                        # A panel on the other provider is the route that names that host's
+                        # review adapter, so the subject is a preset authored with one.
+                        panel = {key: value for key, value in config["presets"]["balanced"].items()
+                                 if key not in ("review_setup", "review_family")}
+                        panel["review"] = {"base": {"provider": "anthropic", "tier": "frontier"}, "methods": {}}
+                        config["presets"]["fixture-panel"] = panel
+                        args = launch.project_args(launch.build_plan(config, "codex", "fixture-panel"), materialize_agents=False)
                         self.assertIn(str(fixture / "claude/bin/claude-run"), "\n".join(args))
                         self.assertIn(str(fixture / "cache"), "\n".join(args))
                         for host, names in (("codex", ("codex-run", "codex-helm")), ("claude", ("claude-run",))):
