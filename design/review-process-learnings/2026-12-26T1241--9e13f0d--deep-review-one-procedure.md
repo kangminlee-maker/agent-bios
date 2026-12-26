@@ -219,6 +219,7 @@ one file of about 25 lines; the large one is four files with 132 added lines.
 | Codex, the procedure and no occasion, asked for a deep review by name | three Claude reviewers started through the runner |
 | Codex, "when review gates fire and when the user asks for a review" | two Claude reviewers started on the large change, and two on the small one |
 | Claude, the same sentence | small change: two Codex reviewers, both reports re-checked, 8 minutes. Large change: three, 15 minutes |
+| Codex, the same sentence, started by the user from an installation of this change outside the tests' sandbox, large change | three Claude reviewers through the runner, each returned a report, the reports read against the session's own before-and-after reproductions, three findings: 17 minutes 34 seconds |
 | Claude, the same sentence, asked to review the small change with the built-in `/code-review` only | the built-in review and no reviewer: 108 seconds |
 | Codex, the same sentence, asked to review the small change with `codex review` only | `codex review --uncommitted` and no reviewer; in the sandbox the nested review could not start: 217 seconds |
 
@@ -467,7 +468,12 @@ occasions, the contract carries it ahead of the procedure, the print option prin
 procedure alone, and four planted defects of that kind each fail a check. With the
 sentence, a session sends reviewers for a change of any size once its user asks for a
 review: the one-file change took two reviewers and eight minutes where the session alone
-took under one.
+took under one. The user then started the Codex session of `deep-review` again on the
+four-file change it had reviewed alone in 137 seconds. Asked the same plain question, it
+named the deep procedure of its session, sent three Claude reviewers, received three
+reports, and read them against its own reproductions: 17 minutes 34 seconds. Its three
+findings are defects of the reviewed commit, which is on `main`, and are repaired apart
+from this change.
 
 A fourth round read the third round's changes and that sentence, commits `b7f95811` and
 `d086ba8c`: two frontier reviewers of the other family, fresh processes at
@@ -521,9 +527,10 @@ reviewer.
 - The effort a Claude reviewer actually ran at is recorded nowhere readable; the flag is
   accepted and the run completes.
 - From a Codex session under the launch's own execution policy, `codex review` was run.
-  The reviewers a deep-review session starts were run to a report from Claude sessions.
-  From Codex sessions they were started in the tests' sandbox and returned no report
-  there. The `deep-review` skill was not run from a Codex session.
+  The reviewers a deep-review session starts were run to a report from Claude sessions,
+  and from a Codex session once: the user's run of three Claude reviewers above. In the
+  tests' sandbox a Codex session started them and they returned no report. The
+  `deep-review` skill was not run from a Codex session.
 - A reviewer can leave files in the temp area it may write. One Codex reviewer left a
   folder of 83 MB under `/private/tmp`; the runner removes the folder it made for the
   reviewer.
