@@ -47,7 +47,6 @@ forward to the canonical owners rather than maintaining separate implementations
 | `corpus-rollback-*` | The status/recovery machinery retains its recovery-artifact naming contract. |
 | `deployed_corpus`, `corpus_storage`, `retained_corpus` | Existing schema-v1 serialized fields retain their spelling for consumers of deployment, setup, and retained-library records. This includes `display.retained_corpus`. |
 | `corpus_hash`, `corpus_drift` | Benchmark records retain their existing serialized fields. |
-| `corpus-not-loaded` | The compatibility learning migration keeps its recorded skip-result enum. |
 
 The naming change performs no automatic root relocation and creates no second
 store or independent writer. Retaining the lock preserves a common exclusion

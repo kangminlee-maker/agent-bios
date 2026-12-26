@@ -138,8 +138,7 @@ pair `(package_id, domain)` is the real key.
 **selection** — qualified package/domain or item choices resolved by
 `compose/instructions_store.py`. Installed defaults, personal selection, explicit
 session requests, and per-item enablement determine future snapshots; they do not
-rewrite existing pins. `selection.json` and `packaged_mode()` describe retained
-compatibility installation, not the private store's selection authority.
+rewrite existing pins.
 
 **preset / mode** — `software-engineer | builder | distill`
 (`PRESET_MODES`, `[presets.*]` in `launch/agent-launch.toml`),
@@ -170,8 +169,7 @@ Model capability restrictions are a separate constraint from tier selection.
 branch of the resolver reads a capability's identity, which is what lets an
 unseen capability project with no code change.
 *Missed when:* the name is advertised somewhere that copies the table instead of
-deriving from it — the failure the `--with help matches the capability table` assertion was built to prevent after the
-`--with` help text went stale on the first rename.
+deriving from it, which goes stale on the first rename.
 
 **review method** — a named review protocol in `[review_methods.*]`, with
 capability, operation, instructions, output, perspectives, trials, order,
@@ -181,9 +179,9 @@ receipts and their adjudication determine what actual dispatch can be credited.
 
 **wrapper** — an internal dispatch adapter under `wrappers/`, carried by the
 private release. Launcher review routes resolve the adapter they will execute.
-The default install does not populate `$CODEX_HOME/bin/`; that native destination
-belongs to compatibility installation. Each route must verify the resolved
-adapter's arguments and result rather than infer execution from file presence.
+The default install does not populate `$CODEX_HOME/bin/`; each
+route must verify the resolved adapter's arguments and result rather than infer
+execution from file presence.
 
 **managed runtime** — the Python dependency environment supplied for a named runtime
 role. `launch/provision-venv.sh` owns the Textual root pin; the author builder derives
@@ -192,7 +190,7 @@ and extracts those files temporarily before the package CLI imports UI modules.
 Installation, package/current-checkout Instructions Studio and private/current-checkout
 launcher rich paths need no prior Textual installation. Their corrupt-bundle outcome
 is a named failure requiring repair. Normal exit and backend process replacement
-release the temporary runtime. Standalone compatibility launcher copies and retained
+release the temporary runtime. Standalone launcher copies and retained
 in-process APIs separately support managed-environment/numbered behavior.
 `gates/build-ui-runtime.py --check` and `--self-test` hold pin agreement, exact inventory,
 metadata, hashes, licensing and offline loading against the source.
@@ -226,8 +224,8 @@ visible only on npm installs, which no repo-checkout test can see.
 **deployment manifest** — ownership evidence for installed paths. The private
 installer records exact release entries and owned projection digests in
 `runtime/private-install.json`; verification and removal re-read that evidence.
-The compatibility manifest and marked-region rules are inputs to explicit
-migration. A stale path list alone does not authorize deleting user content.
+The manifest and marked regions the retired global installer left are inputs to
+explicit migration. A stale path list alone does not authorize deleting user content.
 
 **state artifact** — persisted authority or projection with named writers,
 readers, identity, and validation. Private runtime and user `state.json`, baseline
@@ -256,8 +254,8 @@ instructions, settings, and discovery directories. Explicit app registration own
 only its verified discovery link through `compose/instructions_app.py`; it carries no
 selected instructions body and disables implicit invocation. Optional shell connection owns
 only its marked `.zshrc` span and managed script through
-`launch/shell_integration.py`. Explicit migration can retire proven legacy
-agent-bios spans, imports, and registrations while preserving other content.
+`launch/shell_integration.py`. Explicit migration can retire proven
+agent-bios spans the global installer wrote, imports, and registrations while preserving other content.
 Every region writer needs a corresponding scoped removal and conflict check.
 
 **shell interception** — an optional connection from bare interactive `claude`
@@ -284,9 +282,8 @@ into a content-addressed snapshot. No-instructions mode emits no instruction tex
 management bootstrap; imported host/project scope constrains selection.
 `compose/instructions_session.py` delivers and pins native sessions separately, while
 `compose/instructions_app.py` records explicit returned task context without claiming a
-native pin or retracting earlier text. `compose/assemble.py` retains source parsing helpers
-and the guarded compatibility assembly path; its native entry seeding and
-settings merge are not default private behavior.
+native pin or retracting earlier text. `compose/assemble.py` holds the source parsing
+and bundle helpers they share.
 
 ---
 
@@ -314,13 +311,6 @@ that goes stale on the next added case.
 `check-learning.py`, `collect-learning.py`, `redact.py`,
 `ingest-learnings-export.py`, `build-promotions.py`, `emit-mirrors.py`), each
 run by `gates/check-parity.sh`.
-
-**activation canary** — an observation that content reached a host, distinct from
-stored-state verification. Private activation uses `compose/instructions_session.py`
-with host-observed evidence and session pins; its evidence level does not imply
-model compliance or instructions-agent execution. `compose/canary.sh` probes only the
-retained compatibility global bundle. Neither a stored release nor a launcher
-status projection is an activation result.
 
 **measurement instrument** — the tool that produces the numbers the instructions
 cites (`session-cost.py`; CONTRIBUTING.md binds it as the measurement authority

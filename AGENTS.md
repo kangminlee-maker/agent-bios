@@ -156,19 +156,7 @@ The distill, inventory, dispatch and projection self-tests, run with
 revert row or an audit asking whether one planted fault is caught needs. The umbrella and the hook
 unset the variable, so an inherited shell never shortens a gate.
 
-The umbrella took **50m26s** until 2026-08-31, and the cause was not the scenarios.
-Each of the suite's twelve `install`/`verify` runs ends in `install.sh`'s `cmd_verify`,
-which re-ran this umbrella on the tree the umbrella was already judging — the suite sets
-`REPO="$PWD"` and writes only into a sandbox HOME, so all twelve re-derived one unchanged
-answer, 3m37s each, 86% of a commit, and no assertion in the suite read the result.
-`cmd_verify` now skips the parity gate under `AGENT_BIOS_IN_INSTALL_TEST`, announcing the
-skip; the payload and prompting-target gates keep running there because at 0.16s together
-they buy back nothing and their running is what proves verify still wires its gates up.
-Re-measure before quoting either number — this one has been wrong by 4× before.
-
-`gates/test-install-guides.sh` exercises compatibility installation; the instructions
-test suite exercises private installation and session delivery. The hook lives in
-the repo rather than
+The hook lives in the repo rather than
 `.git/hooks` so the rule travels with the code instead of with one laptop — the
 `git config` line above is the only part each clone must do by hand, and until it
 is run, nothing is enforced.
@@ -196,7 +184,7 @@ native Windows installer. There is no npm test script; the commit hook and
 `gates/full-run.sh` are the author-side gates.
 
 It is an umbrella — the mirror generator's `--check`, the domain manifest gate,
-the assembler scenario suite, the payload gate's self-test, the learning-record
+the payload gate's self-test, the learning-record
 and redaction gates, the promotion-manifest staleness check, the decision-record
 self-test, the lexicon gate, the content-hygiene gate (the shipped distribution
 carries no org or personal binding outside `(private)`-marked lines or per-reason
@@ -231,8 +219,7 @@ call and people learn to route around the gate.
 `bash install.sh verify` checks the private release, baseline, catalog, and owned
 launcher paths through `compose/instructions_install.py`; it reports activation as
 unverified. Run the author-side package and parity gates explicitly from the
-checkout. The compatibility `cmd_verify` in `install.sh` runs those gates only
-when its required author-side paths are present.
+checkout.
 Publishing is gated separately: `npm prepack` runs `gates/check-publish.sh --stamp`
 and `prepublishOnly` runs `--guard` (`package.json` `scripts`), refusing a dirty or
 unreachable HEAD and stamping `provenance.json` with the commit the tarball carries.
@@ -610,9 +597,8 @@ A green gate means "it ran", not "it checked your change".
   set satisfies everything. The gates model this themselves — `check-parity.sh`
   guards required dirs and files up front, and `check-lexicon.py`
   fails a concept home that matches no file.
-- **Know which legs run.** Default private `verify` checks stored runtime state,
-  not author-side mirrors. Compatibility `cmd_verify` runs the parity gate only
-  when `ko/` exists; npm excludes it. Run the author-side umbrella directly from
+- **Know which legs run.** `verify` checks stored runtime state,
+  not author-side mirrors. Run the author-side umbrella directly from
   the checkout for mirror and instructions checks.
 - **A gate you have not seen fail is not a gate.** Most gates here ship a
   `--self-test`; `check-parity.sh`'s own runtime-projection module
@@ -712,16 +698,6 @@ repo. Only repo-specific working rules belong in this file.
   `git ls-files` path and dies on the missing file, reported as "self-test missed a planted
   violation". `-N` is for running the lexicon gate by hand; `git add` fully (or `git reset`
   the path) before committing.
-- **Editing `install.sh` makes `ontology/ONTOLOGY_MAP.html` stale**: the map embeds, by live
-  extraction, the line numbers of the `verify_match`/`verify_present` call sites, so any edit that
-  shifts lines fails `check-ontology.py`'s projection-freshness leg — inside `install.sh verify`
-  and inside the commit hook — with a message that names the map, not your edit. Run
-  `python3 ontology/emit-map.py` after the last `install.sh` edit and stage the map with it
-  (2026-08-26: two checkout deploys failed on this before the cause was attributed).
-- **`bash gates/test-install-guides.sh` reads itself incrementally**: editing the file while a
-  run is in flight shifts bash's offset into the middle of a line and the run dies with a
-  syntax error that is not in the file. Copying it elsewhere does not help — it `cd`s to its
-  own parent for `REPO`.
 - **A restored module can still run as its mutant**: Python's bytecode cache records the source mtime to the second, so a file copied back and re-imported within the same second keeps running the cached mutant, and `python3 -B` does not help (it stops writes, not reads). Delete `__pycache__` before and after every revert experiment; a file run as `__main__` is not cached.
 - **Machine-wide pipe memory runs out, and the failure names a test line**: XNU caps all pipe
   buffers together at 16 MiB (`PIPE_KVAMAX`, a compile-time constant); every new pipe starts at

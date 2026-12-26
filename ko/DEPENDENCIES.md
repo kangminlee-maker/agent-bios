@@ -29,7 +29,7 @@ JSON setup 프로토콜, 비대화형 지침 작업, import, 앱 context는 Pyth
 | `python3` | `compose/instructions*.py`, 앱 helper, 비용 측정, launcher, session-distill 드라이버 | Python 3.12+의 `tomllib`과 표준 라이브러리. `jsonschema`·Textual은 각각의 선택 경로에서 요구한다 | [영문 runtime 정본](../DEPENDENCIES.md#runtime-tools) |
 | `bash` | `install.sh`, shell adapter, provisioner, 앱 helper | 배열과 인자 보존 실행; macOS system Bash 지원 | [영문 runtime 정본](../DEPENDENCIES.md#runtime-tools) |
 | `git` | 대화 설치의 소스 확보, clone 업데이트, 버전 관리, 드라이버의 `gitread.py` | 커밋을 고정하는 clone과 detached checkout; 개발에는 worktree와 revision 연산. 설치된 npm 패키지 사용에는 checkout이 필요 없다 | [영문 runtime 정본](../DEPENDENCIES.md#runtime-tools) |
-| `zsh` | `launch/agent-launch.zsh`, 선택적 shell connection | private 환경에서 명시적으로 연결한 셸과 호환 설치에 사용한다. 일반 private 저장·앱 context 사용에는 필요 없다 | [영문 runtime 정본](../DEPENDENCIES.md#runtime-tools) |
+| `zsh` | `launch/agent-launch.zsh`, 선택적 shell connection | private 환경에서 명시적으로 연결한 셸에 사용한다. 일반 private 저장·앱 context 사용에는 필요 없다 | [영문 runtime 정본](../DEPENDENCIES.md#runtime-tools) |
 | `mktemp`, `cp` | wrapper의 임시 환경과 shell 도구 | BSD 또는 GNU 명령 인터페이스 | [영문 runtime 정본](../DEPENDENCIES.md#runtime-tools) |
 | `ioreg`, `ps` | macOS 대화형 setup의 머신·프로세스 식별 | 로컬 OS 정보를 확인한다. Linux는 machine-id와 `/proc`를 쓴다. 머신 식별에는 host/filesystem 대체 경로가 있으며 프로세스 근거가 없으면 실행 중인 시도를 확정하지 않는다 | [영문 runtime 정본](../DEPENDENCIES.md#runtime-tools) |
 | Node.js | npm 배포, 선택한 npm 호스트 설치, 정적 slide job | 패키지 배포의 engine은 Node >=18, Claude npm 설치 경로는 Node >=22를 요구한다. Python 지침 runtime에는 필요 없다 | [영문 runtime 정본](../DEPENDENCIES.md#runtime-tools) |
@@ -244,10 +244,7 @@ fixture 트리, 감사 harness — 에서는 어느 것도 찾히지 않으므�
 interpreter를 찾지 못하고 통과시키지 않고 막는다. 결함이 아니라 선언된 동작이다.
 따라서 자기 HOME으로 gate를 돌리는 호출자는 `AGENT_BIOS_FLOOR_PYTHON`으로
 interpreter를 지정해야 한다. umbrella 경로에서는 이 상태에 이르지 않는다.
-`gates/check-parity.sh`는 HOME을 바꾸지 않으며, HOME을 바꿔 넣는 유일한 호출자인
-`gates/test-install-guides.sh`는 항상 `AGENT_BIOS_IN_INSTALL_TEST=1`을 함께
-설정하고, 그 값에서는 `install.sh`의 `cmd_verify`가 umbrella를 건너뛰며 건너뛴
-사실을 알린다.
+`gates/check-parity.sh`는 HOME을 바꾸지 않는다.
 
 ## Ownership
 

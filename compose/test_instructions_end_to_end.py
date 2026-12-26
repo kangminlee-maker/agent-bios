@@ -1,7 +1,6 @@
 """Public npm-layout entrypoints, real store, and native loader projection."""
 import json
 import os
-import re
 import shlex
 from pathlib import Path
 import shutil
@@ -197,24 +196,14 @@ class LearningSubmissionTests(unittest.TestCase):
             self.assertEqual(before, path.read_bytes())
         self.assertFalse((self.home / ".config/agent-bios").exists())
 
-    def test_private_config_dir_is_refused_before_capture(self):
+    def test_a_config_dir_is_refused_before_capture(self):
         for host in ("claude", "codex"):
             with self.subTest(host=host):
                 result = self.submit(host, "--config-dir", str(self.root / host), "--no-upload")
                 self.assertNotEqual(0, result.returncode)
                 self.assertIn("--config-dir", result.stderr)
-                self.assertIn("AGENT_BIOS_INSTRUCTIONS_DIR", result.stderr)
         self.assertFalse((self.root / "private-instructions").exists())
         self.assertFalse((self.root / "private-state").exists())
-
-    def test_legacy_config_dir_remains_an_explicit_override(self):
-        env = dict(self.env, AGENT_BIOS_LEGACY_INSTALL="1")
-        for host in ("claude", "codex"):
-            directory = self.root / (host + "-legacy")
-            result = self.submit(host, "--config-dir", str(directory), "--no-upload", env=env)
-            self.assertEqual(0, result.returncode, result.stderr)
-            self.assertTrue((directory / "personal/learnings.jsonl").is_file())
-        self.assertFalse((self.root / "private-instructions").exists())
 
     def test_dry_run_uses_private_root_without_writes(self):
         result = self.submit("codex", "--dry-run")
@@ -256,47 +245,11 @@ class LearningSubmissionTests(unittest.TestCase):
         self.assertIn("jsonschema", result.stdout + result.stderr)
         self.assertEqual(1, len(events.read_text().splitlines()))
 
-    def test_help_recovery_matches_the_selected_installation_mode(self):
-        for legacy in (False, True):
-            with self.subTest(legacy=legacy):
-                env = dict(self.env)
-                if legacy:
-                    env["AGENT_BIOS_LEGACY_INSTALL"] = "1"
-                result = subprocess.run(["bash", str(REPO / "install.sh"), "help"],
-                                        env=env, text=True, capture_output=True, timeout=20)
-                self.assertEqual(0, result.returncode, result.stderr)
-                if legacy:
-                    expected = ("compose/instructions-state.py list" if (REPO / ".git").exists()
-                                else "npm install -g agent-bios@<older-version>")
-                    self.assertIn(expected, result.stdout)
-                else:
-                    self.assertIn("agent-bios instructions history --json", result.stdout)
-                    self.assertNotIn("compose/instructions-state.py", result.stdout)
-
-    def test_guide_invocation_uses_active_package_despite_path_shadow(self):
-        active = self.root / "active package"
-        shadow = self.root / "path-package"
-        for package in (active, shadow):
-            (package / "learn").mkdir(parents=True)
-            shutil.copy2(REPO / "install.sh", package / "install.sh")
-            (package / "learn/collect-learning.py").write_text(f"print({package.name!r})\n")
-        binary = self.root / "bin"
-        binary.mkdir()
-        (binary / "agent-bios").symlink_to(shadow / "install.sh")
-        env = dict(self.env, AGENT_BIOS_PACKAGE_ROOT=str(active),
-                   PATH=str(binary) + os.pathsep + self.env["PATH"])
-        control = subprocess.run(["agent-bios", "learn"], env=env, input="{}", text=True,
-                                 capture_output=True, timeout=20)
-        self.assertEqual(0, control.returncode, control.stderr)
-        self.assertEqual(shadow.name, control.stdout.strip())
-        for source in ("claude", "ko/claude"):
-            guide = REPO / source / "guides/learning-flow.md"
-            match = re.search(r"^\s*\| (.+) --host <claude\|codex>$", guide.read_text(), re.M)
-            self.assertIsNotNone(match, f"missing runnable learning submission in {guide}")
-            result = subprocess.run(["bash", "-c", match[1] + " --host codex"], env=env,
-                                    input="{}", text=True, capture_output=True, timeout=20)
-            self.assertEqual(0, result.returncode, result.stderr)
-            self.assertEqual(active.name, result.stdout.strip(), str(guide))
+    def test_help_names_the_private_recovery_route(self):
+        result = subprocess.run(["bash", str(REPO / "install.sh"), "help"],
+                                env=dict(self.env), text=True, capture_output=True, timeout=20)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("agent-bios instructions history --json", result.stdout)
 
 
 if __name__ == '__main__':

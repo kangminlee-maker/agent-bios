@@ -1476,10 +1476,16 @@ class InstructionsInstaller:
         native = (
             ("wrappers/codex-run.sh", self.codex_root / "bin" / "codex-run"),
             ("wrappers/codex-helm.sh", self.codex_root / "bin" / "codex-helm"),
+            ("wrappers/codex_frame_filter.py", self.codex_root / "bin" / "codex_frame_filter.py"),
+            ("wrappers/codex_protocol.py", self.codex_root / "bin" / "codex_protocol.py"),
             ("wrappers/claude-run.sh", self.claude_root / "bin" / "claude-run"),
+            ("wrappers/claude_hermetic_evidence.py", self.claude_root / "bin" / "claude_hermetic_evidence.py"),
+            ("wrappers/jsonl_lines.py", self.claude_root / "bin" / "jsonl_lines.py"),
             ("launch/agent-launch.py", self.bin_root / ("agent-launch.cmd" if WINDOWS else "agent-launch")),
             ("launch/agent-launch.toml", self.launch_root / "profiles.toml"),
             ("launch/agent-launch.zsh", self.launch_root / "shell.zsh"),
+            ("launch/claude_subcommands.py", self.launch_root / "claude_subcommands.py"),
+            ("compose/host_platform.py", self.launch_root / "host_platform.py"),
         )
         owned.update(destination for source, destination in native if source_file(source) is not None)
         i18n = source_root / "launch" / "i18n"
@@ -2085,7 +2091,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command in {"install", "onboard"}:
             if args.with_capabilities:
-                raise InstallError("use --interactive to select dependency installation; --with is legacy-only")
+                raise InstallError("--with is not an option here; use --interactive to select dependency installation")
             interactive = not args.non_interactive
             if args.select and args.instructions != "selected":
                 raise InstallError("--select requires --instructions selected")

@@ -88,6 +88,40 @@ class InstructionsMigrationTests(unittest.TestCase):
         self.assertEqual(private, {p: p.read_bytes() for p in legacy})
         self.assertTrue(instance.verify()['stored'])
 
+    def test_every_file_the_global_installer_copied_is_recognized(self):
+        """What install.sh's deploy_file calls named while it had them, the helpers added last included:
+        one unrecognized path makes migrate refuse the whole installation."""
+        package = json.loads((self.repo / 'package.json').read_text())
+        for source in ('wrappers/codex-run.sh', 'wrappers/codex-helm.sh', 'wrappers/codex_frame_filter.py',
+                       'wrappers/codex_protocol.py', 'wrappers/claude-run.sh',
+                       'wrappers/claude_hermetic_evidence.py', 'wrappers/jsonl_lines.py',
+                       'launch/agent-launch.zsh', 'launch/claude_subcommands.py', 'compose/host_platform.py'):
+            target = self.repo / source
+            if not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((Path(__file__).resolve().parents[1] / source).read_bytes())
+                package['files'].append(source)
+        (self.repo / 'package.json').write_text(json.dumps(package))
+        instance, _ = self.legacy()
+        copied = [instance.codex_root / 'bin' / name for name in
+                  ('codex-run', 'codex-helm', 'codex_frame_filter.py', 'codex_protocol.py')]
+        copied += [instance.claude_root / 'bin' / name for name in
+                   ('claude-run', 'claude_hermetic_evidence.py', 'jsonl_lines.py')]
+        copied += [instance.launch_root / name for name in
+                   ('shell.zsh', 'claude_subcommands.py', 'host_platform.py')]
+        mine = instance.codex_root / 'bin' / 'my-own-tool'
+        for path in (*copied, mine):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('# copied by an older release\n')
+        with (self.state / 'manifest.txt').open('a') as target:
+            target.write(''.join(f'{path}\n' for path in copied))
+        preview = instance.migrate()
+        self.assertEqual([], preview['needs_action'])
+        self.assertLessEqual({str(path) for path in copied}, set(preview['deletes']))
+        instance.migrate(apply=True, yes=True)
+        self.assertTrue(mine.is_file())
+        self.assertEqual([], [path for path in copied[:7] if path.exists()])
+
     def test_central_only_and_plain_codex_do_not_require_learning_source(self):
         self.codex.mkdir(parents=True)
         for body in ('personal instructions\n', f'user\n{CENTRAL_START}\ncentral\n{CENTRAL_END}\n'):

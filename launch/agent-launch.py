@@ -9068,7 +9068,7 @@ def run_instructions_apply(selection: list[str]) -> None:
     this function only streams it and reports the exit."""
     status = load_instructions_status() or {}
     domains = ",".join(selection) if selection else "none"
-    interaction = [] if os.environ.get("AGENT_BIOS_LEGACY_INSTALL") == "1" else ["--non-interactive"]
+    interaction = ["--non-interactive"]
     front = shutil.which("agent-bios")
     if front:
         argv = [front, "onboard", *interaction, "--domains", domains]

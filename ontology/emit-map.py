@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
 """Project instances/graph.json into ONTOLOGY_MAP.html.
 
-Closes a GR-1 violation this ontology committed against its own rule: the page used
-to carry its own copy of the entity/position data, the golden-relationship table, and
-a hand-typed version of the extractor's deploy/verify result. Three restatements of
-one truth, none of them checked. Now graph.json is the only canonical site, the GR-4
-table comes from live extraction, and `--check` fails when the page is stale.
+graph.json is the only canonical site for the entities, the positions and the
+golden-relationship table; `--check` fails when the page is stale.
 
 Layout is a view and stays here as a template; every number and row is injected.
 
@@ -16,7 +13,6 @@ from __future__ import annotations
 import argparse
 import collections
 import html
-import importlib.util
 import json
 import pathlib
 import sys
@@ -30,18 +26,11 @@ STATUS_CLASS = {"derived": "ok", "gated": "risk", "partial": "info",
 GUARD_ORDER = ("unguarded", "partial", "gated", "derived")
 
 
-def extractors() -> dict:
-    spec = importlib.util.spec_from_file_location("onto_extract", HERE / "extract.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return {name: fn() for name, fn in mod.EXTRACTORS.items()}
-
-
 def e(s) -> str:
     return html.escape(str(s), quote=False)
 
 
-def build(graph: dict, ev: dict) -> str:
+def build(graph: dict) -> str:
     ents, rels, grs = graph["entities"], graph["relationships"], graph["golden_relationships"]
     fams = graph["families"]
     guards = collections.Counter(x["guard"] for x in ents)
@@ -52,7 +41,6 @@ def build(graph: dict, ev: dict) -> str:
               file=sys.stderr)
         sys.exit(1)
 
-    gr4 = ev["gr4_deploy_verify"]
     gr_status = collections.Counter(g["status"] for g in grs)
     d = graph["derived"]
 
@@ -87,14 +75,6 @@ def build(graph: dict, ev: dict) -> str:
         f'<td>{e(g["verification"])}</td>'
         f'<td class="{STATUS_CLASS[g["status"]]}">{g["status"]}</td></tr>'
         for g in grs
-    )
-
-    gr4_rows = "\n".join(
-        f'      <tr><td><code>{e(r["dst"])}</code> :{r["deploy_line"]}</td>'
-        f'<td>{("".join(f"<code>{a['fn']}</code> :{a['line']}" for a in r["assertions"][:1]) or "—")}</td>'
-        f'<td class="{"ok" if r["strength"] == "byte-identity" else ("risk" if not r["covered"] else "")}">'
-        f'{r["strength"] or "none"}</td></tr>'
-        for r in gr4["rows"]
     )
 
     buttons = "\n".join(
@@ -161,13 +141,13 @@ def build(graph: dict, ev: dict) -> str:
 <body>
 <main>
   <h1>agent-bios ontology map</h1>
-  <p class="lede">Generated from <code>ontology/instances/graph.json</code> by <code>ontology/emit-map.py</code>, with the deploy/verify table taken from live extraction rather than restated. {len(ents)} entities on the concept axis, six positions on the manifestation axis, {len(grs)} golden relationships. Built to the repo's blueprint discipline; interaction after an ontology explorer — search, filter, click to inspect. Self-contained, no external assets.</p>
+  <p class="lede">Generated from <code>ontology/instances/graph.json</code> by <code>ontology/emit-map.py</code>. {len(ents)} entities on the concept axis, six positions on the manifestation axis, {len(grs)} golden relationships. Built to the repo's blueprint discipline; interaction after an ontology explorer — search, filter, click to inspect. Self-contained, no external assets.</p>
 
   <section class="status" aria-label="Current status">
     <div><b>Judgment question</b><span>Change one concept — how far do the obligations reach, and which of them is anything actually holding?</span></div>
     <div><b>Coverage</b><span>{len(ents)} entities across {len(fams)} families; {len(rels)} obligation edges over {len(set(r["kind"] for r in rels))} kinds; {len(grs)} golden relationships</span></div>
     <div><b>Held against code</b><span class="ok"><code>gates/check-ontology.py</code> — anchors, derived counts, edge integrity, graph health, projection freshness; 7 negative controls</span></div>
-    <div><b>Derived from source</b><span>{d["deploy_targets"]} legacy deploy targets · {d["guides"]} guides · {d["tier_bindings"]} tier bindings · {d["subcommands"]} subcommands · {d["payload_files"]} payload paths</span></div>
+    <div><b>Derived from source</b><span>{d["guides"]} guides · {d["tier_bindings"]} tier bindings · {d["subcommands"]} subcommands · {d["payload_files"]} payload paths</span></div>
     <div><b>Main risk</b><span class="risk">{unguarded} of {len(ents)} entities carry no P6 assertion at all; {gr_status["unguarded"]} of {len(grs)} golden relationships are unguarded and GR-4 is violated</span></div>
   </section>
 
@@ -211,7 +191,7 @@ def build(graph: dict, ev: dict) -> str:
       <rect class="node" x="608"  y="146" width="252" height="96" rx="5" fill="#e7eaee" stroke="#667085"/>
       <text class="s" x="626" y="174"><tspan font-weight="700">P3 packaged</tspan><tspan x="626" dy="22">in the shipped payload</tspan><tspan class="m" x="626" dy="21">{d["payload_files"]} files[] paths</tspan></text>
       <rect class="node" x="894"  y="146" width="252" height="96" rx="5" fill="#e7eaee" stroke="#667085"/>
-      <text class="s" x="912" y="174"><tspan font-weight="700">P4 deployed</tspan><tspan x="912" dy="22">written onto a machine</tspan><tspan class="m" x="912" dy="21">{d["deploy_targets"]} legacy targets</tspan></text>
+      <text class="s" x="912" y="174"><tspan font-weight="700">P4 deployed</tspan><tspan x="912" dy="22">written onto a machine</tspan></text>
       <rect class="node" x="1180" y="146" width="284" height="96" rx="5" fill="#f3e8ff" stroke="#7c3aed"/>
       <text class="s" x="1198" y="174"><tspan font-weight="700">P5 consumed</tspan><tspan x="1198" dy="22">a branch that reads it and acts</tspan><tspan class="m" x="1198" dy="21">absent ⇒ inert (GR-6)</tspan></text>
       <path class="authority" d="M288 194 H316"/>
@@ -334,15 +314,6 @@ show(null); render();
     </tbody>
   </table>
 
-  <h2>GR-4, computed</h2>
-  <p class="lede"><code>ontology/extract.py</code> reads the explicit legacy installer's <code>deploy_file</code>/<code>deploy_glob</code> and <code>verify_match</code>/<code>verify_present</code> call sites at generation time. {gr4["deploy_count"]} legacy deploy writes, {len(gr4["uncovered"])} without complete verification. Private installation uses its own release and ownership verification in <code>compose/instructions_install.py</code>.</p>
-  <table>
-    <thead><tr><th>P4 write</th><th>P6 assertion</th><th>Strength</th></tr></thead>
-    <tbody>
-{gr4_rows}
-    </tbody>
-  </table>
-
   <p class="lede" style="margin-top:24px">Canonical source <code>ontology/instances/graph.json</code>; prose in <code>domain_scope.md</code>, <code>concepts.md</code>, <code>structure_spec.md</code>, <code>dependency_rules.md</code>. Held by <code>gates/check-ontology.py</code>, wired into <code>gates/check-parity.sh</code>.</p>
 </main>
 </body>
@@ -357,7 +328,7 @@ def main() -> None:
     args = ap.parse_args()
 
     graph = json.loads(GRAPH.read_text(encoding="utf-8"))
-    page = build(graph, extractors())
+    page = build(graph)
 
     if args.check:
         if not args.out.is_file():

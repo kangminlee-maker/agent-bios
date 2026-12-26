@@ -22,7 +22,7 @@ agent-bios checkout이 필요하다. 작업 규칙의 기준은 [AGENTS.md](../A
 | `claude/guides/*.md`, `codex/guides/*.md` | 선택된 불변 고정본에 복사하는 영어 가이드 |
 | `codex/agents/*.toml` | private 릴리즈에 보관하는 Codex 역할 템플릿. native 활성화는 별도 |
 | `ko/**` | 한글 지침 투영과 사용자·개발자 참고 문서. 설치·모델 로드 대상이 아님 |
-| `launch/` | launch profile, preflight TUI, 선택적 private 셸 연결과 legacy 호환 경로, 내장 UI 런타임, prompting-target 검사 |
+| `launch/` | launch profile, preflight TUI, 선택적 private 셸 연결, 내장 UI 런타임, prompting-target 검사 |
 | `compose/` | private 지침·고정본·관리 UI, 터미널/대화 공통 설치 엔진, 원본 보존 가져오기, 명시적 앱 연결, 호스트 전달과 세션 고정 |
 | `learn/` | collection loop — capture, record schema와 validator, curation intake, promotion manifest, 재배포, secret-redaction floor |
 | `session-distill/` | 여러 세션을 지침 등급 항목으로 정제하는 heavy curator 파이프라인 |

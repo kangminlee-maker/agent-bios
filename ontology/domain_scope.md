@@ -45,7 +45,7 @@ Two consequences follow, and both are load-bearing:
 2. **Anchors are verified, never assumed.** A concept's manifestation set is
    asserted against real code by a gate. For example,
    `agent-bios learn` is dispatched at install.sh's early `learn` branch, an early branch *before*
-   the compatibility `case "$CMD"` block, because it must bypass the flag parser to
+   the last `case "$CMD"` block, because it must bypass the flag parser to
    forward stdin. An extractor keyed on the case block alone would have recorded
    that the subcommand does not exist — confidently, and wrongly. A wrong
    ontology is worse than none, because it is consulted with confidence.
@@ -98,7 +98,7 @@ invisible into structural.
 
 When a concept is governed by more than one family, it is attributed to its
 **primary enforcement point** — the surface whose change actually breaks the
-service. A hook is instruction content (F1) even though `register-hooks.py`
+service. A hook is instruction content (F1) even though the catalog compiler
 packages it, because a wrong hook body misinstructs the agent while a wrong
 registration merely fails to fire it, and the registration is already an edge.
 

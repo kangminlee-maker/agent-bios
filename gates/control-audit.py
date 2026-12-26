@@ -558,7 +558,7 @@ if __name__ == "__main__":
     # partition printed as "not audited" must be total: every inventory file is a subject,
     # a shell checker, or an unaudited python checker — nothing falls silently between.
     inv = checker_inventory()
-    for name, want in (("gates/check_parity.py", True), ("gates/test-assemble.sh", True),
+    for name, want in (("gates/check_parity.py", True), ("gates/test-slide-writing.py", True),
                        ("claude/guides/checklist.md", False)):
         if bool(CHECKER_NAME.search(name)) is not want:
             problems.append(f"inventory name rule: {name} should{'' if want else ' not'} "

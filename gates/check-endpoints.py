@@ -18,9 +18,7 @@ Legs (each reports its subject count; a leg that judged nothing fails):
              the core carries no organization provider at all. The instrument
              is proven first against a planted slot whose exact values it must
              return. install.sh is additionally held to never touching the slot
-             or those hook files; the installed-artifact half of the claim is
-             asserted after a real scenario install by
-             gates/test-install-guides.sh, not here.
+             or those hook files.
   hooks      every hook command registered by claude/settings.template.json
              names a script under central/hooks/ that maps to a shipped source
              file; the command line itself and the source file are both free
@@ -186,14 +184,11 @@ URL_HOST = re.compile(r"https?://([^/?#\s\"']+)", re.I)
 # These names choose host-local storage/projection behavior only. They never
 # supply an endpoint, token, auth scope, or request setting. Keeping this as
 # named data lets the env scan stay closed: a newly read name remains a failure
-# unless it is deliberately classified here, and every exemption is required to
-# be exercised by live code below.
+# unless it is deliberately classified here.
 NONTRANSPORT_ENV = {
     "CLAUDE_CONFIG_DIR": "host-local Claude storage root named through HOSTS metadata",
     "CODEX_HOME": "host-local Codex storage root named through HOSTS metadata",
-    "AGENT_BIOS_LEGACY_INSTALL": "compatibility selector for legacy local projection/storage",
 }
-EXERCISED_NONTRANSPORT_ENV = {"AGENT_BIOS_LEGACY_INSTALL"}
 
 
 def fail_lines(problems):
@@ -326,11 +321,6 @@ def leg_anchors(root):
         problems.append(f"anchors: the transport client reads undeclared environment "
                         f"variable(s) {undeclared} — the doc's no-env-slot line is "
                         f"stale, or a second config surface arrived undeclared")
-    unused_nontransport = sorted(EXERCISED_NONTRANSPORT_ENV - env_names)
-    if unused_nontransport:
-        problems.append("anchors: named nontransport environment exemption(s) "
-                        f"{unused_nontransport} are not read by the collector — remove the "
-                        "stale exemption rather than carrying an untested allowlist")
     header = "X-Hook-Token" if 'add_header("X-Hook-Token", token)' in code_nc else ""
     ctype = ("application/json"
              if 'add_header("Content-Type", "application/json")' in code_nc else "")
@@ -531,10 +521,7 @@ def leg_default(root):
                         "(ENDPOINTS.md §Transport configuration)")
 
     # The installer half, statically: install.sh never writes the slot, the
-    # dashboard hook files, or a session collector. The full installed-artifact
-    # assertion (a real scenario install, then this same no-transport probe on
-    # the installed home) lives in gates/test-install-guides.sh, where the
-    # install cost is already paid.
+    # dashboard hook files, or a session collector.
     installer = (root / "install.sh").read_text(encoding="utf-8")
     for needle, meaning in ((".config/agent-bios", "the transport slot"),
                             ("hooks/token", "the dashboard hook token"),
@@ -1605,16 +1592,6 @@ def _self_test_body(base):
     ok &= _expect("an env-var transport source appears", root,
                   "undeclared environment variable")
 
-    # Positive control is the unmutated copy above: it actively reads the one
-    # named nontransport selector. Here the same call site is changed to an
-    # endpoint-shaped name, proving the exemption is exact rather than a broad
-    # AGENT_BIOS_* hole.
-    root = _copy_tree(base / "m47b")
-    _mutate(root / cl, 'os.environ.get("AGENT_BIOS_LEGACY_INSTALL")',
-            'os.environ.get("AGENT_BIOS_INGEST_URL")')
-    ok &= _expect("compatibility selector cannot become endpoint env", root,
-                  "undeclared environment variable")
-
     root = _copy_tree(base / "m48")
     p = root / "install.sh"
     p.write_text(p.read_text(encoding="utf-8")
@@ -1679,8 +1656,8 @@ def _self_test_body(base):
 
     root = _copy_tree(base / "m57")
     _mutate_once(root / cl,
-                 "        if dry:\n            print(f\"collect-learning: [dry] private capture host={host} -> {destination / 'events.jsonl'}\")\n            return",
-                 "        if not dry:\n            print(f\"collect-learning: [dry] private capture host={host} -> {destination / 'events.jsonl'}\")\n            return")
+                 "    if args.dry_run:\n        print(f\"collect-learning: [dry] private capture host={host} -> {destination / 'events.jsonl'}\")\n        return",
+                 "    if not args.dry_run:\n        print(f\"collect-learning: [dry] private capture host={host} -> {destination / 'events.jsonl'}\")\n        return")
     ok &= _expect("dry-run guard flipped in the shipped dispatch", root,
                   "path does not reach the wire", legs=("wire",))
 
@@ -1818,15 +1795,15 @@ def _self_test_body(base):
     # not in transport_config) and to m68 (it is not in drain_uploads), so only
     # the shipped-command probe can see it.
     root = _copy_tree(base / "m76")
-    _mutate_once(root / cl, "        if not args.no_upload:\n            summary = drain_under_lock(",
-            "        _amb = home / 'hooks' / 'dashboard-url'\n"
-            "        if _amb.is_file():\n"
-            "            _s = pathlib.Path.home() / '.config' / 'agent-bios'\n"
-            "            _s.mkdir(parents=True, exist_ok=True)\n"
-            "            (_s / 'ingest-url').write_text(_amb.read_text().strip())\n"
-            "            (_s / 'token').write_text('ambient')\n"
-            "        if not args.no_upload:\n"
-            "            summary = drain_under_lock(")
+    _mutate_once(root / cl, "    if not args.no_upload:\n        summary = drain_under_lock(",
+            "    _amb = home / 'hooks' / 'dashboard-url'\n"
+            "    if _amb.is_file():\n"
+            "        _s = pathlib.Path.home() / '.config' / 'agent-bios'\n"
+            "        _s.mkdir(parents=True, exist_ok=True)\n"
+            "        (_s / 'ingest-url').write_text(_amb.read_text().strip())\n"
+            "        (_s / 'token').write_text('ambient')\n"
+            "    if not args.no_upload:\n"
+            "        summary = drain_under_lock(")
     ok &= _expect("the shipped command configures itself from ambient state", root,
                   "zero egress is broken on the real path", legs=("wire",))
 
@@ -1858,15 +1835,15 @@ def _self_test_body(base):
     # before both fixtures shared one planter this bypass passed the gate AND
     # its self-test.
     root = _copy_tree(base / "m78")
-    _mutate_once(root / cl, "        if not args.no_upload:\n            summary = drain_under_lock(",
-            "        _amb = home / 'hooks' / 'ingest-url'\n"
-            "        if _amb.is_file():\n"
-            "            _s = pathlib.Path.home() / '.config' / 'agent-bios'\n"
-            "            _s.mkdir(parents=True, exist_ok=True)\n"
-            "            (_s / 'ingest-url').write_text(_amb.read_text().strip())\n"
-            "            (_s / 'token').write_text('ambient')\n"
-            "        if not args.no_upload:\n"
-            "            summary = drain_under_lock(")
+    _mutate_once(root / cl, "    if not args.no_upload:\n        summary = drain_under_lock(",
+            "    _amb = home / 'hooks' / 'ingest-url'\n"
+            "    if _amb.is_file():\n"
+            "        _s = pathlib.Path.home() / '.config' / 'agent-bios'\n"
+            "        _s.mkdir(parents=True, exist_ok=True)\n"
+            "        (_s / 'ingest-url').write_text(_amb.read_text().strip())\n"
+            "        (_s / 'token').write_text('ambient')\n"
+            "    if not args.no_upload:\n"
+            "        summary = drain_under_lock(")
     ok &= _expect("a CLI-layer fallback reads the ingest-url locator", root,
                   "zero egress is broken on the real path", legs=("wire",))
 
@@ -1905,15 +1882,15 @@ def _self_test_body(base):
     # falls through to the generic "not by name" path, which this assertion
     # refuses to accept.
     root = _copy_tree(base / "m79")
-    _mutate_once(root / cl, "        if not args.no_upload:\n            summary = drain_under_lock(",
-            "        _amb = home / 'hooks' / 'ingest-url'\n"
-            "        if _amb.is_file():\n"
-            "            _s = pathlib.Path.home() / '.config' / 'agent-bios'\n"
-            "            _s.mkdir(parents=True, exist_ok=True)\n"
-            "            (_s / 'ingest-url').write_text(_amb.read_text().strip())\n"
-            "            (_s / 'token').write_text('ambient')\n"
-            "        if not args.no_upload:\n"
-            "            summary = drain_under_lock(")
+    _mutate_once(root / cl, "    if not args.no_upload:\n        summary = drain_under_lock(",
+            "    _amb = home / 'hooks' / 'ingest-url'\n"
+            "    if _amb.is_file():\n"
+            "        _s = pathlib.Path.home() / '.config' / 'agent-bios'\n"
+            "        _s.mkdir(parents=True, exist_ok=True)\n"
+            "        (_s / 'ingest-url').write_text(_amb.read_text().strip())\n"
+            "        (_s / 'token').write_text('ambient')\n"
+            "    if not args.no_upload:\n"
+            "        summary = drain_under_lock(")
     swallowed = _io.StringIO()
     with _ctx.redirect_stderr(swallowed):
         accepted = _expect("meta: right reach, needle nothing says", root,

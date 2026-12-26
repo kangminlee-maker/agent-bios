@@ -53,7 +53,7 @@ Ordered by when the cost is paid, because that is the axis that decides placemen
 | App task context | after explicit use in one task | that task | its returned tool/context stream | knowledge, behavior |
 | Desktop task context | text after explicit use in one Claude Desktop conversation; the four-tool list in every Desktop conversation once the bundle is installed | that conversation; every Desktop conversation for the tool list | its returned tool-result stream | knowledge, behavior |
 | Instruction import evidence | when explicitly supplied for import review | the reviewing task | the reviewing model as source data | knowledge |
-| Legacy global projection | every native session until explicitly migrated; compatibility only | every session on that old installation | both hosts | behavior, some knowledge |
+| Legacy global projection | every native session of an installation the retired global installer made, until migrated | every session on that old installation | both hosts | behavior, some knowledge |
 | Personal learnings | one host's selected activated snapshot | that session | that user and host | knowledge |
 | Agent description | only when a verified session adapter registers or compiles it | the dispatcher | the selected session | behavior (routing) |
 | Launch contract | one configured session | that session | that session | behavior |
@@ -109,9 +109,7 @@ installs global instructions nor enables native instructions hooks or agents.
   `launch/shell_integration.py` owner restores/removes the shell connection from
   the CLI and root TUI, reusing `launch/agent-launch.zsh` with native argument
   passthrough and no added permission flags. It owns only its `.zshrc` block and
-  managed script; global instruction files are outside its write set. Host-home
-  instructions deploy calls in `install.sh` remain reachable only when
-  `AGENT_BIOS_LEGACY_INSTALL=1` selects compatibility/regression behavior.
+  managed script; global instruction files are outside its write set.
   `SetupController` in `compose/instructions_setup.py` owns the reviewed setup plan and
   `compose/instructions_setup_ui.py` renders it; neither classifies imported content or
   activates a model session.
@@ -290,17 +288,15 @@ installs global instructions nor enables native instructions hooks or agents.
 
 ### Legacy global projection
 
-- **Admits** — no new content. It exists only so an older installation can remain
-  inspectable until the user accepts a migration preview, and so regression fixtures can
-  exercise cleanup.
-- **Refuses** — default installation and new activation behavior. A private operation
-  never falls through to this writer.
+- **Admits** — nothing. No writer is left; an installation an older release made keeps
+  projecting until its user accepts a migration preview.
+- **Refuses** — installation and activation. `install.sh` exits by name when
+  `AGENT_BIOS_LEGACY_INSTALL=1` asks for the retired installer.
 - **Fails as** — an old marker, imported central bundle, discovery file, hook, or shell
   function continues affecting plain CLI and Vanilla after the private package is stored.
   Installation alone cannot claim that legacy exposure is gone.
 - **Authority** — exact marker/import/config/hook inventory and previewed removal in
-  `compose/instructions_install.py`; the old writer remains in `compose/assemble.py`,
-  `launch/agent-launch.zsh`, and `install.sh` behind `AGENT_BIOS_LEGACY_INSTALL=1`.
+  `compose/instructions_install.py`.
 
 ### Personal learnings
 
@@ -313,9 +309,9 @@ installs global instructions nor enables native instructions hooks or agents.
   upload identity; treating local edit/reset as remote deletion overclaims an operation
   no protocol performed.
 - **Authority** — immutable event ingestion, overlay resolution, promotion checks, and
-  per-host snapshot selection in `compose/instructions_store.py`; legacy source collection and
-  explicit migration in `learn/collect-learning.py`, `learn/migrate-learnings.py`, and
-  `compose/instructions_install.py` until every old writer is retired.
+  per-host snapshot selection in `compose/instructions_store.py`; capture in
+  `learn/collect-learning.py`; import of records an older release kept in the host homes in
+  `compose/instructions_install.py`.
 
 ### Agent description
 
@@ -330,8 +326,8 @@ installs global instructions nor enables native instructions hooks or agents.
 - **Authority** — authored frontmatter in `claude/agents/*.md`, generated templates in
   `codex/agents/*.toml`, item classification in `compose/domains.json`, namespaced native
   plugin compilation in `compose/instructions_catalog.py`, and Claude plugin validation in
-  `compose/instructions_session.py`. Legacy Codex registration remains in
-  `codex/config-additions.toml` only for the compatibility path.
+  `compose/instructions_session.py`. `codex/config-additions.toml` is the Codex registration the retired
+  global installer wrote; migration reads it to recognize what to remove.
 
 ### Launch contract
 
@@ -378,7 +374,6 @@ installs global instructions nor enables native instructions hooks or agents.
   `claude/settings.template.json`, shared validation/compilation in
   `compose/instructions_catalog.py`, immutable assets in `compose/instructions_store.py`, and
   Claude plugin/Codex session-config delivery in `compose/instructions_session.py`.
-  Legacy settings merge/removal remains compatibility-only.
 
 ### Guides
 
@@ -435,8 +430,7 @@ installs global instructions nor enables native instructions hooks or agents.
   in `claude/guides/`, stable item metadata in `compose/domains.json`, private
   tree/path compilation in `compose/instructions_catalog.py`,
   and snapshot retention in `compose/instructions_store.py`. The default installer does not
-  copy them into native global discovery paths; `deploy_tree` in `install.sh` remains a
-  legacy compatibility writer. `INSTALL.md` owns the public installation entry and
+  copy them into native global discovery paths. `INSTALL.md` owns the public installation entry and
   source-acquisition procedure. `compose/setup/START.md` is a separate installation
   procedure resolved by `compose/instructions_setup_cli.py`; it is not a discovered skill or
   selected instructions body. The conversation collects choices and displays the reviewed
@@ -560,12 +554,10 @@ Checked by repository gates or deterministic runtime validators:
 - the receipt chain end to end for every preset and host the config declares, on the
   seat each plan projects (`gates/check-receipt-chain.py`) — and it reports, every run,
   which hosts' panel dispatch is not yet adapter-backed
-- **this catalog against the code** (`gates/check-surfaces.py`), in two directions: an
-  authority path below that matches no file is a stale declaration, and a deploy target
-  no surface claims is a delivery route the catalog does not know about. Its deploy
-  extractor currently sees the legacy `deploy_*` call sites, not files copied indirectly
-  through the private package manifest; package coverage for the latter belongs to
-  `gates/check-package.sh` and the packaged-flow test.
+- **this catalog against the code** (`gates/check-surfaces.py`): an authority path below
+  that matches no file is a stale declaration. A delivery route the catalog does not know
+  about is not visible to it, because the private installer copies the package's own file
+  list; package coverage belongs to `gates/check-package.sh` and the packaged-flow test.
 
 Structural claims above are re-derived from code. **The admission bars are not.** What a
 surface *should* accept, and how it fails when misused, is design judgment carried
@@ -575,9 +567,8 @@ not as findings.
 
 Not checked, and therefore a judgment every time:
 
-- **a surface reached through indirect private-release copy or per-call injection.** The
-  surfaces gate sees literal legacy deploy targets; it cannot infer that a new snapshot
-  field reached a host. Loader, invocation, child, and resume claims need their own
+- **a surface reached through the private-release copy or per-call injection.** The
+  surfaces gate cannot infer that a new snapshot field reached a host. Loader, invocation, child, and resume claims need their own
   real-path evidence.
 - whether Claude Desktop loads a given bundle, and which bundle it has installed; the
   route was measured on one Desktop version, not gated

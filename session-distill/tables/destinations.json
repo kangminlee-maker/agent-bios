@@ -3,86 +3,16 @@
   "classes_from": "schemas/run.schema.json properties.destinations.required",
   "writers": [
     {
-      "writer": "compose/assemble.py",
-      "destinations": [
-        {
-          "override": "CLAUDE_CONFIG_DIR",
-          "class": "install_roots",
-          "derived_at_line": 800
-        },
-        {
-          "override": "CODEX_HOME",
-          "class": "install_roots",
-          "derived_at_line": 801
-        }
-      ],
-      "writes_without_override": "install_roots",
-      "fixed_roots": [
-        {
-          "derived_at_line": 802,
-          "root": "state_dir = pathlib.Path(args.state_dir or pathlib.Path.home() / \".local/share/agent-bios\")"
-        }
-      ],
-      "$comment": "Compiles the instruction payload into the two config homes and the state root; the run hands it the environment it must write under.",
-      "root_from": "home",
-      "channels": {
-        "path_arguments": {
-          "tokens": [
-            "--state-dir"
-          ],
-          "reason": "`--state-dir` is how the run gives it the state root instead of letting it derive one: the option wins over AGENT_BIOS_STATE_DIR and over the HOME fallback, and an argument cannot be inherited by a child the way a variable can."
-        }
-      },
-      "release_1_invoked": false
-    },
-    {
-      "writer": "compose/canary.sh",
-      "destinations": [
-        {
-          "override": "AGENT_BIOS_STATE_DIR",
-          "class": "install_roots",
-          "derived_at_line": 45
-        },
-        {
-          "override": "CLAUDE_CONFIG_DIR",
-          "class": "install_roots",
-          "derived_at_line": 14
-        }
-      ],
-      "$comment": "The install canary writes its marker under the state root and the Claude config home to prove a deploy reached them.",
-      "release_1_invoked": false
-    },
-    {
       "writer": "compose/instructions-state.py",
-      "destinations": [
-        {
-          "override": "CLAUDE_CONFIG_DIR",
-          "class": "install_roots",
-          "derived_at_line": 49
-        },
-        {
-          "override": "CODEX_HOME",
-          "class": "install_roots",
-          "derived_at_line": 50
-        }
-      ],
       "writes_without_override": "install_roots",
       "fixed_roots": [
         {
-          "derived_at_line": 45,
+          "derived_at_line": 39,
           "root": "STATE_DIR = pathlib.Path.home() / \".local/share/agent-bios\""
         }
       ],
-      "$comment": "Reads and rewrites the private installation's stored state under the state root and both config homes.",
+      "$comment": "Projects the launcher's status record under the state root.",
       "root_from": "home",
-      "channels": {
-        "path_arguments": {
-          "tokens": [
-            "--state-dir"
-          ],
-          "reason": "`--state-dir` is the root the run passes; the environment and the HOME fallback are only read when it is absent."
-        }
-      },
       "release_1_invoked": false
     },
     {
@@ -273,27 +203,6 @@
       "release_1_invoked": false
     },
     {
-      "writer": "compose/prune-backups.py",
-      "writes_without_override": "install_roots",
-      "fixed_roots": [
-        {
-          "derived_at_line": 234,
-          "root": "state = pathlib.Path(args.state_dir or pathlib.Path.home() / \".local/share/agent-bios\")"
-        }
-      ],
-      "$comment": "Prunes backups under the state root.",
-      "root_from": "home",
-      "channels": {
-        "path_arguments": {
-          "tokens": [
-            "--state-dir"
-          ],
-          "reason": "`--state-dir` is the root the run passes; pruning is the one operation where a wrong root deletes rather than writes, so it is given rather than derived."
-        }
-      },
-      "release_1_invoked": false
-    },
-    {
       "writer": "compose/windows_deploy.py",
       "destinations": [
         {
@@ -320,51 +229,15 @@
     },
     {
       "writer": "install.sh",
-      "destinations": [
-        {
-          "override": "CLAUDE_CONFIG_DIR",
-          "class": "install_roots",
-          "derived_at_line": 43
-        },
-        {
-          "override": "CODEX_HOME",
-          "class": "install_roots",
-          "derived_at_line": 44
-        },
-        {
-          "override": "ZDOTDIR",
-          "class": "launcher_shell_integration",
-          "derived_at_line": 56
-        }
-      ],
       "writes_without_override": "install_roots",
       "fixed_roots": [
         {
-          "derived_at_line": 48,
+          "derived_at_line": 41,
           "root": "STATE_DIR=\"$HOME/.local/share/agent-bios\""
         }
       ],
-      "fallbacks": [
-        {
-          "override": "CLAUDE_CONFIG_DIR",
-          "literal": "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-        },
-        {
-          "override": "CODEX_HOME",
-          "literal": "${CODEX_HOME:-$HOME/.codex}"
-        }
-      ],
-      "fallback_source": "install.sh",
-      "$comment": "The compatibility installer. It resolves both config homes and ZDOTDIR from the environment AND fixes STATE_DIR, BIN_DIR and LAUNCH_DIR from $HOME with no override at all (install.sh:48, :47, :45) — which is why an AGENT_BIOS_STATE_DIR row for this writer certified a value it cannot use.",
+      "$comment": "The command front end. It writes one file itself, the update check's cache, under a STATE_DIR it fixes from $HOME with no override; every installation write belongs to compose/instructions_install.py.",
       "root_from": "home",
-      "channels": {
-        "path_arguments": {
-          "tokens": [
-            "--state-dir"
-          ],
-          "reason": "`--state-dir` is the root the run passes, ahead of AGENT_BIOS_STATE_DIR and ahead of the `$HOME/.local/share/agent-bios` fallback in its own source."
-        }
-      },
       "release_1_invoked": false
     },
     {
@@ -673,12 +546,5 @@
       "release_1_invoked": true
     }
   ],
-  "not_a_destination": [
-    {
-      "writer": "install.sh",
-      "override": "AGENT_BIOS_UNINSTALL_ARCHIVE",
-      "reason": "The uninstall archive is written only by `install.sh uninstall`, which no operation in §10.6's vocabulary invokes.",
-      "derived_at_line": 1349
-    }
-  ]
+  "not_a_destination": []
 }

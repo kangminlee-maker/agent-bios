@@ -101,9 +101,7 @@ that the name is taken.
    state live under `$AGENT_BIOS_INSTRUCTIONS_DIR`, defaulting to
    `~/.config/agent-bios/corpus`, with a separate `learnings/<host>/` directory
    for each host. Changing that private root does not move the transport slot.
-   `--config-dir` is accepted only with `AGENT_BIOS_LEGACY_INSTALL=1`, where
-   it overrides the native host home; `$CLAUDE_CONFIG_DIR` / `$CODEX_HOME` do
-   not relocate private records. Use `--no-upload` for local-only capture or
+   `$CLAUDE_CONFIG_DIR` / `$CODEX_HOME` do not relocate private records. Use `--no-upload` for local-only capture or
    `--dry-run` for validation without writes or uploads. An isolated test home
    must also isolate any explicitly configured private roots.
 2. **Nothing else.** There is no second source and no fallback: an unset slot
@@ -121,12 +119,8 @@ inherit an endpoint it was never given.
 
 No environment variable, config key, or shipped file holds an endpoint value.
 
-`AGENT_BIOS_LEGACY_INSTALL=1` is a compatibility selector for legacy local
-storage/projection behavior. It is not a transport configuration source: it
-cannot supply an endpoint, token, auth scope, request header, or client budget.
-`gates/check-endpoints.py` names this one nontransport environment read and
-requires the collector to keep exercising it; any additional environment read
-remains a gate failure until it is classified with the same scope.
+`gates/check-endpoints.py` names the environment reads the collector may make for
+host-local storage; any additional one is a gate failure until it is classified there.
 
 ## Zero egress by default
 
@@ -147,11 +141,7 @@ tripwire-scanned for network primitives; the scan is a tripwire, and the proof
 of no-egress is review of those shipped files. The ingest-learning wire
 contract itself is exercised live against a loopback server (path, method,
 token header, content type, settle statuses, client budget defaults), so a
-dead-code evasion of the static anchors still fails on the wire. The
-compatibility installed-artifact half — the transport slot directory absent and no
-transport resolving on scenario homes, with the installed hook registration equal to
-the template — is asserted by `gates/test-install-guides.sh` on its explicit legacy
-installation route.
+dead-code evasion of the static anchors still fails on the wire.
 
 ## Local setup, instruction import, and app context
 

@@ -324,7 +324,7 @@
       ],
       "guard": "unguarded",
       "anchor": "wrappers/codex-*.sh",
-      "desc": "An internal dispatch script loaded from the selected package; explicit legacy installation also deploys wrapper copies",
+      "desc": "An internal dispatch script loaded from the selected package",
       "evidence": "codex-run"
     },
     {
@@ -374,9 +374,9 @@
         "P6"
       ],
       "guard": "partial",
-      "anchor": "install.sh deploy_file, compose/instructions_install.py InstructionsInstaller.install, compose/instructions_app.py, compose/app_bridge/agents/openai.yaml",
-      "desc": "A bounded owned write: private releases and launcher projections, an explicitly registered app discovery link, or native instructions destinations on the compatibility route",
-      "evidence": "deploy_file() {"
+      "anchor": "compose/instructions_install.py InstructionsInstaller.install, compose/instructions_app.py, compose/app_bridge/agents/openai.yaml",
+      "desc": "A bounded owned write: private releases and launcher projections, or an explicitly registered app discovery link",
+      "evidence": "def _expected_owned("
     },
     {
       "id": "payload-entry",
@@ -405,9 +405,9 @@
         "P5"
       ],
       "guard": "unguarded",
-      "anchor": "install.sh deploy_file, compose/instructions_install.py PRIVATE_RECORD, launch/shell_integration.py, compose/instructions_app.py",
-      "desc": "Ownership records for removal: private installation metadata, shell receipts and exact app bridge generations; legacy deployment uses manifest.txt",
-      "evidence": "MANIFEST"
+      "anchor": "compose/instructions_install.py PRIVATE_RECORD, launch/shell_integration.py, compose/instructions_app.py",
+      "desc": "Ownership records for removal: private installation metadata, shell receipts and exact app bridge generations",
+      "evidence": "PRIVATE_RECORD"
     },
     {
       "id": "state-artifact",
@@ -421,7 +421,7 @@
         "P6"
       ],
       "guard": "partial",
-      "anchor": "compose/instructions_store.py, compose/instructions_session.py, compose/instructions_transaction.py, compose/instructions_understand.py, compose/instructions-state.py, compose/prune-backups.py, compose/write-update-cache.py, compose/instructions_install.py, compose/instructions_import.py, compose/instructions_app.py, compose/instructions_setup_cli.py",
+      "anchor": "compose/instructions_store.py, compose/instructions_session.py, compose/instructions_transaction.py, compose/instructions_understand.py, compose/instructions-state.py, compose/write-update-cache.py, compose/instructions_install.py, compose/instructions_import.py, compose/instructions_app.py, compose/instructions_setup_cli.py",
       "desc": "Persisted private sources, import evidence and receipts, baselines, immutable snapshots, native pins, app context receipts, setup review/outcome receipts and transaction journals; each has owning writers and readers",
       "evidence": "class InstructionsStore:"
     },
@@ -436,8 +436,8 @@
         "P5"
       ],
       "guard": "unguarded",
-      "anchor": "compose/instructions_install.py InstructionsInstaller.migrate, compose/instructions_transaction.py, install.sh migrate_state, learn/migrate-learnings.py",
-      "desc": "An explicit transform of owned legacy state into private state, with pinned release authority and replayable cleanup; compatibility installer migrations remain on their selected route",
+      "anchor": "compose/instructions_install.py InstructionsInstaller.migrate, compose/instructions_transaction.py",
+      "desc": "An explicit transform of what the retired global installer deployed into private state, with pinned release authority and replayable cleanup",
       "evidence": "def migrate("
     },
     {
@@ -468,8 +468,8 @@
         "P6"
       ],
       "guard": "partial",
-      "anchor": "launch/shell_integration.py, compose/instructions_install.py, compose/assemble.py, codex/config-additions.toml, compose/instructions_app.py, compose/app_bridge/agents/openai.yaml",
-      "desc": "A bounded managed span or discovery entry in user-owned native state: optional shell wiring and explicit app bridge registration; globals remain preserved outside explicit legacy cleanup",
+      "anchor": "launch/shell_integration.py, compose/instructions_install.py, codex/config-additions.toml, compose/instructions_app.py, compose/app_bridge/agents/openai.yaml",
+      "desc": "A bounded managed span or discovery entry in user-owned native state: optional shell wiring and explicit app bridge registration; globals remain preserved outside explicit migration cleanup",
       "evidence": "allow_implicit_invocation: false"
     },
     {
@@ -585,21 +585,6 @@
       "evidence": "--self-test"
     },
     {
-      "id": "activation-canary",
-      "class": "ActivationCanary",
-      "name": "Activation Canary",
-      "family": "F5",
-      "icon": "🐦",
-      "pos": [
-        "P1",
-        "P5"
-      ],
-      "guard": "unguarded",
-      "anchor": "compose/canary.sh",
-      "desc": "Separates bytes being on disk from the agent actually reading them",
-      "evidence": "canary"
-    },
-    {
       "id": "measurement-instrument",
       "class": "MeasurementInstrument",
       "name": "Measurement Instrument",
@@ -625,9 +610,9 @@
         "P5"
       ],
       "guard": "unguarded",
-      "anchor": "install.sh check_prereqs, compose/instructions_install.py, compose/instructions_setup.py",
+      "anchor": "compose/instructions_setup.py, compose/instructions_install.py, install.sh",
       "desc": "Locally probed host tools and interpreters; explicit setup offers available fixed installation commands, while manual account/configuration steps remain separate",
-      "evidence": "missing prerequisite: git"
+      "evidence": "Python 3.12 or newer is required for the installer"
     },
     {
       "id": "terminology-authority",
@@ -671,7 +656,7 @@
       "card": "one-to-many",
       "kind": "requires",
       "guard": "gated",
-      "desc": "The private compiler emits router links for selected relevant guides; legacy global pointers remain only on the retained deployment route"
+      "desc": "The private compiler emits router links for selected relevant guides"
     },
     {
       "id": "hook-enforces-guide",
@@ -731,7 +716,7 @@
       "card": "one-to-many",
       "kind": "projects_to",
       "guard": "gated",
-      "desc": "The private catalog compiler composes selected items into an activated snapshot; the legacy assembler composes a global bundle only on its retained legacy route"
+      "desc": "The private catalog compiler composes selected items into an activated snapshot"
     },
     {
       "id": "assembler-registers-hook",
@@ -741,7 +726,7 @@
       "card": "one-to-many",
       "kind": "controls",
       "guard": "gated",
-      "desc": "The private compiler emits selected native event carriers for per-session host delivery; the explicit legacy assembler merges its owned settings registrations"
+      "desc": "The private compiler emits selected native event carriers for per-session host delivery"
     },
     {
       "id": "distill-produces-learning",
@@ -861,7 +846,7 @@
       "card": "one-to-many",
       "kind": "controls",
       "guard": "partial",
-      "desc": "Private install stores a pinned release and owns launcher projections; the explicit legacy install route writes native instructions destinations"
+      "desc": "Private install stores a pinned release and owns launcher projections"
     },
     {
       "id": "deploy-records-manifest",
@@ -871,7 +856,7 @@
       "card": "many-to-one",
       "kind": "owes_removal",
       "guard": "unguarded",
-      "desc": "Each writer preserves verifiable ownership for removal: private install metadata, shell receipt, app bridge generation or compatibility manifest"
+      "desc": "Each writer preserves verifiable ownership for removal: private install metadata, shell receipt or app bridge generation"
     },
     {
       "id": "deploy-verified-by-gate",
@@ -881,7 +866,7 @@
       "card": "many-to-many",
       "kind": "asserts",
       "guard": "unguarded",
-      "desc": "Runtime private verification and instructions tests check private writes; ontology/extract.py separately discloses legacy deploy targets without complete verify assertions"
+      "desc": "Runtime private verification and instructions tests check private writes"
     },
     {
       "id": "payload-covers-deploy",
@@ -941,7 +926,7 @@
       "card": "many-to-one",
       "kind": "owes_removal",
       "guard": "partial",
-      "desc": "User-owned files require bounded span cleanup; the private shell receipt and explicit legacy migration preserve surrounding bytes"
+      "desc": "User-owned files require bounded span cleanup; the private shell receipt and explicit migration preserve surrounding bytes"
     },
     {
       "id": "subcommand-advertises",
@@ -984,16 +969,6 @@
       "desc": "The parity driver invokes the declared negative-control entrypoints"
     },
     {
-      "id": "canary-proves-load",
-      "name": "confirms_load",
-      "from": "activation-canary",
-      "to": "instructions-rule",
-      "card": "one-to-many",
-      "kind": "asserts",
-      "guard": "unguarded",
-      "desc": "Bytes on disk is not the agent reading them"
-    },
-    {
       "id": "instrument-measures-guide",
       "name": "measures",
       "from": "measurement-instrument",
@@ -1021,7 +996,7 @@
       "card": "one-to-many",
       "kind": "precedes",
       "guard": "unguarded",
-      "desc": "Explicit migrate coordinates legacy cleanup and private installation; compatibility install runs its own migrations before deploy writes"
+      "desc": "Explicit migrate retires what the global installer deployed, then installs privately"
     },
     {
       "id": "subcommand-provisions-runtime",
@@ -1041,7 +1016,7 @@
       "card": "one-to-many",
       "kind": "projects_to",
       "guard": "partial",
-      "desc": "Private installation writes its ownership record, baseline reference and status; compatibility install writes its version marker"
+      "desc": "Private installation writes its ownership record, baseline reference and status"
     },
     {
       "id": "preset-selects-tier",
@@ -1071,7 +1046,7 @@
       "card": "one-to-many",
       "kind": "controls",
       "guard": "unguarded",
-      "desc": "CLAUDE_CONFIG_DIR and CODEX_HOME relocate destinations only on the retained legacy deployment route; private instructions state uses its own roots"
+      "desc": "CLAUDE_CONFIG_DIR and CODEX_HOME name the native host roots that migration cleans up; AGENT_BIOS_STATE_DIR and ZDOTDIR relocate private destinations"
     },
     {
       "id": "manifest-determines-removal",
@@ -1081,7 +1056,7 @@
       "card": "one-to-one",
       "kind": "controls",
       "guard": "unguarded",
-      "desc": "Private install records, shell receipts and verified app bridge generations determine bounded removal; compatibility uninstall replays manifest.txt"
+      "desc": "Private install records, shell receipts and verified app bridge generations determine bounded removal"
     },
     {
       "id": "prereq-gates-install",
@@ -1111,7 +1086,7 @@
       "card": "one-to-many",
       "kind": "precedes",
       "guard": "unguarded",
-      "desc": "The explicit legacy install route runs migrate_user_presets before overwriting profiles.toml"
+      "desc": "Migration retires the global deployment before its install phase writes the private one"
     },
     {
       "id": "map-projects-lexicon",
@@ -1215,14 +1190,12 @@
     }
   ],
   "derived": {
-    "note": "Extracted by ontology/extract.py from real source. ontology/check-ontology.py fails if these drift from code. Deploy counts cover the explicit legacy installer call sites.",
-    "deploy_targets": 16,
-    "deploy_uncovered": 3,
+    "note": "Extracted by ontology/extract.py from real source. ontology/check-ontology.py fails if these drift from code.",
     "guides": 21,
     "domains": 5,
     "tier_bindings": 8,
     "subcommands": 18,
-    "payload_files": 113
+    "payload_files": 109
   },
   "golden_relationships": [
     {
@@ -1263,7 +1236,7 @@
       "title": "deploy / verify coverage",
       "binds": "P4→P6",
       "status": "partial",
-      "verification": "ontology/extract.py compares explicit legacy deploy and verify sites. Private install verification and instructions tests separately check pinned releases and owned projections",
+      "verification": "Private install verification and instructions tests check pinned releases and owned projections",
       "serves": [
         "PU-5"
       ]
@@ -1273,7 +1246,7 @@
       "title": "deploy / removal coverage",
       "binds": "P4",
       "status": "unguarded",
-      "verification": "Private ownership records and shell receipts determine bounded removal; explicit legacy deployment uses its manifest and region removers",
+      "verification": "Private ownership records and shell receipts determine bounded removal",
       "serves": [
         "PU-7",
         "PU-18"
@@ -1509,110 +1482,6 @@
           }
         ]
       },
-      "legacy-install": {
-        "source": "install.sh cmd_install under AGENT_BIOS_LEGACY_INSTALL=1",
-        "steps": [
-          {
-            "step": "check_prereqs (git/python3>=3.12/zsh/codex/claude)",
-            "entity": "host-prerequisite"
-          },
-          {
-            "step": "migrate_state",
-            "entity": "migration"
-          },
-          {
-            "step": "assemble_packaged or deploy the instructions",
-            "entity": "instructions-assembler"
-          },
-          {
-            "step": "deploy_file / deploy_glob",
-            "entity": "deploy-target"
-          },
-          {
-            "step": "register_hooks_full",
-            "entity": "hook"
-          },
-          {
-            "step": "migrate_learnings",
-            "entity": "learning-record"
-          },
-          {
-            "step": "codex_config_additions merge",
-            "entity": "user-owned-region"
-          },
-          {
-            "step": "deploy the wrappers",
-            "entity": "wrapper"
-          },
-          {
-            "step": "migrate_user_presets",
-            "entity": "preset-mode"
-          },
-          {
-            "step": "deploy profiles.toml",
-            "entity": "tier-binding"
-          },
-          {
-            "step": "deploy shell.zsh",
-            "entity": "shell-interception"
-          },
-          {
-            "step": "handle_capabilities",
-            "entity": "capability"
-          },
-          {
-            "step": "provision-venv.sh",
-            "entity": "managed-runtime"
-          },
-          {
-            "step": "add_zsh_hook",
-            "entity": "shell-interception"
-          },
-          {
-            "step": "write the version marker",
-            "entity": "state-artifact"
-          },
-          {
-            "step": "append to the manifest",
-            "entity": "deployment-manifest"
-          },
-          {
-            "step": "cmd_verify",
-            "entity": "gate"
-          },
-          {
-            "step": "native host discovers the installed instruction entry",
-            "entity": "instructions-rule"
-          }
-        ],
-        "ordering": [
-          [
-            "migration",
-            "deploy-target"
-          ]
-        ]
-      },
-      "legacy-uninstall": {
-        "source": "install.sh cmd_uninstall under AGENT_BIOS_LEGACY_INSTALL=1",
-        "steps": [
-          {
-            "step": "migrate_state",
-            "entity": "migration"
-          },
-          {
-            "step": "codex_config_additions remove",
-            "entity": "user-owned-region"
-          },
-          {
-            "step": "replay the manifest",
-            "entity": "deployment-manifest"
-          },
-          {
-            "step": "remove_zsh_hook",
-            "entity": "shell-interception"
-          }
-        ]
-      },
       "session-activation": {
         "source": "launch/agent-launch.py main -> InstructionsStore.snapshot -> instructions_session.launch",
         "steps": [
@@ -1650,7 +1519,7 @@
             "entity": "cli-subcommand"
           },
           {
-            "step": "pin the release and capture bounded legacy inputs",
+            "step": "pin the release and capture bounded inputs of the global deployment",
             "entity": "migration"
           },
           {
@@ -1665,6 +1534,12 @@
             "step": "install the pinned private release and verify completion",
             "entity": "deploy-target"
           }
+        ],
+        "ordering": [
+          [
+            "migration",
+            "deploy-target"
+          ]
         ]
       },
       "reset": {
@@ -2274,7 +2149,7 @@
         "q": "Under which condition does install take a different path, and what changes about what verify may assert?",
         "resolver": {
           "kind": "none",
-          "gap": "Private setup, machine install and explicit legacy routes are named, but their input-mode preconditions and verification outcomes are not represented as traversable branch predicates"
+          "gap": "Private setup and machine install routes are named, but their input-mode preconditions and verification outcomes are not represented as traversable branch predicates"
         },
         "serves": [
           "PU-13"
@@ -2341,7 +2216,7 @@
       "id": "EC-3",
       "title": "Add a deploy target",
       "entity": "deploy-target",
-      "situation": "install.sh gains a new deploy_file/deploy_glob call."
+      "situation": "InstructionsInstaller gains a new owned projection."
     },
     {
       "id": "EC-4",
@@ -2545,16 +2420,6 @@
         ],
         "answered_foreclosure_questions": [
           {
-            "q": "canary echoes ONE bundle rev marker. If catalog items load independently, does that probe still prove what loaded — and does the prune it authorizes then delete the wrong thing?",
-            "a": "Nothing is foreclosed, because the rev was never the authorization. `learn/migrate-learnings.py::placed_here` is, and it asks the filesystem whether the promoted anchor is in this user's deployed corpus rather than trusting build-time audience metadata, which is per-item evidence that survives packages diverging. The rev (`corpus_loaded`) is a coarser precondition above it, and non-core packages are refused outright — `pkgid.resolve(p) != CORE` keeps, on the stated grounds that only core's composition can be confirmed today, with `foreign package -> KEEP` as a self-test control. So per-package loading cannot cause a wrong delete under current code. The requirement this leaves belongs to the stage that makes non-core packages prunable, not to today's work: presence is exactly what PU-13 says cannot prove loading, so when a foreign package becomes prunable, `placed_here` must be paired with per-package loading evidence. One global rev cannot supply that, and the failure it would allow is deployed-but-not-loaded content authorizing an unrecoverable delete.",
-            "answered_on": "2026-08-03"
-          },
-          {
-            "q": "Full mode writes the corpus into the entry file the user then owns and edits — how does a package get added later?",
-            "a": "User edits and additions are managed as a separate version from ours. Once our content and theirs are separable, adding a package edits only our side.",
-            "answered_on": "2026-07-31"
-          },
-          {
             "q": "Per-package removal needs to know which bytes came from which package, and nothing records that.",
             "a": "It does not need byte provenance. Removal is by artifact bundle — a set of versions — so install and uninstall need not be traceable to individual bytes.",
             "answered_on": "2026-07-31"
@@ -2631,13 +2496,12 @@
         },
         "no_declaration_because": "nothing states that the ownership rule is packaged-mode-only, and nothing states that those two spans are exempt from the removal half.",
         "was": "the demoted PU-14, which is why GR-12 needed a new root",
-        "blocks": [
-          "GR-12"
-        ],
+        "blocks": [],
         "status": "decided",
         "decided_on": "2026-07-31",
         "choice": "Keep the rule and fix the code, with one refinement the implementation forced: full mode's entry file stays a deploy target. In that mode the entry file IS the corpus, so not manifesting it would leave the whole corpus behind after uninstall — trading data loss for junk the user cannot identify as ours. The real defect was that uninstall deleted with no backup while install backs up before overwriting. That asymmetry is closed, and the two merge-only spans now have removers.",
-        "prevents": "gates/test-assemble.sh scenario S7 — our settings registration and the AGENTS.md central region are removed, another tool's hook and the personal section survive."
+        "prevents": "Nothing: the subject is retired.",
+        "outcome": "The global installer this row judged was retired on 2026-12-26; its sites no longer exist and no obligation remains."
       },
       {
         "id": "CT-2",
@@ -2653,8 +2517,8 @@
         "status": "decided",
         "decided_on": "2026-07-31",
         "choice": "Transitional, with the end condition now stated. The two modes are not two permanent contracts: a full install must be able to gain a corpus package later, and removal must work both wholesale and per package. The install SHAPES may differ; what must converge is the capability. The preferred route is fetching additional corpus from inside the service after install rather than re-running a different install mode.",
-        "prevents": "PT-1 carries the requirement, so a foreclosure question is admitted against any work that would make post-install package acquisition harder.",
-        "outcome": "Closed by landing the end condition rather than by choosing a side: the modes converged the same day the decision was recorded."
+        "prevents": "Nothing: the subject is retired.",
+        "outcome": "The global installer this row judged was retired on 2026-12-26; its sites no longer exist and no obligation remains."
       }
     ]
   },
@@ -2677,7 +2541,8 @@
         "retro_note": "The graph carried status `violated` — the judgement that this gap is a defect rather than a licensed exemption — with no record that the second reading was considered. The status was authored; it read as observed.",
         "decided_on": "2026-07-31",
         "choice": "Declare the three exempt rather than add assertions.",
-        "rationale": "A wrapper and the agents directory are re-deployed in full on every install, so drift between source and deployed copy is self-healing on the next run and a byte assertion buys little. GR-4's status stops being `violated`; the exemption is the answer, not the absence of a check."
+        "rationale": "A wrapper and the agents directory are re-deployed in full on every install, so drift between source and deployed copy is self-healing on the next run and a byte assertion buys little. GR-4's status stops being `violated`; the exemption is the answer, not the absence of a check.",
+        "outcome": "The global installer this row judged was retired on 2026-12-26; its sites no longer exist and no obligation remains."
       },
       {
         "id": "D-2",
@@ -2696,7 +2561,8 @@
         "decided_on": "2026-07-31",
         "choice": "Neither option as posed. Everything removed leaves as ONE archive outside every managed path, and every managed location is then purged — state dir, backups, cache, venv, and the loose .bak-* copies sitting in the user's own config dirs. The archive can be collected centrally or deleted in a single act.",
         "rationale": "The two constraints were only in conflict while the copy had to STAY on the machine. Moving it into one handoff artifact satisfies both at once, and it removes the ordering dependency: the purge no longer waits on separating the user's content from ours, because nothing is destroyed by it.",
-        "prevents": "gates/check_parity.py::uninstall_leaves_no_trace runs the real command against a throwaway HOME and asserts both halves — nothing of ours survives, and a line only the user wrote is inside the archive."
+        "prevents": "Nothing: the subject is retired.",
+        "outcome": "The global installer this row judged was retired on 2026-12-26; its sites no longer exist and no obligation remains."
       }
     ]
   }
