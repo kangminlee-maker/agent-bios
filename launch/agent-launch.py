@@ -438,16 +438,23 @@ REVIEW_SETUPS = {
             "what the material states, each further frontier-tier reviewer derives one "
             "side it leaves unstated, every one a fresh process at xhigh effort."
         ),
-        # The lead for both hosts. DEEP_REVIEW_PROCEDURE follows it, rendered by
-        # `deep_reviewer_clause` for the seat the reviewers run on. The guide is an item a
-        # user selects apart from this route, so the lead sends a session to it where its
-        # instructions name it, and the procedure that follows is whole without it.
+        # When a session of this setup runs the route: at its review gates, in the words
+        # every reviewing setup uses, and when its user asks for a review. A host takes a
+        # review its user asks for as work of its own, and a route that costs several
+        # reviewers is then left unrun, so the sentence names that request. The procedure
+        # follows it in the contract (`deep_review_route`).
         "contract": (
-            "Deep review: where the instructions of this session name the review-request "
-            "guide, choose the perspectives and write the packets as it describes;"
+            "Use deep review when review gates fire and when the user asks for a review."
         ),
     },
 }
+# How the deep review procedure opens on every surface that states it. The guide is an
+# item a user selects apart from the route, so the opening sends a session to it where its
+# instructions name it, and the procedure that follows is whole without it.
+DEEP_REVIEW_LEAD = (
+    "Deep review: where the instructions of this session name the review-request "
+    "guide, choose the perspectives and write the packets as it describes;"
+)
 # The deep review procedure, one text for every surface that states it: the deep-review
 # setup's contract, the output of `--print-deep-review` that the deep-review skill reads,
 # and the two shipped method descriptors, which a gate holds equal to it. The slots are
@@ -1659,7 +1666,8 @@ PRINT_DEEP_REVIEW_FLAG = "--print-deep-review"
 def print_deep_review_command(host: str, config_path: pathlib.Path) -> int:
     """Print the deep review procedure for a session on `host`, with the reviewer command
     this installation resolves. It is what the deep-review skill reads, and the text a
-    deep-review launch on the same host carries in its contract."""
+    deep-review launch on the same host carries in its contract after the sentence that
+    says when the session runs it."""
     if host not in LAUNCH_HOSTS:
         raise LaunchError(
             f"no session runs on host {host!r}; known hosts: {', '.join(LAUNCH_HOSTS)}"
@@ -1681,14 +1689,14 @@ def print_deep_review_command(host: str, config_path: pathlib.Path) -> int:
             f"this profile starts no deep reviewer for a session on {host}: neither host's "
             f"CLI resolves ({', '.join(LAUNCH_HOSTS)})"
         )
-    route = deep_review_route(plan)
+    procedure = deep_review_procedure(plan)
     cause = deep_review_cause(plan)
     if cause:
-        route = (
+        procedure = (
             f"{cause[0].upper()}{cause[1:]}, so the reviewers run on the family of this "
-            f"session. {route}"
+            f"session. {procedure}"
         )
-    print(route)
+    print(procedure)
     return 0
 
 
@@ -4959,9 +4967,18 @@ def deep_reviewer_clause(plan: dict[str, Any]) -> str:
     return clause
 
 
+def deep_review_procedure(plan: dict[str, Any]) -> str:
+    """The deep review procedure as a session reads it: the opening and the procedure for
+    the seat. It is what `--print-deep-review` prints, for a session that runs it because
+    the user asked."""
+    return f"{DEEP_REVIEW_LEAD} {deep_reviewer_clause(plan)}"
+
+
 def deep_review_route(plan: dict[str, Any]) -> str:
-    """The whole deep route as a session reads it: the lead and the procedure."""
-    return f"{REVIEW_SETUPS['deep-review']['contract']} {deep_reviewer_clause(plan)}"
+    """The deep setup's review section of a contract: when the session runs the route,
+    then the procedure. A session launched under the setup is told when; a session that
+    reads the printed procedure is not, so its own setup keeps deciding its review gates."""
+    return f"{REVIEW_SETUPS['deep-review']['contract']} {deep_review_procedure(plan)}"
 
 
 def deep_review_cause(plan: dict[str, Any]) -> str | None:

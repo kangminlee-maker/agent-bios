@@ -15669,16 +15669,45 @@ def deep_review_surface(fx):
         except (IndexError, ValueError, StopIteration):
             return ""
 
+    # When a session runs a review route is part of the route. Every reviewing setup says
+    # "when review gates fire", on both hosts. The deep setup's sentence also names the
+    # review its user asks for: a Codex session whose contract stated the procedure, with
+    # or without the review gates, reviewed a four-file change alone and started no
+    # reviewer, and one whose contract named the user's request started them. The sentence
+    # opens the deep setup's section of the contract. The printed procedure does not carry
+    # it: a session of another setup reads that text through the skill, and its own setup
+    # keeps deciding its review gates.
+    occasion = "when review gates fire"
+    asked = "when the user asks for a review"
+    if asked not in launcher_module.REVIEW_SETUPS["deep-review"]["contract"]:
+        mark_fail(
+            f"agent-launch review setup deep-review does not say {asked!r} in its contract "
+            f"sentence: {launcher_module.REVIEW_SETUPS['deep-review']['contract']!r}"
+        )
+    for setup_name in launcher_module.REVIEW_SETUPS:
+        if setup_name == "none":
+            continue
+        for host in launcher_module.LAUNCH_HOSTS:
+            sentence = launcher_module.setup_contract(
+                {"host": host, "backends": config.get("backends", {})}, setup_name
+            )
+            if occasion not in sentence:
+                mark_fail(
+                    f"agent-launch review setup {setup_name} on {host} does not say "
+                    f"{occasion!r} in its contract sentence: {sentence[:200]!r}"
+                )
+    when = launcher_module.REVIEW_SETUPS["deep-review"]["contract"]
+
     def procedure_on(profile, seat):
-        """The deep route a session reads when its reviewers start on `seat` from
-        `profile`: the lead and the whole procedure, every slot written out here. Compared
+        """The deep procedure a session reads when its reviewers start on `seat` from
+        `profile`: the opening and the whole procedure, every slot written out here. Compared
         whole, because a sentence changed for one launch condition passed a check that
         read how each sentence opens."""
         start = shlex.join([
             sys.executable, str(launcher.resolve()), "--config", os.path.abspath(profile),
             runner_flag, seat, frontier[seat], effort,
         ])
-        return launcher_module.REVIEW_SETUPS["deep-review"]["contract"] + " " + (
+        return launcher_module.DEEP_REVIEW_LEAD + " " + (
             launcher_module.DEEP_REVIEW_PROCEDURE.format(
                 command=start, model=frontier[seat], effort=effort, host=seat,
                 severities=", ".join(launcher_module.SEVERITY_LADDER),
@@ -15699,6 +15728,14 @@ def deep_review_surface(fx):
             mark_fail(f"{label} does not start the reviewers as {start_words!r}: {text[:300]!r}")
         if not text.endswith(f"This session runs on {host}; its frontier model is {frontier[host]}."):
             mark_fail(f"{label} does not end with the host and frontier model it prints for")
+        if text != (
+            f"{procedure_on(fake_profile, seat)} This session runs on {host}; its frontier "
+            f"model is {frontier[host]}."
+        ):
+            mark_fail(
+                f"{label} prints another text than the procedure for the {seat} seat followed "
+                f"by the host and frontier model of the session: {text[:200]!r}"
+            )
         launcher_module.PINNED_CONFIG = pathlib.Path(os.path.abspath(fake_profile))
         try:
             for preset in ("deep-review", "session-distill"):
@@ -15708,15 +15745,16 @@ def deep_review_surface(fx):
                 except Exception as exc:  # noqa: BLE001 — a preset that will not build is the finding
                     mark_fail(f"agent-launch shipped {preset} on {host} did not build: {exc!r}")
                     continue
-                if launcher_module.deep_review_route(plan) != text:
+                if launcher_module.deep_review_procedure(plan) != text:
                     mark_fail(
                         f"{label} prints a procedure other than the one the shipped {preset} "
                         f"preset carries on {host}"
                     )
-                if f"Review family=cross. Review setup=deep-review: {text}" not in contract:
+                if f"Review family=cross. Review setup=deep-review: {when} {text}" not in contract:
                     mark_fail(
-                        f"agent-launch shipped {preset} on {host}: the contract does not carry "
-                        f"the deep review procedure as printed, under a cross-family line"
+                        f"agent-launch shipped {preset} on {host}: the contract does not say "
+                        f"{when!r} and then carry the deep review procedure as printed, "
+                        f"under a cross-family line"
                     )
         finally:
             launcher_module.PINNED_CONFIG = None
@@ -15899,7 +15937,10 @@ def deep_review_surface(fx):
                         ("exit status", run.returncode != 0),
                         ("summary cause", summary not in line),
                         ("summary still cross-family", f"cross-family review on {seat}" in line),
-                        ("family line and whole procedure", family_line + whole not in given),
+                        (
+                            "family line, occasion and whole procedure",
+                            f"{family_line}{when} {whole}" not in given,
+                        ),
                         ("a cross family line", "Review family=cross" in given),
                         ("other-family start", f"{runner_flag} {seat} " in given),
                     ) if bad

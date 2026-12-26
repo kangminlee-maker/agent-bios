@@ -63,6 +63,14 @@ open items it closes.
   `DEEP_REVIEW_PROCEDURE`. A launch that names the deep route carries it in its contract,
   `agent-launch --print-deep-review <session host>` prints it, and the two shipped reviewer
   descriptors hold the same words for a composable preset to bind.
+- **When a session runs it.** A session launched under the deep setup runs the procedure
+  when review gates fire and when its user asks for a review: its contract says so ahead
+  of the procedure. The review gates are in the words every reviewing setup uses. The
+  user's request is named because a host takes a review its user asks for as work of its
+  own, and a route that costs several reviewers is then left unrun. How many reviewers
+  the material needs stays the session's judgment. A session of another setup runs the
+  procedure when its user asks for it, through the skill, so the printed procedure names
+  no occasion and that session's own setup keeps deciding its review gates.
 - **Which launch reviews how.** `balanced` and `fast-batch` review with the CLI's built-in
   code review: `/code-review` in Claude Code, `codex review` in Codex. `deep-review` and
   `session-distill` name the deep route on the other family. No shipped preset carries the
@@ -107,11 +115,11 @@ open items it closes.
 | `[capabilities.claude-headless]`, `[capabilities.codex-exec]` | the host CLI itself, each offered on its own host through that adapter |
 | `DEEP_REVIEW_PROCEDURE` | the procedure text, slots unfilled: `{command}`, `{model}`, `{host}`, `{severities}` |
 | `[review_methods.claude-headless]`, `[review_methods.codex-exec]` | instructions equal to that constant; `{command}` renders as the whole start of one reviewer (the runner, the profile, the bound host, model and effort), and `{host}` and `{model}` name what the session swaps when it moves a failed reviewer's perspective to its own family |
-| `review_setup = "deep-review"` | "Deep review: where the instructions of this session name the review-request guide, choose the perspectives and write the packets as it describes;" followed by the procedure, filled for the seat the reviewers run on, and the session's own host and frontier model when the seat is the other family |
+| `review_setup = "deep-review"` | "Use deep review when review gates fire and when the user asks for a review." and then the procedure as printed: its opening (`DEEP_REVIEW_LEAD`), "Deep review: where the instructions of this session name the review-request guide, choose the perspectives and write the packets as it describes;", followed by the procedure text, filled for the seat the reviewers run on, and the session's own host and frontier model when the seat is the other family |
 | `presets.deep-review`, `presets.session-distill` | `review_setup = "deep-review"`, on the other family |
 | `review_setup = "slash-review"` | Claude: "Use Claude Code's built-in /code-review when review gates fire."; Codex: the resolved `codex review` command with `--uncommitted`, `--base BRANCH` or `--commit SHA` |
 | `presets.balanced`, `presets.fast-batch` | `review_setup = "slash-review"`, `review_family = "same"` |
-| `--print-deep-review <session host>` (`print_deep_review_command`) | prints the review section a deep-review launch on that host carries, after the cause sentence where the reviewers run on the session's family; refuses an unknown host, tiers that are incomplete, a frontier model that does not accept `DEEP_REVIEW_EFFORT`, and a profile in which neither host's CLI resolves |
+| `--print-deep-review <session host>` (`print_deep_review_command`) | prints the procedure a deep-review launch on that host carries (`deep_review_procedure`), without the sentence that says when, after the cause sentence where the reviewers run on the session's family; refuses an unknown host, tiers that are incomplete, a frontier model that does not accept `DEEP_REVIEW_EFFORT`, and a profile in which neither host's CLI resolves |
 | `claude/skills/deep-review/SKILL.md` | runs the print option for its host, then follows the printed procedure, with the review-request guide where the session's instructions name its path |
 | `deep_seat_command` | whether a deep seat is available: the backend CLI of that host resolves, which is what the runner starts |
 | `PINNED_CONFIG` (`pin_config`) | the profile a run read, made absolute and otherwise as it was named (a `..` behind a linked folder stays); every rendered runner command names it with `--config`. `main` sets it, so it is the state of one launcher process |
@@ -191,6 +199,24 @@ sessions ran under a permission allow-list where the launch gives its own execut
 | Codex session under the `balanced` contract, asked to review a change | it ran the named `codex review --uncommitted` unchanged; inside the test's `workspace-write` sandbox the nested review could not start |
 | Claude session from the `balanced` launch, asked for the `deep-review` skill | the skill, the print option, the review-request guide, two packets, two Codex reviewers through the runner at the frontier model and `xhigh`, both reports, a final report with coverage: 7 minutes |
 | Claude session started without the launcher, `/deep-review` | the same sequence and result: 7 minutes |
+
+A plain request, "review the change", was then given to sessions of the shipped presets.
+The first three rows ran under the launch's own execution policy and the rest under the
+tests' settings: a Claude session with a permission allow-list, a Codex session in the
+`workspace-write` sandbox, where a Claude reviewer cannot reach the API and a Codex one
+cannot start, so a Codex row shows reviewers started and no report. The small change is
+one file of about 25 lines; the large one is four files with 132 added lines.
+
+| Session and contract | What ran |
+|---|---|
+| Codex, `balanced` | `codex review --uncommitted` as the contract names it, five findings reported: 75 seconds |
+| Codex, `deep-review` with the procedure and no occasion, small change | the session reviewed the change itself and started no reviewer: 53 seconds |
+| Codex, the same contract, large change | the same: 137 seconds; in the sandbox, the same |
+| Claude, the same contract | small change: reviewed itself, 43 seconds. Large change: two Codex reviewers through the runner, reports re-checked: 14 minutes |
+| "when review gates fire" alone ahead of the procedure | Claude, small change: read the review-request guide, said the change was small, reviewed itself. Codex, large change: read the guide, reviewed itself |
+| Codex, the procedure and no occasion, asked for a deep review by name | three Claude reviewers started through the runner |
+| Codex, "when review gates fire and when the user asks for a review" | two Claude reviewers started on the large change, and two on the small one |
+| Claude, the same sentence | small change: two Codex reviewers, both reports re-checked, 8 minutes. Large change: three, 15 minutes |
 
 The runner uses `--approvals-reviewer user` alone. One mechanism is enough here because
 cases where it fails to work barely exist: it is a local command-line option, and when it
@@ -294,6 +320,10 @@ words and gives the skill the reviewer command this installation resolves; that 
 
 - The two shipped deep methods carry the launcher's procedure word for word, and both name
   the runner.
+- Every reviewing setup's contract sentence says when the session runs it, on both hosts,
+  and the deep setup's names the review its user asks for. The contract of a deep launch
+  opens its review section with that sentence and then carries the procedure as printed;
+  the printed text equals the procedure alone.
 - `--print-deep-review` on each host prints exactly the review section the shipped
   `deep-review` and `session-distill` presets carry on that host, starting the reviewers on
   the other host at its frontier model and `DEEP_REVIEW_EFFORT`. With the other CLI missing
@@ -404,6 +434,24 @@ when the runner read it. The planted defects of all three rounds, twenty-five, w
 once more on the tree after these changes and each fails a check. What stood and was
 left is F-59 and the open items below. This last step was read by no reviewer.
 
+The first use of the shipped presets from sessions under the launch's own execution
+policy then showed what no round had. Asked to review a change, a Codex session of
+`balanced` ran `codex review --uncommitted` as its contract names it. A Codex session of
+`deep-review`, given the same request, reviewed the change itself and started no
+reviewer, on a one-file change and on a four-file one. A Claude session reviewed the
+one-file change itself and started two reviewers on the four-file one. The contract held
+the procedure and no word on when a session runs it, and every real run of the procedure
+until then had asked for a deep review by name. The sentence the other setups carry,
+"when review gates fire", was on the deep route before this change; put back alone it
+changed neither result. A Codex session asked for a deep review by name started the
+reviewers under the unchanged contract, and so did one given the plain request under a
+contract that names the review its user asks for. The setup's sentence now names both
+occasions, the contract carries it ahead of the procedure, the print option prints the
+procedure alone, and four planted defects of that kind each fail a check. With the
+sentence, a session sends reviewers for a change of any size once its user asks for a
+review: the one-file change took two reviewers and eight minutes where the session alone
+took under one.
+
 ## Open at the time of writing
 
 - The four shipped presets project no plan record, so `--verify-receipts` has no plan for
@@ -425,8 +473,21 @@ left is F-59 and the open items below. This last step was read by no reviewer.
   installed `deep-review --dry-run` on each host.
 - The effort a Claude reviewer actually ran at is recorded nowhere readable; the flag is
   accepted and the run completes.
-- A Codex session under the launch's own execution policy was not run for any of the three
-  paths: starting reviewers, `codex review`, the `deep-review` skill.
+- From a Codex session under the launch's own execution policy, `codex review` was run.
+  The reviewers a deep-review session starts were run to a report from Claude sessions.
+  From Codex sessions they were started in the tests' sandbox and returned no report
+  there. The `deep-review` skill was not run from a Codex session.
+- A reviewer can leave files in the temp area it may write. One Codex reviewer left a
+  folder of 83 MB under `/private/tmp`; the runner removes the folder it made for the
+  reviewer.
+- The runner starts a reviewer at the effort it is given. The contract writes the effort
+  into the command, and one Codex session started the backup at `max`.
+- The launcher gives a Codex main session its effort as `-c model_reasoning_effort=...`,
+  as before this change. codex-cli 0.180.0 prints that this form is deprecated and names
+  `--effort`.
+- The composable form states no occasion for its methods, as before this change: its
+  report opens with the grades and lists each method with its instructions. No session
+  was run on it.
 - `codex review` takes no model or effort from the launch; it runs on the user's Codex
   configuration.
 - In a session launched with a custom `--config`, the skill's print command reads the

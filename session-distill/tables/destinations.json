@@ -265,7 +265,7 @@
         {
           "override": "AGENT_BIOS_UPDATE_CHECK_STATE",
           "class": "install_roots",
-          "derived_at_line": 8660
+          "derived_at_line": 8677
         },
         {
           "override": "AGENT_LAUNCH_VERSION_FILE",
@@ -286,7 +286,7 @@
       "writes_without_override": "install_roots",
       "fixed_roots": [
         {
-          "derived_at_line": 8660,
+          "derived_at_line": 8677,
           "root": "INSTRUCTIONS_STATUS_PATH = pathlib.Path("
         }
       ],
