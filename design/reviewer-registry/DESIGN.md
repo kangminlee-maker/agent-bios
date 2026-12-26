@@ -251,6 +251,9 @@ conflated a newly *authored review* with a newly *saved file*, and as written is
 is what reconciles "new managed review always has a base panel" with "existing
 `none`/slash-only/onto-only behaviour must not change".
 
+(Amended 2026-12-26 — C54: the named setups are supported choices, and every shipped reviewing
+preset names one.)
+
 **Accepted cost of the amendment:** a user-owned preset file may carry legacy names past stage 8,
 so the compatibility reader cannot retire until a user-file migration story exists. Cheap for a
 single practitioner, and named here so retiring the reader is a decision rather than a surprise.
@@ -2434,6 +2437,37 @@ contract" do not read alike; and **deleting the declaration from the profile mak
 control pass**, which is what proves the check reads the declaration instead of carrying its own
 copy of the field list. The fixture derives its evidence from the profile for the same reason —
 declaring a new field makes the happy path carry it rather than quietly stop exercising it.
+
+**2026-12-26** — **C54: the named setups are supported choices, and every shipped reviewing preset
+names one. No shipped preset asks for a base panel.**
+
+§2 kept the named setups as a quarantined reader so that composable review could require a base
+panel. The four shipped reviewing presets then moved to composable blocks and so all carried the
+panel: three passes over three fixed perspectives with a majority vote. That panel is no longer
+wanted as what a shipped preset does. Everyday work is reviewed with the host's own code review,
+and deep work with one reviewer per perspective the session chooses.
+
+What changed:
+
+- `balanced` and `fast-batch` name `slash-review` with `review_family = "same"`: `/code-review` in
+  Claude Code, the `codex review` command in Codex. The Codex sentence names the resolved command
+  and the options that select the change, because a session given only "/review" chose the
+  subcommand itself and added settings of its own to it.
+- `deep-review` and `session-distill` name `deep-review`, cross-family. Its contract is one text,
+  `DEEP_REVIEW_PROCEDURE`, rendered for the seat: the reviewer command, and what a failed reviewer
+  leads to by the cause its CLI states. The two shipped method descriptors carry the same text
+  and a gate holds the three equal. The route no longer falls back to a native subagent review;
+  a CLI that does not resolve at launch starts the reviewers on the session's own family, which
+  is where the procedure sends any cause that stays.
+- The same procedure reaches another session that carries the `deep-review` skill, which reads
+  it from `agent-launch --print-deep-review HOST`. A session carries it where the launcher
+  activated it with the `builder-base` domain selected; its instructions then list the skill
+  among the requested procedures with the path of its file. A skill, because the package already delivers
+  skills to both hosts and a review that takes minutes is a poor fit for one tool call.
+
+What stays: composable review keeps its mandatory base panel, its receipts and the reserved
+`panel` method for a preset a user authors. The rule "managed review always has a base panel" now
+describes that schema alone, and the named setups are the other supported way to choose review.
 
 ## Related
 

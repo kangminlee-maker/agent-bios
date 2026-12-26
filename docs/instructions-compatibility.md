@@ -64,9 +64,9 @@ Dated design records, decisions, source quotations, and captured release images
 keep the names used at the time. The image `assets/instructions-studio.svg`
 is an actual 0.18.0 capture and retains its earlier Corpus Studio title.
 
-The review-request guides use *corpus* for their research dataset of review
-findings. Contributor documentation also uses it for the AGENTS.md/CLAUDE.md
-research collection. Those datasets are distinct from the Instructions component.
+Contributor documentation uses *corpus* for the AGENTS.md/CLAUDE.md research
+collection, and dated design records use it for the research dataset of review
+findings. Those datasets are distinct from the Instructions component.
 
 The reserved operation names are `publish-instructions` and `fetch-instructions`.
 Neither has a network implementation, so there is no deployed endpoint to

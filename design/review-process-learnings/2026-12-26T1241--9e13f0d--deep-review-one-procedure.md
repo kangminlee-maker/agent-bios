@@ -1,0 +1,450 @@
+---
+created_at: 2026-12-26T12:41:00+09:00
+head: 9e13f0d          # the commit the content was true at
+kind: design
+supersedes: —
+---
+
+# Deep review is one procedure with one start on either host
+
+Deep review used to be two mechanisms: on Codex one `codex exec` pass at the highest effort,
+on Claude the CLI's keyword-opened dynamic workflow. It is now one procedure, the
+review-request guide's, and every reviewer starts the same way on both hosts: a fresh CLI
+process in a folder of its own, started by the launcher's runner. This record holds what was
+decided, what was measured, what past review runs showed, what was weighed and what stays
+open. It continues `2026-12-26T0735--9e13f0d--review-guide-from-principle.md`, whose first two
+open items it closes.
+
+## What was decided
+
+- **One procedure.** One reviewer covers what the material states; each further frontier-tier
+  reviewer derives one side the material leaves unstated; the session re-checks both sides of
+  every finding and reports coverage and uncertainty. The session chooses the perspectives and
+  their number.
+- **One start.** The session runs `agent-launch --run-reviewer <host> <model> <effort>` once
+  per reviewer, with that reviewer's self-contained packet on stdin, and reads the report from
+  stdout. The runner makes an empty temporary folder, starts the host's CLI inside it
+  (`codex exec` or `claude -p`), returns the CLI's exit status and removes the folder when the
+  CLI exits or a signal the runner handles (SIGTERM, SIGHUP) stops it. Same-family and
+  cross-family reviews, with delegation on or off, use this start; no reviewer is a subagent
+  of the session. The start a session is given is one command line with every word written
+  for the shell, so a path or a model identifier with a space stays one argument, and it
+  names the profile the launch read (`--config`), so the reviewer starts from the CLI that
+  profile names whatever the session's environment names by then.
+- **One reach.** A reviewer reads files anywhere, writes inside its folder and the CLI's temp
+  area, runs commands in the CLI's sandbox (no shell network), and reads the public web. It
+  has no connected tool servers or apps, runs no session hooks and has no tool that starts
+  another agent. On Codex this is the `workspace-write` sandbox rooted at the folder with
+  `--no-subagents`, `--ignore-user-config`, `--disable apps`, `--ephemeral` and a person named
+  as approvals reviewer (`--approvals-reviewer user`); the CLI's own web tool stays. On
+  Claude it is a pinned permission mode, a tool list (`Read`, `Glob`, `Grep`, `Bash`,
+  `WebSearch`, `WebFetch`), `--strict-mcp-config`, `--no-session-persistence`, hooks switched
+  off (`disableAllHooks`) and the shell sandbox. The user-level instructions and the sign-in
+  stay inherited on both.
+- **One effort.** Reviewers run at `xhigh` on both hosts. On Codex the highest effort lets the
+  CLI delegate inside the reviewer's process, which is the many-agent spend the keyword
+  workflow produced on Claude; `xhigh` leaves each reviewer a single reader. The named deep
+  route states the effort from one constant, `DEEP_REVIEW_EFFORT`; a composable preset states
+  it in the method's binding.
+- **One response to a reviewer that fails.** Running the reviewers the launch names comes
+  first, and the session's own family is the backup. The session reads the cause the
+  reviewer's CLI states and acts on it. A cause the user can clear, such as a missing
+  sign-in, goes to the user as a request, and the same reviewer runs again once it is
+  cleared. A cause that stays, such as a usage limit or a sign-in the user is unable to
+  complete, moves that perspective to the session's own family through the same runner; a
+  reviewer that already ran on that family is reported as uncovered. A failure with an
+  unclear cause is run once more unchanged. The report names each perspective that moved
+  and each uncovered one, with its cause. A usage limit is expected to be the commonest
+  failure and a second run of it changes nothing, so the rerun is kept for the case where
+  it can change the result. The procedure text carries this wherever the procedure is read.
+- **One home for the text.** The procedure is one constant in the launcher,
+  `DEEP_REVIEW_PROCEDURE`. A launch that names the deep route carries it in its contract,
+  `agent-launch --print-deep-review <session host>` prints it, and the two shipped reviewer
+  descriptors hold the same words for a composable preset to bind.
+- **Which launch reviews how.** `balanced` and `fast-batch` review with the CLI's built-in
+  code review: `/code-review` in Claude Code, `codex review` in Codex. `deep-review` and
+  `session-distill` name the deep route on the other family. No shipped preset carries the
+  repeated-pass base panel; it stays part of the composable form a user authors.
+- **Deep review on request.** The `deep-review` skill gives the same procedure to a session
+  that carries it, when its user asks for a deep or multi-perspective review: it runs the
+  print option for its host and follows what is printed. A session carries the skill where
+  the launcher activated it with the `builder-base` domain selected (the domain that also
+  holds the review-request guide): its instructions list the skill among the requested
+  procedures with the path of its file. The installation keeps skills in its private store
+  and writes none into the hosts' own folders, so a session started without the launcher
+  has none of them. The skill, the guide and the rule that names the guide's path are
+  items a user selects one by one, so the skill and the named route send a session to the
+  guide where its instructions name it, and the printed procedure is whole without it. A
+  skill was chosen over a tool
+  server because the package already delivers skills to both hosts, the review runs for
+  minutes as several processes the session starts and reads, and the procedure is text the
+  session follows.
+- **With the other host's CLI missing or the other host not configured**, the deep route
+  starts its reviewers on the session's family through the same runner. The contract's
+  family line, the launch summary, the setup menu and the printed procedure each state the
+  cause, from one function (`deep_review_cause`).
+- **Names.** The method and capability for the Claude seat are `claude-headless`; `codex-exec`
+  keeps its name. The named setup is `deep-review` and its route token `deep`. The former names
+  are gone from the launcher, the profile, the gates, the goldens, the docs and the lexicon. An
+  old preset that still names the former setup is refused when it is selected, as an unknown
+  review setup, and the other presets still launch; one that names the former method launches
+  with that row reported DROPPED ("no such review method is registered") and the base panel
+  carrying the review. No alias is kept. The shipped profile is replaced on upgrade. A preset
+  a user saved from the earlier launcher's menu stays as saved: it keeps its panel base and
+  its own bindings, so a saved binding of `codex-exec` keeps the effort it was saved with
+  while its row now renders this procedure.
+
+## Where it lives
+
+| Surface | State |
+|---|---|
+| `--run-reviewer` (`run_reviewer_command`, `reviewer_argv`) | the runner: folder, command line per host, exit status, cleanup |
+| adapter `exec-workdir-v1` | "fresh subprocess in a folder of its own, self-contained packet on stdin"; a capability that offers it must be the host CLI (`${backend}`), and the offer parser refuses any other command by name |
+| `[capabilities.claude-headless]`, `[capabilities.codex-exec]` | the host CLI itself, each offered on its own host through that adapter |
+| `DEEP_REVIEW_PROCEDURE` | the procedure text, slots unfilled: `{command}`, `{model}`, `{host}`, `{severities}` |
+| `[review_methods.claude-headless]`, `[review_methods.codex-exec]` | instructions equal to that constant; `{command}` renders as the whole start of one reviewer (the runner, the profile, the bound host, model and effort), and `{host}` and `{model}` name what the session swaps when it moves a failed reviewer's perspective to its own family |
+| `review_setup = "deep-review"` | "Deep review: where the instructions of this session name the review-request guide, choose the perspectives and write the packets as it describes;" followed by the procedure, filled for the seat the reviewers run on, and the session's own host and frontier model when the seat is the other family |
+| `presets.deep-review`, `presets.session-distill` | `review_setup = "deep-review"`, on the other family |
+| `review_setup = "slash-review"` | Claude: "Use Claude Code's built-in /code-review when review gates fire."; Codex: the resolved `codex review` command with `--uncommitted`, `--base BRANCH` or `--commit SHA` |
+| `presets.balanced`, `presets.fast-batch` | `review_setup = "slash-review"`, `review_family = "same"` |
+| `--print-deep-review <session host>` (`print_deep_review_command`) | prints the review section a deep-review launch on that host carries, after the cause sentence where the reviewers run on the session's family; refuses an unknown host, tiers that are incomplete, a frontier model that does not accept `DEEP_REVIEW_EFFORT`, and a profile in which neither host's CLI resolves |
+| `claude/skills/deep-review/SKILL.md` | runs the print option for its host, then follows the printed procedure, with the review-request guide where the session's instructions name its path |
+| `deep_seat_command` | whether a deep seat is available: the backend CLI of that host resolves, which is what the runner starts |
+| `PINNED_CONFIG` (`pin_config`) | the profile a run read, absolute and in the spelling it was named by; every rendered runner command names it with `--config` |
+| `review_setup_options` | the Review setup menu: each entry says where it would run, from `deep_review_cause` for a deep route and from the route itself for the built-in review |
+| `LEGACY_DEEP_CAPABILITY` | the capability whose install hint the menu shows for a deep route that is unavailable, keyed by the host the reviewers run on |
+
+Availability is the reviewer's host CLI resolving: the backend of that host, which is what
+the runner starts. On the other family, a CLI that does not resolve moves the reviewers to
+the session's family. On the session's own family the CLI is the one being launched, so a
+same-family deep route is available wherever the session starts.
+
+## What was measured
+
+On claude 2.1.358 and codex-cli 0.180.0, macOS. Each row is a run, not a reading of the docs.
+
+| Question | Claude | Codex |
+|---|---|---|
+| Where can a reviewer in a fresh temporary folder write? | the folder and the CLI's per-user temp area; a write under the home folder is refused | the folder, `/tmp` and `$TMPDIR`; a write under the home folder is refused |
+| Can it read the material outside its folder? | yes, with the file readers granted on the command line | yes |
+| What does it reach with no tool list, no `--strict-mcp-config` and the user's default permission mode? | 221 tools, 191 of them from 14 configured tool servers; the file-writing tool wrote outside the folder; an agent-starting tool was present | — |
+| What does the user's `config.toml` add? | — | about 157 tools from configured tool servers, the user's session hooks (a session-start hook ran), and that file's approval policy |
+| What do connected apps add? | — | about 296 tools |
+| What is left with the runner's command line? | six tools, no tool servers | 14 tools, among them the CLI's web tool |
+| Does a web lookup work with the runner's command line? | yes, search and page fetch | yes |
+| Does the shell reach the network? | no | no |
+| Can it get a refused write run outside the sandbox? | no: the unsandboxed retry is switched off and the request is denied | yes under the CLI's default, where an automatic reviewer granted the retry and the file was written; no with a person named as approvals reviewer, where `codex exec` refuses the request at once |
+| How many session hooks run in a reviewer that makes one tool call? | 17 with the user's settings as they are (a completion notice, a session collector that skips the run, three terminal status feeds, plugin hooks); 0 with hooks switched off | 0 without the user's `config.toml`; 6 when hook trust is bypassed |
+| Does anything outlive the reviewer? | no session file, no folder | no session file, no folder |
+
+The earlier same-family route on a Claude main, a subagent the launch registered, was measured
+too: it started without the session's conversation and ran on the named model. It is gone
+because one start on both hosts is simpler to state and to gate, and because a child agent on
+Codex inherits the session's conversation unless every spawn passes an argument, so that host
+could not use the same shape.
+
+A small real review went through the runner on each host, on the sweep-tier and the
+frontier-tier models: the reviewer read the material by absolute path, cited a public
+specification it looked up, wrote and ran a script in its folder, and was refused a write
+under the home folder. The frontier-tier Codex run is what showed the row above: the cheaper
+models reported the refusal, and the frontier model at `xhigh` asked for the retry and got it.
+
+Each way of stopping that retry was run. `-c approval_policy="never"` stops the model from
+asking. `--approvals-reviewer user` sends the request to a person, and `codex exec` refuses it
+at once. `--disable guardian_approval` gives the same refusal. A config file in the
+reviewer's folder and a profile file are not read: project config needs saved trust, and a
+profile is dropped together with the user's config. The top-level `-a never` flag does not
+reach `codex exec`.
+
+The failure sentences were run with real reviewers, from a Claude session at the helm seat
+with two perspectives. The Codex CLI was signed out for the run by giving it an empty home
+folder; the messages are the CLI's own.
+
+| What happened to the reviewers | What the session did next |
+|---|---|
+| both Codex reviewers exited 1, "Not logged in" | started nothing more; it reported that no review had run and asked the user to sign in |
+| the user answered that the sign-in was done (and it was) | the same two Codex reviewers again; both reported, and the review finished |
+| the user answered that signing in was not possible | both perspectives on `claude` with its frontier model at `xhigh`; the report named the move and what it does to agreement between the two |
+| one Codex reviewer was killed 20 seconds after it started | that reviewer once more, unchanged, on Codex; the review finished with both reports |
+
+A usage limit cannot be produced on demand, so it was run only against a stand-in for the
+runner that records each call and fails with a message written for the test. From a Claude
+session, two Codex reviewers at a usage limit led to both perspectives on `claude` with its
+frontier model and to neither Codex reviewer again; with the reviewers already on the
+session's family, both perspectives were reported as uncovered. From a Codex session, a
+signed-out Claude reviewer led to a sign-in request, and two Claude reviewers at a usage
+limit led to both perspectives on `codex` with its frontier model.
+
+The two review paths of the shipped presets were run with real calls as well. The test
+sessions ran under a permission allow-list where the launch gives its own execution policy.
+
+| Path | What ran |
+|---|---|
+| Claude session under the `balanced` contract, asked to review a change | it invoked the built-in `code-review` skill, which reviewed the change in 104 seconds |
+| `codex review --uncommitted`, run directly | exit 0 in 42 seconds with five findings; it runs on the model and effort of the user's Codex configuration |
+| Codex session under the `balanced` contract, asked to review a change | it ran the named `codex review --uncommitted` unchanged; inside the test's `workspace-write` sandbox the nested review could not start |
+| Claude session from the `balanced` launch, asked for the `deep-review` skill | the skill, the print option, the review-request guide, two packets, two Codex reviewers through the runner at the frontier model and `xhigh`, both reports, a final report with coverage: 7 minutes |
+| Claude session started without the launcher, `/deep-review` | the same sequence and result: 7 minutes |
+
+The runner uses `--approvals-reviewer user` alone. One mechanism is enough here because
+cases where it fails to work barely exist: it is a local command-line option, and when it
+changes the CLI stops before it starts. Running it alone also lets a change in it show up in
+use. A path with more variables, such as one that crosses a network, gets a backup. `-c` is
+marked deprecated, and the CLI names
+`--approvals-reviewer` as the replacement for the `approvals_reviewer` key while naming none
+for `approval_policy`. A retired feature name is accepted by `--disable` without a word,
+where an unknown value of `--approvals-reviewer`, or the flag itself gone, stops the CLI
+before it starts. `user` is the value that has kept its name while the automatic reviewer's
+was renamed. The flag reached `codex exec` on 2026-12-17 and the setting behind it dates
+from 2026-03, so both are young.
+
+## What past review runs showed
+
+The reach above was first set narrower on Claude (no web tools). It was then checked against
+the session records on the machine this was built on: 658 runs whose task named a review role,
+500 on Claude (subagents and workflow agents) and 158 on Codex (`codex exec`).
+
+| Used at least once | Claude (500) | Codex read-only (120) | Codex workspace-write (38) |
+|---|---|---|---|
+| shell | 96% | 98% | 97% |
+| ran a script, test or build | 83% | 64% | 79% |
+| wrote scratch files from the shell | 51% | 1% | 58% |
+| web search or page fetch | 4% | 25% | 0% |
+| documentation server | 3% | 2% | 0% |
+| browser automation | 2 runs | 0 | 0 |
+| connected apps | 0 | 0 | 0 |
+| started another agent | 2% | 2% | 0% |
+| shell network (curl, gh, package fetch) | 6% | 0% | 0% |
+
+- **Read-only was too narrow.** 31 of the 120 read-only Codex runs had a command fail on a
+  write the sandbox refused: a test runner's build folder, the shell's temporary file for a
+  here-document, a tool's cache. Under `workspace-write` the remaining failures were
+  mostly tool caches under the home folder (6 of 38), which a reviewer redirects into its
+  folder.
+- **Lookups were rare and, when used, usually the ground of a finding.** All 62 runs that
+  used a web tool, a documentation server or browser automation were read against the report
+  they handed back. Of the 52 that were reviews, the lookup was the ground of a finding or of
+  an explicit clearance in 31, a second ground in 12, unused in 4, and 5 had no readable
+  report. Web lookups carried most of this (a code change checked against a public API
+  reference or a standard). The documentation server was the ground in 6 of 17 runs; in three
+  runs it returned a quota error, and two of those went to the web instead.
+- **Execution was the ground more often than not.** In a random 40 of the 271 runs that
+  executed or wrote something, the output of what the run executed was the ground of a finding
+  or clearance in 31. Of the 9 others, 7 had run nothing beyond reading and 2 ran a script the
+  report did not use.
+
+So the web tools were added on Claude, which also makes the two hosts' reach the same. The
+documentation server, browser automation and connected apps stay out: the first is reachable
+through the web, the second served two runs, the third none, and each comes only as part of
+the user's whole tool-server set, which a reviewer running unattended would then hold.
+This reach was confirmed as the decision once these figures had been read.
+
+## What was weighed
+
+Two designs for the start were drafted blind by two providers.
+
+- **A launcher-run starter with two host-bound methods** (in place). The launcher owns the
+  command line, the folder and its removal; the registry keeps its two shipped capabilities.
+- **One host-neutral method with a new `{start}` slot**, a per-launch review root the launcher
+  creates outside the temp area, a retention period and next-launch cleanup. It gives one row
+  instead of two held equal by a gate, and reports as files. It was set aside because a root
+  the launcher makes at launch can only be cleaned at a later launch, the slot would put method
+  prose in code, and the single-host gate fixtures and the capability table would lose their
+  shipped subjects.
+
+From the second draft the following were taken: delegation appears in no deep-review rule, the
+gate states the expected command lines as literals instead of importing them from the code
+under test, and the contract tells the session to write absolute paths in a packet.
+
+Left out on purpose: a receipt per deep reviewer, an outer operating-system policy around the
+CLI's sandbox, and an isolated home folder for the reviewer.
+
+Three ways of taking the repeated-pass base panel out of the shipped presets were weighed,
+with two blind drafts: one from the other provider and one from a frontier reviewer of this
+family.
+
+- **The shipped presets name a review setup** (in place). A named setup is a whole route, so
+  a preset carries no panel unless it names one, and the composable form keeps its rule that
+  managed review has a base. The gate's checks of composable review take their subjects from
+  a copy of the shipped profile rewritten into that form.
+- **The composable form with an optional base.** It keeps one schema for every shipped preset
+  and the plan record for all of them. It was set aside because it changes what an absent
+  base means for every user-authored preset, and the plan record, the receipts and the
+  degrade rules are all written around a base being there.
+- **The deep presets stay composable, their base naming the method that fills it** (a new
+  `base.method` key, absent meaning the panel; the second draft's recommendation). It keeps
+  the plan record for the two deep presets and the composable form's statement that a
+  missing CLI degraded the review. It was set aside because it adds a key and a fallback
+  clause to the composable reader, while what it keeps has no reader today: no shipped row
+  can earn a receipt, so a clean verdict stays PROPOSED either way, and the named route
+  says in its contract and in the launch summary where the reviewers run when the other
+  CLI is missing.
+
+For the surface on request, a skill that carries the procedure as its own text was drafted
+first. The other provider's draft had the launcher print it, which keeps one home for the
+words and gives the skill the reviewer command this installation resolves; that is in place.
+
+## Checks that hold the decision
+
+- The two shipped deep methods carry the launcher's procedure word for word, and both name
+  the runner.
+- `--print-deep-review` on each host prints exactly the review section the shipped
+  `deep-review` and `session-distill` presets carry on that host, starting the reviewers on
+  the other host at its frontier model and `DEEP_REVIEW_EFFORT`. With the other CLI missing
+  it starts them on the session's family and says so. An unknown host, and a profile in which
+  neither reviewer CLI resolves, are refused.
+- Where the reviewers run on the session's family, the printed procedure, the contract's
+  family line, the launch summary and the setup menu each state the cause, on both launch
+  hosts and for both deep presets: the other CLI missing, and the other host not
+  configured. The launched text is read for the reviewer start, the sign-in request and the
+  backup as well. With both CLIs present the menu names the other family for the deep
+  entry and no family for the built-in review.
+- Availability follows the CLI the runner starts, on both hosts: a reviewer capability
+  naming a program that exists makes no seat available and sends no reviewer to the other
+  family.
+- The print option refuses, on both hosts and by the diagnostic that names the cause:
+  incomplete tiers, neither CLI resolving, and a frontier model that takes no effort.
+- Every runner command names the profile its process read: with `--config` naming the
+  installed profile while the environment names another, with the environment alone
+  naming one, and through a link whose target has other local files beside it, where the
+  command names the link.
+- The built-in review sentence of `balanced` and `fast-batch` on both hosts, the Codex
+  command written as one shell word for a CLI installed under a path with a space.
+- The skill names the print option for each host with the session it belongs to, and names
+  no guide path of its own.
+- Each doc ties `codex exec` to the Codex seat and `claude -p` to the Claude seat.
+- The four reviewing presets name the setup and family above, with planted controls.
+- The named deep route prints the same procedure on both hosts, same-family and cross-family,
+  with delegation on and off, and names a child fallback in none of them.
+- The composable form of the two shipped deep presets binds its deep reviewer at
+  `DEEP_REVIEW_EFFORT` on both launch hosts, read from the profile and from the reviewer
+  command in the text a session reads, ahead of the plan record that repeats it. Other gate
+  fixtures bind deep reviewers at other efforts.
+- The checks of composable review (rows, the plan record, receipts, criterion, one-host
+  degrade) run on the composable form of the shipped reviewing presets, which the gate
+  derives from the shipped profile and refuses to derive once those presets stop naming
+  their setups. The save and reload checks run on presets the gate authors.
+- The runner, run against recording CLIs: the exact command line per host, the packet on
+  stdin, an empty start folder outside the caller's tree, the CLI's exit status returned, the
+  folder removed after a normal exit and after SIGTERM, an unknown host refused by name. The
+  printed start is also typed into a shell as printed, from a profile under a folder with a
+  space and with a model identifier that has a space: the CLI receives the model as one
+  argument and the packet on stdin.
+- The offer parser refuses the runner's adapter over a command that is not the host CLI, and
+  the seat menu shows that cause.
+- The English docs name the runner and the CLI mode each host starts.
+
+## Independent review of this step
+
+Three frontier reviewers of the other family, each a fresh process at `DEEP_REVIEW_EFFORT`
+started through the runner, read staged-diff `5980db8ac9d1` under the harness criterion:
+the stated comparisons, what a session does with the sentences it reads across launch
+conditions, and the on-request path with existing installations. All three recommended
+holding the change. What stood after a re-check against the code, and was changed: the
+skill's availability was stated for any session while the default installation delivers
+skills to activated sessions only; the skill named a guide path that exists in one of four
+installation and host combinations; availability was read from the capability table while
+the runner starts the backend; the family line said cross above a sentence saying the
+reviewers run on the session's family; the print option gave no cause for an unconfigured
+host and accepted incomplete tiers; the built-in review command was unquoted; the runner
+command re-resolved the profile; the menu text for the Codex built-in review and for a
+missing CLI was stale; and six gate assertions passed with the behaviour they guard
+broken. What stood and was left is in the open items below.
+
+A second round read the changed tree, staged-diff `33612bf23d1f`, the same way: three
+frontier reviewers of the other family, fresh processes at `DEEP_REVIEW_EFFORT`, one on
+the stated comparisons and the first round's findings, one on launches the record does
+not describe, one deriving native Windows behaviour from the code. All three again
+recommended holding. Two findings came from the first round's own changes: the profile
+pin was dropped for the installed profile, so an environment that named another profile
+decided which CLI a reviewer started, and the pin resolved a linked profile to its
+target, which changed the local files read beside it. Both trace to one question the
+first round left unsettled, how a reviewer started later learns what the launch read,
+and it is settled here by the start itself: the command names the profile in the
+spelling the launch read it by, always, and carries its model and effort as words written
+for the shell. The other findings that stood and were changed: the setup menu gave no
+cause for an unconfigured host and announced the built-in review as cross-family; the
+named route and the skill sent a session to a guide its instructions may not name; a
+frontier model that takes no effort was given `DEEP_REVIEW_EFFORT`; tool paths in the
+native route and in a registered method were written raw; the cleanup on stop was stated
+for stops the runner cannot handle; and the gate passed defects the reviewers planted.
+Sixteen defects of those kinds were planted again after the change, and each fails a
+check. What stood and was left is in `FINDINGS.md` (F-51 to F-58) and in the open items
+below.
+
+## Open at the time of writing
+
+- The four shipped presets project no plan record, so `--verify-receipts` has no plan for
+  a session started from one of them. A preset a user authors with a `[review]` block
+  projects one as before.
+- The skill has the session name its own host in the print command. The wrong word prints
+  the procedure of the other host, whose reviewers are the session's own family; the
+  printed text ends with the host it was rendered for where the reviewers run on the other
+  family.
+- A reviewer starting reviewers of its own was not run. A Claude reviewer has no skill
+  tool and a sandboxed shell; a Codex reviewer runs in the workspace-write sandbox.
+
+- Native Windows: Claude Code has no shell sandbox there, so a reviewer on a Claude seat runs
+  under its tool list alone and the runner prints one line saying so. Nothing was run on
+  Windows. Read from the code, a session the launcher activates does not start there
+  (`FINDINGS.md` F-51), and behind that stand the length of the Claude command line
+  (F-52), the shell syntax of the commands a session is given (F-53), the backend paths
+  accepted (F-54) and what a stopped runner leaves (F-56). The first Windows check is an
+  installed `deep-review --dry-run` on each host.
+- The effort a Claude reviewer actually ran at is recorded nowhere readable; the flag is
+  accepted and the run completes.
+- A Codex session under the launch's own execution policy was not run for any of the three
+  paths: starting reviewers, `codex review`, the `deep-review` skill.
+- `codex review` takes no model or effort from the launch; it runs on the user's Codex
+  configuration.
+- In a session launched with a custom `--config`, the skill's print command reads the
+  default profile unless `AGENT_LAUNCH_CONFIG` names the same file. The runner command that
+  a launch or a print renders names the profile it was rendered from.
+- A backend command written as a relative path is resolved by the launch and again by the
+  runner, each against its own working directory (`FINDINGS.md` F-55).
+- With a cross-family preset switched to the built-in review in the Custom menu, the
+  contract's family line still reads `Review family=cross` above a route that says nothing
+  runs cross-family.
+- The reviewer's folder is made under the system temp location. With a temp location set
+  inside a project, the folder is inside that project and its instruction files apply.
+- A preset saved from the earlier launcher's menu keeps its saved bindings; nothing at
+  launch says its deep reviewer runs at another effort than `DEEP_REVIEW_EFFORT`.
+- A reviewer a user registered by copying the earlier Codex descriptor renders the runner
+  followed by the earlier arguments, and fails when it is started.
+- Save and reload of a composable deep preset derived from the shipped profile is not
+  exercised.
+- A session that starts from `balanced` in the Custom menu and switches to the deep setup
+  keeps `review_family = "same"`; the summary says its reviewers are same-family.
+- Present at the base commit and left as found: `gates/check-receipt-chain.py` in its real
+  mode picks the adapter by launch host while the launcher picks it by the reviewer's
+  binding (the gate runs the offline mode; `FINDINGS.md` F-58); a profile that configures
+  Claude only fails with `KeyError: 'codex'` when private instructions are on (F-57).
+- The skill needs `agent-launch` on the session's command path.
+- A composable deep row names the reviewer command and omits the session's own frontier
+  model, which the named route states.
+- The Codex reviewer's temp area (`/tmp`, `$TMPDIR`) stays writable; closing it breaks shell
+  here-documents and test runners.
+- A reviewer starts in an empty folder under the system temp location, so project-level
+  instruction files are not loaded unless that location is inside a project; the packet
+  carries what the reviewer needs.
+- The base panel (`[review_methods.panel]`) still asks for three passes over three fixed
+  perspective names with a majority vote, at the frontier tier's own effort. It reaches a
+  session only through a composable preset a user authors.
+- The adapter tag `host-workflow-v1` has no shipped user. Gate fixtures and user-registered
+  reviewers can still name it.
+- codex-cli 0.180.0 marks `features.multi_agent` deprecated and warns that
+  `-c model_reasoning_effort` is replaced by `--effort`; the main-session launch still uses
+  both.
+- With a person named as approvals reviewer, `codex exec` prints a warning at the start of
+  every reviewer run that approval requests are refused, and a reviewer that asks to leave
+  the sandbox spends one refused step.
+- A Claude reviewer still loads the rest of the user's settings (the reply language, the
+  plugin list). `--setting-sources ""` drops them together with the user-level CLAUDE.md,
+  which a Codex reviewer keeps.
+- The cross-family native route keeps its earlier sentence for a route that is unavailable
+  or unauthenticated at use time: native same-model subagents with delegation on, a report
+  with delegation off. It says nothing of a usage limit or an unclear failure.
+- What each CLI prints at a real usage limit was not captured. Not run: a reviewer failing
+  again after its one unchanged rerun, and a session started with nobody to answer its
+  sign-in request.
+- The crossover test proposed for the guide, on a fresh case, has not been run.

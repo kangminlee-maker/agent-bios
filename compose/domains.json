@@ -65,6 +65,7 @@
     {"anchor": "Ambient state — the active shell", "tier": "domain", "domains": ["builder-base"], "item_id": "rule-053"},
     {"anchor": "Before relying on any model id", "tier": "domain", "domains": ["builder-base"], "item_id": "rule-054"},
     {"anchor": "Scope destructive actions (kill, rm, force-push", "tier": "domain", "domains": ["builder-base"], "item_id": "rule-055"},
+    {"anchor": "If a no-match matters, use `grep -a`", "tier": "domain", "domains": ["builder-base"], "item_id": "rule-078"},
     {"anchor": "Never accept secrets through transcript- or history-logged channels", "tier": "core", "domains": [], "item_id": "rule-056"},
     {"anchor": "When a secret must be supplied", "tier": "domain", "domains": ["builder-base"], "item_id": "rule-057"},
     {"anchor": "Treat a coarse runtime signal", "tier": "domain", "domains": ["builder-base"], "item_id": "rule-058"},
@@ -121,6 +122,7 @@
   },
   "skills": {
     "understand": {"tier": "core", "domains": [], "item_id": "skill-understand"},
-    "repo-charter": {"tier": "domain", "domains": ["builder-base"], "item_id": "skill-repo-charter"}
+    "repo-charter": {"tier": "domain", "domains": ["builder-base"], "item_id": "skill-repo-charter"},
+    "deep-review": {"tier": "domain", "domains": ["builder-base"], "item_id": "skill-deep-review"}
   }
 }

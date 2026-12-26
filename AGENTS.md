@@ -83,16 +83,10 @@ current code reads as a present fact to both people and models.
 
 ## 2. Dated records are written once, not edited — CONVENTION (new)
 
-`design/session-distill/HANDOFF.md` announced itself as the single source of
-truth while reporting the ledger as 74 entries in one place and 78 in another;
-the artifact held 83. It was stale, self-inconsistent, and still told you to read
-it first. That is fixed — the figures now carry their dates and the header gives
-the command that re-derives current state — so treat this as the reason for the
-rule, not as a live defect.
-
-That is what a continuously overwritten "current state" file decays into: it
-claims to be now, and is no particular time. A file whose name carries its
-timestamp cannot rot, because its age is on the label.
+A continuously overwritten "current state" file claims to be now and is no particular
+time: its figures disagree with each other and with the artifact, and it still tells you
+to read it first. A file whose name carries its timestamp cannot rot that way, because
+its age is on the label.
 
 For new records under `design/`, write a new file rather than editing a prior
 one, and carry the point in time in the file:
@@ -221,8 +215,10 @@ launcher paths through `compose/instructions_install.py`; it reports activation 
 unverified. Run the author-side package and parity gates explicitly from the
 checkout.
 Publishing is gated separately: `npm prepack` runs `gates/check-publish.sh --stamp`
-and `prepublishOnly` runs `--guard` (`package.json` `scripts`), refusing a dirty or
-unreachable HEAD and stamping `provenance.json` with the commit the tarball carries.
+and `prepublishOnly` runs `gates/check-model-currency.py --publish-guard`, then
+`gates/check-publish.sh --guard` (`package.json` `scripts`), refusing a superseded model
+binding and a dirty or unreachable HEAD, and stamping `provenance.json` with the commit
+the tarball carries.
 
 ## 4. Never hand-edit `codex/` or `ko/codex/` — ENFORCED
 
@@ -335,7 +331,7 @@ what is. What IS decidable is whether the source moved:
 ```bash
 python3 gates/check-prompting-sources.py             # offline, BLOCKS — runs in the umbrella
 python3 gates/check-prompting-sources.py --online    # + fetch and compare, discloses only
-python3 gates/check-prompting-sources.py --self-test  # offline, 8 controls
+python3 gates/check-prompting-sources.py --self-test  # offline controls
 ```
 
 Each prompting guide's frontmatter carries `derived_at` and `source_pins` (document name +
@@ -601,13 +597,11 @@ A green gate means "it ran", not "it checked your change".
   `--self-test`; `check-parity.sh`'s own runtime-projection module
   (`gates/check_parity.py`) and `launch/check-prompting-targets.sh` do not, so do
   not read the umbrella's green as every leg having a negative control.
-  `check-package.sh` gained one on this branch, and its four newest legs were each
-  shown to pass a planted violation first — the flag had been rejected rather than
-  implemented, which is honest and proves nothing. When you add a check, add its
+  When you add a check, add its
   negative control, and prove a new rule fires by planting a violation and
   watching it fail by name. Then revert the fix and watch the control fail: a
-  control written against a bug it does not actually test will survive a faithful
-  revert, and two on this branch did. `gates/control-audit.py` runs that test for you
+  control written against a bug it does not actually test survives a faithful
+  revert. `gates/control-audit.py` runs that test for you
   across the Python gates: it removes one failure statement at a time and asks whether
   that gate's own `--self-test` notices. It discloses and exits 0, because which
   uncovered check deserves a control is a judgement, and a gate on a judgement call is

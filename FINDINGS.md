@@ -454,3 +454,121 @@ Alternatives:
 - Read the active package's `package.json`. This also starts the daily registry lookup for every private
   installation, which is the owner's call.
 - Show the version only, and leave the lookup to an explicit `agent-bios update --check`.
+
+## F-51 — a session the launcher activates does not start on native Windows
+
+`wrappers/codex_protocol.py` `raise_on_termination` installs its handler for `signal.SIGTERM` and
+`signal.SIGHUP`, and Python on Windows has no `SIGHUP`. The launcher calls it, through
+`compose/instructions_session.py`, before every launch that has an instruction snapshot, a dry run included,
+and both Windows distributions enter the launcher with private instructions on (`compose/native_cli.py`). Read
+from the code, such a launch ends with `AttributeError` before the host starts; with the attribute removed on
+macOS both hosts' dry runs ended that way. Nothing was run on Windows. The Windows qualification
+(`packages/windows/smoke.py`, `script-smoke.py`) starts no configured launch, so it does not reach the line. The
+reviewer runner in `launch/agent-launch.py` looks the same two signals up by name and skips one that is
+missing. Found by the second review of the deep-review route
+(`design/review-process-learnings/2026-12-26T1241--9e13f0d--deep-review-one-procedure.md`), as are the entries
+below.
+
+Alternatives:
+
+- Install the handler for the signals the platform has, as the runner does. A terminal closed on Windows then
+  ends the launcher by the platform's default.
+- Add the Windows console events as well, so a closed terminal still ends a Codex server's process group there.
+- With either, add a configured `--dry-run` launch on each host to the Windows qualification, so the line is
+  reached before a release.
+
+## F-52 — the launch command line passes the native Windows limit
+
+The launcher hands a host its instruction snapshot on the command line: on Claude in each child definition
+(`--agents`) and again in the main prompt (`--append-system-prompt`), on Codex in `developer_instructions`. From
+a default private installation the dry-run argument list, written as Windows writes a command line, measured
+103,533 to 105,126 UTF-16 units on Claude and 28,617 to 30,120 on Codex for `balanced` and `deep-review`.
+`CreateProcessW` takes 32,767, and `cmd.exe`, which runs an npm `.cmd` shim, takes 8,191. Measured on macOS
+from the argument list; not run on Windows.
+
+Alternatives:
+
+- Give the host its instructions through a file where its CLI reads one, and keep the command line to paths.
+- Put the snapshot in the main prompt once and have each child definition point at it.
+
+## F-53 — commands a session is told to type are not in the syntax of a native Windows shell
+
+`shell_words` writes a command for a POSIX shell, and on Windows by the C runtime's argument rules
+(`subprocess.list2cmdline`). A process parses that text; the shells a session types into there read it another
+way. PowerShell takes a quoted first word as a string and needs the call operator before it, Git Bash drops the
+backslashes of a path that got no quotes, and Command Prompt splits at an `&` in a path that got none. The
+reviewer start, the Codex built-in review command and the tool paths of the other routes all go through that
+function. Derived from the code and the shells' documentation; not run on Windows.
+
+Alternatives:
+
+- Write each command for the shell the host's session uses there, chosen per host when the text is rendered.
+- Give the session a form no shell parses: the launcher writes the reviewer's arguments to a file at launch,
+  and the command is the launcher with that one path.
+- State native Windows as unsupported for the routes that hand a session a command, until one of these is
+  built.
+
+## F-54 — an extensionless npm shim is accepted as a backend path on native Windows
+
+`resolve_command` accepts a configured path that has a separator when the file exists and
+`os.access(path, os.X_OK)` holds, and on Windows that call does not say whether the file can be started. npm
+writes `codex`, `codex.cmd` and `codex.ps1` side by side, and the first is a shell script. A backend set to that
+path makes the seat available and is then handed to `Popen`, which cannot start it. A bare command name
+resolves through `PATHEXT` and is unaffected. Derived from the code; not run on Windows.
+
+Alternatives:
+
+- On Windows accept a path only with an extension in `PATHEXT`, and try those extensions for a path that has
+  none.
+- Decide availability by starting the CLI with `--version`, once per launch.
+
+## F-55 — a relative backend command is resolved against each reader's working directory
+
+`[backends.<host>].command` written as a relative path (`./bin/claude`) is resolved by the launch against its
+working directory, and by the reviewer runner, which reads the profile again, against the directory the
+session ran it from. A printed reviewer start run from two directories started the executable found at that
+path in each, exit 0 both times: the seat was called available for one file and the reviewer ran another. The
+main session's own backend has one reader, so the route with a second reader is where it shows.
+
+Alternatives:
+
+- Resolve a relative backend command against the folder of the profile that names it, for every reader.
+- Refuse a backend command that is a relative path with a separator when the profile is loaded.
+- Have the rendered start carry the executable the launch resolved, and the runner start that file.
+
+## F-56 — a reviewer runner stopped without a turn leaves its folder and its CLI
+
+The runner removes the reviewer's folder and stops the CLI from a handler for SIGTERM and SIGHUP and a
+`finally` block. A stop that gives the process no turn skips both: SIGKILL anywhere, and on Windows
+`TerminateProcess`, which `Popen.terminate` and a task manager use. The folder stays under the temp location
+and the CLI runs to its own end. Derived from the code for Windows.
+
+Alternatives:
+
+- On Windows start the CLI in a job object that ends with the runner.
+- On every platform have a runner remove reviewer folders older than a day when it starts.
+
+## F-57 — a profile that configures one host fails when private instructions are on
+
+`launch/agent-launch.py` `main` sets `config["hosts"]["codex"]["agent_templates"]` whenever private
+instructions are enabled, before it knows which hosts the profile configures. A profile with no `[hosts.codex]`
+table ends there with `KeyError: 'codex'` on a Claude launch, a dry run included. The deep route's handling of
+an other host that is not configured (reviewers on the session's family, with the cause shown) is therefore
+reached only without private instructions.
+
+Alternatives:
+
+- Set the templates only where the profile has that host.
+- Refuse a profile without both hosts when it is loaded, with a diagnostic that names the missing table.
+
+## F-58 — the receipt chain's real mode picks the adapter by the launch host
+
+`gates/check-receipt-chain.py --real` asks `host_dispatch_command` for the host of the first covering launch,
+while the launcher picks a method's mechanism by the host of its binding (`review_mechanism`). For a
+cross-family row the two differ, so the real mode can call a chainable method unchainable or chain it through
+the other host's adapter. The gate runs the offline mode, which pins a stub to the plan's seat.
+
+Alternatives:
+
+- Take the host from the row's binding, as the launcher does.
+- Have the real mode read the mechanism the launcher resolved for the row and resolve none itself.
