@@ -1665,9 +1665,11 @@ PRINT_DEEP_REVIEW_FLAG = "--print-deep-review"
 
 def print_deep_review_command(host: str, config_path: pathlib.Path) -> int:
     """Print the deep review procedure for a session on `host`, with the reviewer command
-    this installation resolves. It is what the deep-review skill reads, and the text a
-    deep-review launch on the same host carries in its contract after the sentence that
-    says when the session runs it."""
+    this installation resolves. It is what the deep-review skill reads. It reads the
+    profile's tiers for the host and asks for the other family, so it equals what a
+    launch carries after the sentence that says when where the launch does the same, as
+    the shipped deep presets do; a launch that asks for the same family, or binds other
+    tiers, carries its own procedure."""
     if host not in LAUNCH_HOSTS:
         raise LaunchError(
             f"no session runs on host {host!r}; known hosts: {', '.join(LAUNCH_HOSTS)}"
@@ -1832,8 +1834,9 @@ def render_review_method(
         # A runner-started reviewer is reached through this launcher, so what the main
         # types is the whole start: the runner on the binding's host with its model and
         # effort. `mechanism.command` stays the host CLI: that is what has to resolve for
-        # the seat to exist. Any other adapter's command is its resolved tool as it
-        # stands, and the template that names it owns its quoting (FINDINGS F-60).
+        # the seat to exist. Any other adapter's command is written as the mechanism
+        # holds it — a registered capability's as its profile spells it — and the
+        # template that names it owns its quoting (FINDINGS F-60).
         "command": (
             reviewer_runner_command(binding.host, binding.model, binding.effort)
             if mechanism.adapter == REVIEWER_ADAPTER
@@ -8184,11 +8187,31 @@ def save_preset(
         raise LaunchError(f"cannot save preset to {target}: {exc}") from exc
 
 
+def setup_launch_outcome(
+    plan: dict[str, Any], setup: str
+) -> tuple[str | None, list[str], str | None]:
+    """What a launch of `plan` under `setup` does: the message it stops with (None where
+    it starts), the routes that run and the same-family floor. Read where the launch
+    itself decides: `effective_review`, and for a deep route the rendering of its
+    procedure, which refuses a reviewer or backup model that takes no
+    DEEP_REVIEW_EFFORT."""
+    candidate = {**plan, "review_setup": setup}
+    try:
+        effective, _, floor = effective_review(candidate)
+        if "deep" in effective:
+            deep_review_route(candidate)
+    except LaunchError as exc:
+        return str(exc), [], None
+    return None, effective, floor
+
+
 def review_setup_options(plan: dict[str, Any]) -> list[MenuOption]:
     """The Review setup menu of `plan`: each named setup with what it is for, where it
     would run on this machine and what is unavailable now. Where a deep route runs comes
     from `deep_review_cause`; whether a route reaches the other family comes from
-    `route_availability`, which the launch reads as well."""
+    `route_availability`; whether a launch under the setup starts, and what runs in place
+    of an unavailable route, comes from `setup_launch_outcome`. The launch reads all
+    three, so an entry promises what selecting it does."""
     available_routes = route_availability(plan)
     cross = plan.get("review_family", "cross") == "cross"
     deep_cause = deep_review_cause(plan)
@@ -8196,10 +8219,13 @@ def review_setup_options(plan: dict[str, Any]) -> list[MenuOption]:
     for name, spec in REVIEW_SETUPS.items():
         description = review_description(plan["host"], name)
         routes = REVIEW_ROUTES[name]
+        refusal, effective, floor = setup_launch_outcome(plan, name)
         # A route of the session's own CLI runs there under either family, so only a
         # route that can be sent to the other family counts here.
         sendable = [route for route in routes if route not in SAME_FAMILY_ROUTES]
-        if "deep" in routes and available_routes["deep"] and deep_cause:
+        if refusal:
+            description = f"Stops at launch: {refusal}. {description}"
+        elif "deep" in routes and available_routes["deep"] and deep_cause:
             description = f"Runs on this session's family: {deep_cause}. {description}"
         elif cross and any(available_routes[route] for route in sendable):
             description = f"Runs cross-family on {plan['review_host']} models. {description}"
@@ -8209,9 +8235,16 @@ def review_setup_options(plan: dict[str, Any]) -> list[MenuOption]:
             if (cross or legacy_route_capability(plan, route)) and not available_routes[route]
         ]
         if missing:
-            note = "degrades to same-family native (PROPOSED)" if cross else "degrades to native"
+            if refusal:
+                fallback = ""
+            elif floor == "native":
+                fallback = "; degrades to same-family native (PROPOSED)"
+            elif "native" in effective:
+                fallback = "; degrades to native"
+            else:
+                fallback = "; nothing runs in its place"
             description = (
-                f"{description} ({', '.join(missing)} unavailable now; {note}"
+                f"{description} ({', '.join(missing)} unavailable now{fallback}"
                 f"{install_hint(plan, missing)})"
             )
         review_options.append(MenuOption(name, spec["label"], description))
@@ -8242,7 +8275,6 @@ def customize(
             )
             for tier in TIER_ORDER
         ]
-    review_options = review_setup_options(plan)
     if plan["host"] == "codex":
         policies = [
             MenuOption(
@@ -8411,6 +8443,9 @@ def customize(
                         raise LaunchError(sweep_review_reason)
                     review_editor(plan, config, ui, config_path)
                 else:
+                    # Built when the menu is shown: an entry says what a launch of the
+                    # plan as it stands does, and the plan changes inside this menu.
+                    review_options = review_setup_options(plan)
                     available_review_options = review_options
                     composer_option = MenuOption(
                         AUTHOR_COMPOSABLE,

@@ -581,11 +581,14 @@ A guide, the rule that names it and a skill are items a user selects one by one 
 instructions compiler rewrites a guide's path to the private copy only for a guide that is selected
 (`compose/instructions_catalog.py` `_resource_rewrites`). With `guide-review-request` off and the rule that
 names it on, the session's instructions keep
-`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/guides/review-request.md`, a file a private installation does not write.
-The `deep-review` skill and the named deep route send a session to the guide where its instructions name it,
-so that session is sent to a file that is not there; the read fails and the printed procedure is what it has.
-The same holds for every guide a rule names. A reviewer reproduced it on an installation with `builder-base`
-selected and that guide switched off; read here from the compiler.
+`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/guides/review-request.md`, a path outside the private store, which a
+private installation does not write. The `deep-review` skill and the named deep route send a session to the
+guide where its instructions name it, so that session is sent to that path. Where no file is there the read
+fails and the procedure is what the session has. Where a file is there, left by a global installation, the
+session reads it: the guide its user switched off, in whatever version that file holds. The same holds for
+every guide a rule names. Two reviewers reproduced it on an installation with `builder-base` selected and
+that guide switched off, one of them with a file placed at the kept path, which the session's path then
+read; read here from the compiler.
 
 Alternatives:
 
@@ -596,13 +599,43 @@ Alternatives:
 ## F-60 — a registered review method's tool path is written into the session's text as it stands
 
 `render_review_method` fills `{command}` of a method on an adapter other than the reviewer runner's with the
-resolved tool path as it stands. The shipped panel template names the slot bare
-(`dispatch {command} as a fresh read-only process …`), so with the dispatcher under a path that has a space
-the session is given a command that splits. A template that quotes the slot itself works, and a launcher
-that quoted the path would break those templates, which is why the path is left as it stands.
+mechanism's command as it stands: the resolved dispatcher for the panel, and for a registered capability the
+command as its profile spells it. The session types that text into a shell, so the shell reads the path:
+
+- The shipped panel template names the slot bare (`dispatch {command} as a fresh read-only process …`), and
+  a path with a space splits.
+- A `$NAME` in the path is expanded, bare or inside double quotes. With `tools$EDITION/proof` registered,
+  `EDITION` unset and a second program at `tools/proof`, the session's command ran the second program and
+  the method's row read OK. Inside single quotes the path stays literal.
+- A registered `~/tools/proof` is found when the method is resolved, where `~` is expanded, and runs bare;
+  inside either kind of quotes the shell leaves `~` as it is and the command ends with 127.
+
+A launcher that quoted the path would break the templates that quote it themselves, which is why the command
+is left as it stands, as on the base launcher. The three cases were typed into `/bin/sh` from the rows the
+launcher rendered.
 
 Alternatives:
 
 - The launcher quotes the path and refuses, by name, a template that quotes `{command}` itself.
 - A second slot carries the quoted form and the shipped templates move to it.
 - Templates own the quoting, and the shipped panel template quotes the slot.
+
+## F-61 — a cross-family native launch does not say when its review runs
+
+Each reviewing setup's sentence in `REVIEW_SETUPS` names its occasion, "when review gates fire", and a
+same-family launch carries the sentence. A cross-family launch of `native-panel` renders its review section
+in `_cross_review_route` and leaves the sentence out: with the dispatcher available it says to run every
+review route on the other family's models and how to dispatch one, and on the native floor it says
+same-family subagent review is used. A session of the deep setup whose contract stated its procedure and no
+occasion reviewed a change alone when asked for a review
+(`design/review-process-learnings/2026-12-26T1241--9e13f0d--deep-review-one-procedure.md`), so a session of
+this launch may do the same; no session was run on it. No shipped preset selects `native-panel`; the Custom
+menu reaches it. Two reviewers read it from the contracts both hosts render and from the seven such cases
+in `gates/goldens/review-matrix.json`.
+
+Alternatives:
+
+- `_cross_review_route` opens the native dispatch with the occasion, in the words the setup's sentence uses.
+- The cross-family section carries a sentence of its own for the setup, which names the other family's
+  reviewers and the occasion.
+- The `native-panel` setup leaves the menu, as no shipped preset selects it.

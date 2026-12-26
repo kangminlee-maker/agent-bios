@@ -65,10 +65,11 @@ open items it closes.
   descriptors hold the same words for a composable preset to bind.
 - **When a session runs it.** A session launched under the deep setup runs the procedure
   when review gates fire and when its user asks for a review: its contract says so ahead
-  of the procedure. The review gates are in the words every reviewing setup uses. The
-  user's request is named because a host takes a review its user asks for as work of its
-  own, and a route that costs several reviewers is then left unrun. How many reviewers
-  the material needs stays the session's judgment. A session of another setup runs the
+  of the procedure. The review gates are named in the words the other reviewing setups'
+  sentences use. The user's request is named because a host takes a review its user asks
+  for as work of its own, and a route that costs several reviewers is then left unrun.
+  How many reviewers the material needs stays the session's judgment, and so does a
+  review whose user names another method for it. A session of another setup runs the
   procedure when its user asks for it, through the skill, so the printed procedure names
   no occasion and that session's own setup keeps deciding its review gates.
 - **Which launch reviews how.** `balanced` and `fast-batch` review with the CLI's built-in
@@ -119,13 +120,14 @@ open items it closes.
 | `presets.deep-review`, `presets.session-distill` | `review_setup = "deep-review"`, on the other family |
 | `review_setup = "slash-review"` | Claude: "Use Claude Code's built-in /code-review when review gates fire."; Codex: the resolved `codex review` command with `--uncommitted`, `--base BRANCH` or `--commit SHA` |
 | `presets.balanced`, `presets.fast-batch` | `review_setup = "slash-review"`, `review_family = "same"` |
-| `--print-deep-review <session host>` (`print_deep_review_command`) | prints the procedure a deep-review launch on that host carries (`deep_review_procedure`), without the sentence that says when, after the cause sentence where the reviewers run on the session's family; refuses an unknown host, tiers that are incomplete, a frontier model that does not accept `DEEP_REVIEW_EFFORT`, and a profile in which neither host's CLI resolves |
-| `claude/skills/deep-review/SKILL.md` | runs the print option for its host, then follows the printed procedure, with the review-request guide where the session's instructions name its path |
+| `--print-deep-review <session host>` (`print_deep_review_command`) | prints the procedure (`deep_review_procedure`) for the profile's tiers of that host with the other family asked for, without the sentence that says when, after the cause sentence where the reviewers run on the session's family. That is the procedure the shipped deep presets carry; a launch that asks for the same family or binds other tiers carries its own. Refuses an unknown host, tiers that are incomplete, a frontier model that does not accept `DEEP_REVIEW_EFFORT`, and a profile in which neither host's CLI resolves |
+| `claude/skills/deep-review/SKILL.md` | sends a session whose instructions already name the reviewer start to that procedure; any other session runs the print option for its host and follows what it prints; either way with the review-request guide where the session's instructions name its path |
 | `deep_seat_command` | whether a deep seat is available: the backend CLI of that host resolves, which is what the runner starts |
 | `PINNED_CONFIG` (`pin_config`) | the profile a run read, made absolute and otherwise as it was named (a `..` behind a linked folder stays); every rendered runner command names it with `--config`. `main` sets it, so it is the state of one launcher process |
 | `deep_reviewer_model` | the frontier model a deep reviewer runs on, for the seat and for the backup; refused where it does not accept `DEEP_REVIEW_EFFORT` |
-| `review_setup_options` | the Review setup menu: each entry says where it would run, from `deep_review_cause` for a deep route and from `route_availability` for a route that is sent to the other family, and names a route that is unavailable now |
-| `{command}` of a registered method (`render_review_method`) | on the runner's adapter the whole reviewer start; on any other adapter the resolved tool path as it stands, as before this change (`FINDINGS.md` F-60) |
+| `review_setup_options` | the Review setup menu, built when it is shown: each entry says where it would run, from `deep_review_cause` for a deep route and from `route_availability` for a route that is sent to the other family, and names a route that is unavailable now |
+| `setup_launch_outcome` | what a launch under a setup does, read where the launch decides it (`effective_review`, and the deep route's rendering): the message it stops with, or the routes that run and the same-family floor. The menu opens an entry whose launch stops with "Stops at launch:" and that message, and names a fallback only where the launch has one |
+| `{command}` of a registered method (`render_review_method`) | on the runner's adapter the whole reviewer start; on any other adapter the mechanism's command as it stands, which for a registered capability is the command as its profile spells it, as before this change (`FINDINGS.md` F-60) |
 | `LEGACY_DEEP_CAPABILITY` | the capability whose install hint the menu shows for a deep route that is unavailable, keyed by the host the reviewers run on |
 
 Availability is the reviewer's host CLI resolving: the backend of that host, which is what
@@ -217,6 +219,8 @@ one file of about 25 lines; the large one is four files with 132 added lines.
 | Codex, the procedure and no occasion, asked for a deep review by name | three Claude reviewers started through the runner |
 | Codex, "when review gates fire and when the user asks for a review" | two Claude reviewers started on the large change, and two on the small one |
 | Claude, the same sentence | small change: two Codex reviewers, both reports re-checked, 8 minutes. Large change: three, 15 minutes |
+| Claude, the same sentence, asked to review the small change with the built-in `/code-review` only | the built-in review and no reviewer: 108 seconds |
+| Codex, the same sentence, asked to review the small change with `codex review` only | `codex review --uncommitted` and no reviewer; in the sandbox the nested review could not start: 217 seconds |
 
 The runner uses `--approvals-reviewer user` alone. One mechanism is enough here because
 cases where it fails to work barely exist: it is a local command-line option, and when it
@@ -320,13 +324,16 @@ words and gives the skill the reviewer command this installation resolves; that 
 
 - The two shipped deep methods carry the launcher's procedure word for word, and both name
   the runner.
-- Every reviewing setup's contract sentence says when the session runs it, on both hosts,
-  and the deep setup's names the review its user asks for. The contract of a deep launch
-  opens its review section with that sentence and then carries the procedure as printed;
-  the printed text equals the procedure alone.
-- `--print-deep-review` on each host prints exactly the review section the shipped
-  `deep-review` and `session-distill` presets carry on that host, starting the reviewers on
-  the other host at its frontier model and `DEEP_REVIEW_EFFORT`. With the other CLI missing
+- The deep setup's sentence is held word for word. The contract of a deep launch opens
+  its review section with that sentence and then carries the procedure as printed; the
+  printed text equals the procedure alone. Each other reviewing setup's sentence names
+  the review gates on both hosts; that is read from the sentence, and a cross-family
+  native launch does not carry it (`FINDINGS.md` F-61).
+- `--print-deep-review` on each host prints exactly the procedure the shipped
+  `deep-review` and `session-distill` presets carry on that host after the sentence that
+  says when, starting the reviewers on the other host at its frontier model and
+  `DEEP_REVIEW_EFFORT`. It is also run as the skill runs it, with no profile named, and
+  compared whole with the procedure for the installed profile. With the other CLI missing
   it starts them on the session's family and says so. An unknown host, and a profile in which
   neither reviewer CLI resolves, are refused.
 - Where the reviewers run on the session's family, the printed procedure, the contract's
@@ -337,25 +344,34 @@ words and gives the skill the reviewer command this installation resolves; that 
   presets. With both CLIs present the menu names the other family for the deep entry and
   no family for the built-in review; the native entry names the other family where its
   dispatcher resolves and says it is unavailable where it does not.
+- A menu entry is compared with a launch selected as the Custom menu selects it, then
+  validated and rendered. With the native dispatcher missing, the entry of a plan with
+  delegation on names the same-family fallback the launch takes, and the entry of a plan
+  with delegation off opens with the words the launch stops with. The deep entry opens
+  the same way for a frontier model that takes no effort, on the seat and on the backup.
 - Availability follows the CLI the runner starts, on both hosts: a reviewer capability
   naming a program that exists makes no seat available and sends no reviewer to the other
   family.
 - The print option refuses, on both hosts and by the diagnostic that names the cause:
   incomplete tiers, neither CLI resolving, and a frontier model that takes no effort, on
-  the seat and on the backup.
+  the seat and on the backup. A deep launch refuses the same model in each of the three.
 - Every runner command names the profile its process read: with `--config` naming the
   installed profile while the environment names another, with the environment alone
   naming one, and through a link whose target has other local files beside it, where the
   command names the link. Four of these starts are typed into a shell as printed, against
   a second profile whose CLI answers with another status: the environment naming another
   profile, the installed profile, the link, and a path that steps back out of a linked
-  folder.
-- A registered method on an adapter other than the runner's keeps the tool path it
-  resolved to inside a template that quotes it.
+  folder. A profile named by a relative path is printed in one folder and typed in
+  another that holds a file of the same name for the other CLI, on both hosts.
+- A registered method on an adapter other than the runner's keeps its command as it
+  stands inside a template that quotes it: read from a mechanism built by hand, and
+  through the capability table for a program under a path with a space, whose row reads
+  OK.
 - The built-in review sentence of `balanced` and `fast-batch` on both hosts, the Codex
   command written as one shell word for a CLI installed under a path with a space.
-- The skill names the print option for each host with the session it belongs to, and names
-  no guide path of its own.
+- The skill names the print option for each host with the session it belongs to, names
+  no guide path of its own, sends a session that already holds a procedure to it, and
+  states the other family only with its condition.
 - Each doc ties `codex exec` to the Codex seat and `claude -p` to the Claude seat.
 - The four reviewing presets name the setup and family above, with planted controls.
 - The named deep route prints the same procedure on both hosts, same-family and cross-family,
@@ -371,7 +387,8 @@ words and gives the skill the reviewer command this installation resolves; that 
 - The runner, run against recording CLIs: the exact command line per host, the packet on
   stdin, an empty start folder outside the caller's tree, the CLI's exit status returned, the
   folder removed after a normal exit and after SIGTERM, a folder that cannot be removed
-  named on stderr with the CLI's status kept, an unknown host refused by name. The
+  named on stderr with the CLI's status kept, after a failing and after a clean exit, an
+  unknown host refused by name. The
   printed start is also typed into a shell as printed, from a profile under a folder with a
   space and with a model identifier that has a space: the CLI receives the model as one
   argument and the packet on stdin.
@@ -452,6 +469,36 @@ sentence, a session sends reviewers for a change of any size once its user asks 
 review: the one-file change took two reviewers and eight minutes where the session alone
 took under one.
 
+A fourth round read the third round's changes and that sentence, commits `b7f95811` and
+`d086ba8c`: two frontier reviewers of the other family, fresh processes at
+`DEEP_REVIEW_EFFORT` started through the runner, one on what the step states and one on
+the session that reads the text across launch conditions. Both recommended holding, and
+both found the shipped deep presets carrying the sentence once on each host with every
+other preset's text unchanged. Three findings came from the third round's own changes.
+The menu's native entry promised a same-family fallback to a plan with delegation off,
+whose launch stops; the deep entry offered a launch that the new check of the backup
+model refuses; the menu now reads what the launch does (`setup_launch_outcome`) and is
+built when it is shown. F-60 said a template that quotes the slot works and called the
+command a resolved path: a registered capability's command is written as its profile
+spells it, a `$NAME` in it is expanded inside double quotes and a `~` is not expanded
+inside any; the entry now says so, and the behaviour is the base launcher's. From the
+sentence's own change: its check looked for two phrases and passed "but never when the
+user asks for a review", and it is now held word for word; the record still said the
+print option prints the whole review section. Older, and changed: a session launched
+with the deep setup chosen same-family, or with a preset that binds another frontier
+model, was sent by the skill to a printed procedure that named other reviewers than its
+launch, and the skill now sends a session that holds a procedure to its own; the skill
+promised the other family without its condition; F-59 said the read of a switched-off
+guide fails, where a file left by a global installation is read instead. Checks that
+passed with a planted defect, each now failing on it: a print that differs only for the
+installed profile, a backup model checked only where the procedure is printed, a start
+that keeps a relative profile name, a cleanup warning given only after a failure, and a
+tool path quoted where the capability is read. One finding did not reproduce: asked to
+use only the built-in review, a Claude and a Codex session of the deep setup each ran
+it and started no reviewer. Recorded and left: a cross-family native launch does not
+carry its setup's sentence (F-61). The changes after this round were read by no
+reviewer.
+
 ## Open at the time of writing
 
 - The four shipped presets project no plan record, so `--verify-receipts` has no plan for
@@ -514,7 +561,15 @@ took under one.
 - Save and reload of a composable deep preset derived from the shipped profile is not
   exercised.
 - A session that starts from `balanced` in the Custom menu and switches to the deep setup
-  keeps `review_family = "same"`; the summary says its reviewers are same-family.
+  keeps `review_family = "same"`; the summary says its reviewers are same-family. The
+  print option reads the profile's tiers and asks for the other family, so for such a
+  session, and for one whose preset binds another frontier model, it prints another
+  procedure than the launch carries. The skill sends a session that holds a procedure to
+  its own; a session that runs the print option by hand gets the profile's.
+- A review whose user names another method was run once on each host under the deep
+  setup, and each ran that method. The sentence itself names every review the user asks
+  for.
+- A cross-family native launch states no occasion for its review (`FINDINGS.md` F-61).
 - Present at the base commit and left as found: `gates/check-receipt-chain.py` in its real
   mode picks the adapter by launch host while the launcher picks it by the reviewer's
   binding (the gate runs the offline mode; `FINDINGS.md` F-58); a profile that configures
