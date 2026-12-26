@@ -978,7 +978,8 @@ def path_loads(text):
     return chains, siblings
 
 
-TOP = {p.name for p in REPO.iterdir() if p.is_dir()}
+# A clone has a .git directory, a worktree a file and the hook's snapshot neither; it is no payload in any.
+TOP = {p.name for p in REPO.iterdir() if p.is_dir() and p.name != ".git"}
 # The walk starts at every python file files[] names or holds, not only at what install.sh reaches: the
 # launcher, the wrappers and the driver are entered on routes no `$REPO/` reference in it spells.
 SHIPPED_PY = sorted({str(p.relative_to(REPO)) for entry in POSITIVE for p in
