@@ -516,6 +516,70 @@ class PinTests(unittest.TestCase):
         self.assertNotIn('exited without creating session', err)
         self.assertEqual(session.read_pin(self.root, 'claude', calls[0])['content_ref'], self.snapshot['content_ref'])
 
+    def test_claude_exit_keeps_the_activation_when_the_config_folder_link_moved(self):
+        # The configuration folder is a link, and it is pointed at another folder while the
+        # session runs. The transcript is in the folder the session started in, where the
+        # exit check no longer looks; with the link put back, recovery pins the session.
+        old, new, link = self.root / 'profile-a', self.root / 'profile-b', self.root / 'config-link'
+        old.mkdir()
+        new.mkdir()
+        link.symlink_to(old, target_is_directory=True)
+        fake = self.root / 'fake-claude'
+        fake.write_text('#!/bin/sh\nrm "$CLAUDE_CONFIG_DIR"\nln -s "$NEW" "$CLAUDE_CONFIG_DIR"\n'
+                        'mkdir -p "$OLD/projects/project"\n'
+                        'printf \'{"sessionId":"%s","cwd":"%s"}\\n\' "$2" "$TRACE_CWD" '
+                        '> "$OLD/projects/project/$2.jsonl"\n')
+        fake.chmod(0o755)
+        env = {'HOME': str(self.root), 'CLAUDE_CONFIG_DIR': str(link), 'OLD': str(old), 'NEW': str(new),
+               'TRACE_CWD': str(self.root.resolve()), 'PATH': os.environ.get('PATH', '')}
+        status, err = self._launch_fresh_claude(str(fake), env)
+        self.assertEqual(status, 0)
+        self.assertEqual(link.resolve(), new.resolve())
+        self.assertIn('retained for recovery', err)
+        self.assertNotIn('exited without creating session', err)
+        journals = list((self.root / 'runtime/activations').glob('*/journal.json'))
+        self.assertEqual(len(journals), 1)
+        requested = json.loads(journals[0].read_text())['requested_session_id']
+        link.unlink()
+        link.symlink_to(old, target_is_directory=True)
+        self.assertEqual(session.recover_activations(self.root, env=env), {'pinned': [requested], 'pending': []})
+
+    def test_recovery_passes_an_activation_another_launcher_closed(self):
+        # Two launchers at once: one lists the activations, the other closes its untouched
+        # Claude session's activation before the first reads it. The listing launcher has
+        # its own work to do and the vanished record is no part of it.
+        kept = session.prepare(self.root, 'claude', self.snapshot, [])
+        closed = session.prepare(self.root, 'claude', self.snapshot, [])
+        activations = self.root / 'runtime/activations'
+        real_read = Path.read_text
+
+        def read_after_the_other_launcher_closed_it(path, *args, **kwargs):
+            if path.parent.name == closed['intent_id']:
+                shutil.rmtree(path.parent)
+            return real_read(path, *args, **kwargs)
+
+        native = self.root / 'native'
+        env = {'CLAUDE_CONFIG_DIR': str(native), 'PATH': os.environ.get('PATH', '')}
+        with mock.patch.object(Path, 'read_text', read_after_the_other_launcher_closed_it):
+            result = session.recover_activations(self.root, host='claude', env=env)
+        self.assertEqual(result, {'pinned': [], 'pending': [kept['intent_id']]})
+        self.assertFalse((activations / closed['intent_id']).exists())
+
+    def test_claude_exit_status_survives_an_activation_that_cannot_be_removed(self):
+        native = self.root / 'native'
+        env = {'CLAUDE_CONFIG_DIR': str(native), 'PATH': os.environ.get('PATH', '')}
+        fake = self.root / 'fake-claude'
+        fake.write_text('#!/bin/sh\nexit 3\n')
+        fake.chmod(0o755)
+        with mock.patch.object(session.shutil, 'rmtree', side_effect=PermissionError(13, 'Permission denied')):
+            status, err = self._launch_fresh_claude(str(fake), env)
+        self.assertEqual(status, 3)
+        self.assertIn('could not be removed and stays pending', err)
+        self.assertNotIn('closed.', err)
+        journals = list((self.root / 'runtime/activations').glob('*/journal.json'))
+        self.assertEqual(len(journals), 1)
+        self.assertEqual(session.recover_activations(self.root, env=env)['pending'], [journals[0].parent.name])
+
     def test_pinned_snapshot_mutation_is_refused_before_resume(self):
         record = session.prepare(self.root, 'codex', self.snapshot, [])
         session.observe_and_pin(self.root, record, 'snapshot-session', {'method': 'test-control'})
