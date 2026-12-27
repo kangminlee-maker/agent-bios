@@ -160,7 +160,7 @@ What the command reads of each target:
 
 - `uncommitted` and `base REF` read the files as the working tree holds them, and the staged files as well: a staged line the working tree has put back still answers, marked `staged:`.
 - `commit SHA` reads the commit against its parent, which has to be in the clone.
-- `files PATH...` reads each named file whole, in the repository the file is in; files of two repositories take two runs. A file whose name starts with a hyphen is written as `./NAME`.
+- `files PATH...` reads each named file whole, in the repository the file is in; files of two repositories take two runs, and a repository git cannot read is a refusal. A file whose name starts with a hyphen is written as `./NAME`.
 - A submodule is a changed path, whatever its repository tells git to pass over.
 
 Every changed line of a text file is read, whether git calls the file binary or a `.gitattributes` entry sets `-diff` on it, and text stored two or four bytes to a character is read with its padding bytes dropped, so the calls and names the questions look for still match. A code file that git stores through `working-tree-encoding`, a `filter` or `ident` answers K1 yes, because the lines git holds for it are not the lines that run. Where the platform has an alarm signal, the command ends with a refusal after 120 seconds without an answer.

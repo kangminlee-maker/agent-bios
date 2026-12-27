@@ -18209,6 +18209,50 @@ def review_choice(fx):
                 f"stdout {ran.stdout[:100]!r}, stderr {ran.stderr.strip()[-300:]!r}; want a refusal"
             )
 
+    # A repository git will not read is a refusal: answered as files of no repository,
+    # its declaration would be left out without a word. And the time limit that arrives
+    # while a declaration from a commit is read is the time limit, not that declaration
+    # being unreadable.
+    guarded = repository("guarded", {".agent-launch.toml": '[review_answers]\nK4 = ["house/*"]\n',
+                                     "house/rules.txt": "rule\n"})
+    unread = {**(env or os.environ), "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}
+    if invoke(["git", "rev-parse", "--show-toplevel"], env=unread, cwd=str(guarded)).returncode:
+        ran = invoke([sys.executable, script, "--review-choice", "files", "house/rules.txt",
+                      "--yes-to", "none"], env=unread, cwd=str(guarded))
+        if ran.returncode != 2 or ran.stdout or "git gave no top level for" not in ran.stderr:
+            mark_fail(
+                f"review choice, files in a repository git will not read: exit {ran.returncode}, "
+                f"printed {ran.stdout[:120]!r}, stderr {ran.stderr.strip()[-200:]!r}; want a refusal"
+            )
+    late_driver = (
+        "import importlib.util, signal, sys\n"
+        "spec = importlib.util.spec_from_file_location('agent_launch_under_check', sys.argv[1])\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "sys.modules[spec.name] = module\n"
+        "spec.loader.exec_module(module)\n"
+        "read, reads = module.review_declared_rules, []\n"
+        "def reading(body, where):\n"
+        "    reads.append(where)\n"
+        "    if len(reads) == 2:\n"
+        "        signal.raise_signal(signal.SIGALRM)\n"
+        "    return read(body, where)\n"
+        "module.review_declared_rules = reading\n"
+        "try:\n"
+        "    raise SystemExit(module.main(sys.argv[2:]))\n"
+        "except module.LaunchError as exc:\n"
+        "    print(f'agent-launch: {exc}', file=sys.stderr)\n"
+        "    raise SystemExit(2)\n"
+    )
+    if hasattr(signal, "SIGALRM"):
+        ran = invoke([sys.executable, "-c", late_driver, script, "--review-choice", "files",
+                      "house/rules.txt", "--yes-to", "none"], env=env, cwd=str(guarded))
+        if ran.returncode != 2 or ran.stdout or "found no answer in" not in ran.stderr:
+            mark_fail(
+                f"review choice, the time limit arriving while a commit's declaration is read: "
+                f"exit {ran.returncode}, printed {ran.stdout[:160]!r}, stderr "
+                f"{ran.stderr.strip()[-200:]!r}; want the time limit's refusal"
+            )
+
     # A caller that ignores SIGCHLD: the command still reads what git answered, so a commit
     # git does not know is refused as one.
     if hasattr(signal, "SIGCHLD"):

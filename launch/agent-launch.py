@@ -2605,9 +2605,22 @@ def review_git_output(arguments: list[str], cwd: pathlib.Path) -> bytes:
 
 
 def review_git_top(cwd: pathlib.Path) -> pathlib.Path | None:
+    """The top level of the work tree `cwd` is in, or None outside one. Under a `.git`
+    for which git names no top level this is a refusal: a git that fails there says
+    nothing about the declaration of that repository."""
     result = review_git(["rev-parse", "--show-toplevel"], cwd)
     top = os.fsdecode(result.stdout).removesuffix("\n")
-    return pathlib.Path(top) if result.returncode == 0 and top else None
+    if result.returncode == 0 and top:
+        return pathlib.Path(top)
+    if "GIT_DIR" not in os.environ and not any(
+        os.path.lexists(folder / ".git") for folder in (cwd, *cwd.parents)
+    ):
+        return None
+    said = result.stderr.decode("utf-8", "replace").strip().splitlines()
+    raise LaunchError(
+        f"git gave no top level for {str(cwd)!r} "
+        f"({said[0] if said else result.returncode}); repair the repository and run this again"
+    )
 
 
 def review_git_commit(root: pathlib.Path, ref: str) -> str | None:
@@ -3167,6 +3180,11 @@ def render_review_choice(
     return "\n".join([*out, f"Review: {choice} — {reason}", "", steps])
 
 
+class ReviewChoiceLate(BaseException):
+    """The choice ran out of time. It is no LaunchError, so no step on the way out reads
+    it as that step's own failure."""
+
+
 def review_choice_command(
     words: list[str], yes: str | None, asked: str | None,
     deep_steps: str, builtin_steps: str,
@@ -3178,7 +3196,7 @@ def review_choice_command(
     session = None if yes is None else parse_review_yes(yes)
 
     def late(_signum: int, _frame: Any) -> NoReturn:
-        raise LaunchError(
+        raise ReviewChoiceLate(
             f"{REVIEW_CHOICE_FLAG} found no answer in {REVIEW_CHOICE_SECONDS} s: git, or a K1 "
             "pattern of the declaration, takes that long on this change; correct the "
             "pattern, or name a smaller target"
@@ -3198,6 +3216,8 @@ def review_choice_command(
             for question, answer in review_code_answers(target.staged, rules).items():
                 if answer and not answers[question]:
                     answers[question] = (f"staged: {answer[0]}", answer[1])
+    except ReviewChoiceLate as exc:
+        raise LaunchError(str(exc)) from None
     finally:
         if alarm is not None:
             signal.setitimer(signal.ITIMER_REAL, 0)
