@@ -16350,6 +16350,8 @@ def review_entry(fx):
             "  for _ in $(seq 1 200); do [ -e \"$out/$other.started\" ] && break; sleep 0.05; done\n"
             "  [ -e \"$out/$other.started\" ] || { echo \"never saw $other start\" >&2; exit 9; }\n"
             "fi\n"
+            "swap=$(field swap)\n"
+            "if [ -n \"$swap\" ]; then mv \"${swap%% *}\" \"${swap%% *}.moved\"; ln -s \"${swap#* }\" \"${swap%% *}\"; fi\n"
             "plant=$(field link)\n"
             "if [ -n \"$plant\" ]; then rm -f \"${plant%% *}\"; ln -s \"${plant#* }\" \"${plant%% *}\"; fi\n"
             "[ -n \"$(field hang)\" ] && exec sleep 60\n"
@@ -16793,15 +16795,53 @@ def review_entry(fx):
             f"{victim.read_text()!r}: {ran.stderr[-200:]!r}"
         )
     # The entry's own files are made new: one made where a link stands replaces the link.
-    own = work / "own-file"
+    own_folder = work / "own-files"
+    own_folder.mkdir()
+    own = own_folder / "x"
     own.symlink_to(victim)
-    descriptor = launcher_module.review_own_file(own)
+    held = launcher_module.ReviewFolder(own_folder)
+    descriptor = held.own("x")
     os.write(descriptor, b"mine")
     os.close(descriptor)
+    held.close()
     if own.is_symlink() or own.read_text() != "mine" or victim.read_text() != kept:
         mark_fail(
             f"review entry: a file of its own made where a link stood: still a link "
             f"{own.is_symlink()}, the file the link named reads {victim.read_text()!r}"
+        )
+    # The folder itself is the one that was named. A link to a folder is refused, and a
+    # reviewer that moves the folder away during the review and leaves a link to another
+    # one in its place gets nothing written there: the status lands in the folder the
+    # entry opened.
+    clear_calls()
+    aside = folder_of("aside", {"solo": []})
+    (work / "linked-folder").symlink_to(aside)
+    ran = run(work / "linked-folder")
+    if ran.returncode != 2 or count("codex", "solo") or "is not a folder of its own" not in ran.stderr:
+        mark_fail(
+            f"review entry, a link named as the folder: exit {ran.returncode}, want a "
+            f"refusal that starts nothing: {ran.stderr[-200:]!r}"
+        )
+    clear_calls()
+    elsewhere = work / "elsewhere"
+    elsewhere.mkdir()
+    swapped = folder_of("swapped", {"mover": []})
+    (swapped / "mover.md").write_text(f"reviewer: mover\nswap: {swapped} {elsewhere}\n")
+    ran = run(swapped)
+    moved = work / "swapped.moved"
+    try:
+        states = {
+            name: entry["state"]
+            for name, entry in json.loads((moved / "status.json").read_text())["reviewers"].items()
+        }
+    except (OSError, ValueError, KeyError):
+        states = None
+    if ran.returncode != 0 or list(elsewhere.iterdir()) or states != {"mover": "ok"}:
+        mark_fail(
+            f"review entry, a reviewer that puts a link to another folder where the review "
+            f"folder was: exit {ran.returncode}, the other folder holds "
+            f"{sorted(path.name for path in elsewhere.iterdir())}, the folder the entry "
+            f"opened records {states}: {ran.stderr[-200:]!r}"
         )
 
     # Stopped while a reviewer is still at work, the entry leaves nothing running, keeps

@@ -1847,59 +1847,111 @@ def profile_review_plan(host: str, config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def review_file_bytes(path: pathlib.Path) -> bytes | None:
-    """What a file of a review folder holds, or None for an entry that is absent or is not
-    a file of its own. A link is never followed: a reviewer can write wherever its sandbox
-    lets it, which on Codex includes the temporary folders, so an entry of the folder
-    that points elsewhere is not the entry's to read."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    try:
-        descriptor = os.open(path, flags | getattr(os, "O_BINARY", 0))
-    except OSError:
-        return None
-    with os.fdopen(descriptor, "rb") as source:
-        if path.is_symlink() or not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
-            return None
-        return source.read()
+class ReviewFolder:
+    """A review folder, held open. A reviewer can write wherever its sandbox lets it, which
+    on Codex includes the temporary folders, so a review folder made there is within a
+    reviewer's reach: it could put a link among the entries, or put a link where the
+    folder was. Every read, removal and write of the entry therefore happens inside the
+    folder as it was opened and follows no link. An entry that is a link reads as absent,
+    and a file of the entry's own is removed and then made exclusively, so nothing is
+    written through what someone else put there. Where the platform has no calls
+    relative to an open folder (native Windows), the same steps go by path."""
 
+    def __init__(self, path: pathlib.Path) -> None:
+        self.path = path
+        if path.is_symlink() or not path.is_dir():
+            raise LaunchError(
+                f"{path} is not a folder of its own: write one packet per reviewer as NAME"
+                f"{REVIEW_PACKET_SUFFIX} in a new folder and name that folder"
+            )
+        self.descriptor: int | None = None
+        relative = {os.open, os.unlink, os.rename, os.stat} <= os.supports_dir_fd
+        if relative and os.listdir in os.supports_fd:
+            flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+            try:
+                self.descriptor = os.open(path, flags)
+            except OSError as exc:
+                raise LaunchError(f"cannot open the folder {path}: {exc.strerror or exc}") from exc
 
-def review_own_file(path: pathlib.Path) -> int:
-    """A new, empty file of the entry's own at `path`, as a descriptor open for writing.
-    What was there is removed and the file is then made exclusively, so nothing is ever
-    written through an entry someone else put there: a link is removed as a link, and
-    one put back before the file is made fails the call."""
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    try:
+    def _at(self, name: str) -> tuple[str, dict[str, int]]:
+        if self.descriptor is None:
+            return str(self.path / name), {}
+        return name, {"dir_fd": self.descriptor}
+
+    def names(self) -> list[str]:
+        return sorted(os.listdir(self.path if self.descriptor is None else self.descriptor))
+
+    def kind(self, name: str) -> str:
+        """`file`, `link`, `absent` or `other`: the entry itself, not what a link names."""
+        where, at = self._at(name)
         try:
-            os.unlink(path)
-        except FileNotFoundError:
-            pass
-        return os.open(path, flags | getattr(os, "O_BINARY", 0), 0o600)
-    except OSError as exc:
-        raise LaunchError(
-            f"cannot make {path} as a new file ({exc.strerror or exc}); remove what is "
-            f"there and run this command again"
-        ) from exc
+            mode = os.lstat(where, **at).st_mode
+        except OSError:
+            return "absent"
+        return "link" if stat.S_ISLNK(mode) else "file" if stat.S_ISREG(mode) else "other"
+
+    def read(self, name: str) -> bytes | None:
+        """What a file of the folder holds, or None for an entry that is absent or is not
+        a file of its own."""
+        if self.kind(name) != "file":
+            return None
+        where, at = self._at(name)
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        try:
+            descriptor = os.open(where, flags | getattr(os, "O_BINARY", 0), **at)
+        except OSError:
+            return None
+        with os.fdopen(descriptor, "rb") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                return None
+            return source.read()
+
+    def own(self, name: str) -> int:
+        """A new, empty file of the entry's own, as a descriptor open for writing. What was
+        there is removed and the file is then made exclusively: a link is removed as a
+        link, and one put back before the file is made fails the call."""
+        where, at = self._at(name)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            try:
+                os.unlink(where, **at)
+            except FileNotFoundError:
+                pass
+            return os.open(where, flags | getattr(os, "O_BINARY", 0), 0o600, **at)
+        except OSError as exc:
+            raise LaunchError(
+                f"cannot make {self.path / name} as a new file ({exc.strerror or exc}); "
+                f"remove what is there and run this command again"
+            ) from exc
+
+    def replace(self, source: str, target: str) -> None:
+        if self.descriptor is None:
+            os.replace(self.path / source, self.path / target)
+        else:
+            os.replace(
+                source, target, src_dir_fd=self.descriptor, dst_dir_fd=self.descriptor
+            )
+
+    def close(self) -> None:
+        if self.descriptor is not None:
+            os.close(self.descriptor)
+            self.descriptor = None
 
 
-def review_packets(folder: pathlib.Path) -> dict[str, bytes]:
+def review_packets(held: ReviewFolder) -> dict[str, bytes]:
     """The packets of a review folder by reviewer name. Every entry of the folder is a
     packet NAME.md, one of the entry's own files for a packet that is there, or the
     reason nothing starts: a file that looks like a packet and is left out would be a
     perspective nobody reviewed."""
-    if not folder.is_dir():
-        raise LaunchError(
-            f"{folder} is not a folder: write one packet per reviewer as NAME"
-            f"{REVIEW_PACKET_SUFFIX} in a folder of their own and name that folder"
-        )
-    entries = sorted(folder.iterdir(), key=lambda entry: entry.name)
+    folder = held.path
+    kinds = {name: held.kind(name) for name in held.names()}
 
     def reviewer_name(name: str, suffix: str) -> str | None:
         stem = name[: -len(suffix)] if name.endswith(suffix) else ""
         valid = stem and stem[0] != "-" and set(stem) <= REVIEW_NAME_CHARACTERS
         return stem if valid else None
 
-    links = [entry.name for entry in entries if entry.is_symlink()]
+    links = [name for name, kind in kinds.items() if kind == "link"]
     if links:
         raise LaunchError(
             f"{folder} holds links: {', '.join(links)}. Every entry of a review folder is "
@@ -1908,20 +1960,19 @@ def review_packets(folder: pathlib.Path) -> dict[str, bytes]:
     packets: dict[str, bytes] = {}
     own = []
     strays = []
-    for entry in entries:
-        name = entry.name
-        if name in (REVIEW_STATUS_NAME, REVIEW_STATUS_NAME + ".tmp") and entry.is_file():
+    for name, kind in kinds.items():
+        if name in (REVIEW_STATUS_NAME, REVIEW_STATUS_NAME + ".tmp") and kind == "file":
             continue
         produced = next(
             (stem for suffix in (REVIEW_REPORT_SUFFIX, REVIEW_STDERR_SUFFIX)
              if (stem := reviewer_name(name, suffix))),
             None,
         )
-        if produced and entry.is_file():
+        if produced and kind == "file":
             own.append((name, produced))
             continue
         packet = reviewer_name(name, REVIEW_PACKET_SUFFIX)
-        body = review_file_bytes(entry) if packet else None
+        body = held.read(name) if packet else None
         if body is not None:
             packets[packet] = body
             continue
@@ -1941,13 +1992,14 @@ def review_packets(folder: pathlib.Path) -> dict[str, bytes]:
     return packets
 
 
-def read_review_status(path: pathlib.Path) -> dict[str, dict[str, Any]]:
+def read_review_status(held: ReviewFolder) -> dict[str, dict[str, Any]]:
     """What earlier runs on this folder recorded for each reviewer, or nothing for a folder
     run for the first time. A file this command did not write is refused as it stands."""
-    if not os.path.lexists(path):
+    path = held.path / REVIEW_STATUS_NAME
+    if held.kind(REVIEW_STATUS_NAME) == "absent":
         return {}
     try:
-        data = json.loads((review_file_bytes(path) or b"").decode("utf-8"))
+        data = json.loads((held.read(REVIEW_STATUS_NAME) or b"").decode("utf-8"))
     except ValueError as exc:
         raise LaunchError(f"cannot read {path}: {exc}; use a new folder") from exc
     reviewers = data.get("reviewers") if isinstance(data, dict) else None
@@ -1969,13 +2021,13 @@ def read_review_status(path: pathlib.Path) -> dict[str, dict[str, Any]]:
     return reviewers
 
 
-def write_review_status(path: pathlib.Path, reviewers: dict[str, dict[str, Any]]) -> None:
-    scratch = path.with_name(path.name + ".tmp")
-    with os.fdopen(review_own_file(scratch), "w", encoding="utf-8") as out:
+def write_review_status(held: ReviewFolder, reviewers: dict[str, dict[str, Any]]) -> None:
+    scratch = REVIEW_STATUS_NAME + ".tmp"
+    with os.fdopen(held.own(scratch), "w", encoding="utf-8") as out:
         out.write(
             json.dumps({"schema": REVIEW_STATUS_SCHEMA, "reviewers": reviewers}, indent=2) + "\n"
         )
-    os.replace(scratch, path)
+    held.replace(scratch, REVIEW_STATUS_NAME)
 
 
 def review_row(name: str, entry: dict[str, Any], folder: pathlib.Path) -> str:
@@ -2019,9 +2071,9 @@ def run_review_command(
     when every packet has its report, 1 when one is without, and a refusal (2) starts
     nothing."""
     folder = pathlib.Path(folder_name).expanduser().absolute()
-    packets = review_packets(folder)
-    status_path = folder / REVIEW_STATUS_NAME
-    recorded = read_review_status(status_path)
+    held = ReviewFolder(folder)
+    packets = review_packets(held)
+    recorded = read_review_status(held)
     source, profile, plan = calling_session_review(named_host, config_path, dict(os.environ))
     host = plan["host"]
     seat = deep_review_seat(plan)
@@ -2048,8 +2100,8 @@ def run_review_command(
         if entry is None or entry["packet_sha256"] != digest:
             entry = {"packet_sha256": digest, "state": "failed", "attempts": []}
         reviewers[name] = entry
-        report = folder / f"{name}{REVIEW_REPORT_SUFFIX}"
-        done = entry["state"] == "ok" and bool((review_file_bytes(report) or b"").strip())
+        report = held.read(f"{name}{REVIEW_REPORT_SUFFIX}")
+        done = entry["state"] == "ok" and bool((report or b"").strip())
         last = entry["attempts"][-1]["host"] if entry["attempts"] else None
         if name in backups:
             if done:
@@ -2080,8 +2132,7 @@ def run_review_command(
         """Enter a reviewer that has exited into the status file, as soon as it has: a
         stop that gives this process no turn then leaves the finished ones recorded."""
         process, began = running[name]
-        report = folder / f"{name}{REVIEW_REPORT_SUFFIX}"
-        said = len((review_file_bytes(report) or b"").strip())
+        said = len((held.read(f"{name}{REVIEW_REPORT_SUFFIX}") or b"").strip())
         entry = reviewers[name]
         entry["attempts"].append({
             "host": starts[name], "model": models[starts[name]],
@@ -2090,7 +2141,7 @@ def run_review_command(
         })
         entry["state"] = "ok" if process.returncode == 0 and said else "failed"
         ended.add(name)
-        write_review_status(status_path, reviewers)
+        write_review_status(held, reviewers)
 
     try:
         for name, on in starts.items():
@@ -2100,8 +2151,8 @@ def run_review_command(
                 packet.write(packets[name])
                 packet.seek(0)
                 with (
-                    os.fdopen(review_own_file(folder / f"{name}{REVIEW_REPORT_SUFFIX}"), "wb") as report,
-                    os.fdopen(review_own_file(folder / f"{name}{REVIEW_STDERR_SUFFIX}"), "wb") as errors,
+                    os.fdopen(held.own(f"{name}{REVIEW_REPORT_SUFFIX}"), "wb") as report,
+                    os.fdopen(held.own(f"{name}{REVIEW_STDERR_SUFFIX}"), "wb") as errors,
                 ):
                     running[name] = (
                         subprocess.Popen(
@@ -2129,7 +2180,7 @@ def run_review_command(
                 running[name][0].wait()
         for name in left:
             record(name)
-        write_review_status(status_path, reviewers)
+        write_review_status(held, reviewers)
         for number, handler in restore.items():
             signal.signal(number, handler)
 
