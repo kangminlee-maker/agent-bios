@@ -2293,7 +2293,6 @@ class ReviewChange:
     path: str  # repository-relative; for a `files` target, as given
     old_path: str | None  # the name before a rename
     lines: list[tuple[str, int, str]]  # ("+" or "-", line number, text), in diff order
-    binary: bool
     repo_path: str  # repository-relative wherever there is a repository; globs match it
 
 
@@ -2331,12 +2330,9 @@ def review_git_commit(root: pathlib.Path, ref: str) -> str | None:
     return result.stdout.decode("ascii").strip() if result.returncode == 0 else None
 
 
-def review_file_lines(
-    path: pathlib.Path, follow_links: bool
-) -> tuple[list[tuple[str, int, str]], bool]:
-    """Every line of one file as an added line, and whether it reads as binary (a NUL byte
-    near its start, as git judges it). A link that is not followed reads as its target's
-    name, which is what git stores for it."""
+def review_file_lines(path: pathlib.Path, follow_links: bool) -> list[tuple[str, int, str]]:
+    """Every line of one file as an added line. A link that is not followed reads as its
+    target's name, which is what git stores for it."""
     try:
         if path.is_symlink() and not follow_links:
             data = os.fsencode(os.readlink(path))
@@ -2347,41 +2343,40 @@ def review_file_lines(
             f"{str(path)!r} cannot be read ({exc.strerror}); make it readable and run this "
             "command again"
         ) from exc
-    if b"\0" in data[:8000]:
-        return [], True
     rows = data.decode("utf-8", "replace").split("\n")
     if rows[-1] == "":
         rows.pop()
-    return [("+", number, row.rstrip("\r")) for number, row in enumerate(rows, 1)], False
+    return [("+", number, row.rstrip("\r")) for number, row in enumerate(rows, 1)]
 
 
-def review_patch_lines(section: str) -> tuple[list[tuple[str, int, str]], bool]:
-    """The added and removed lines of one file's `-U0` patch, and whether git calls the
-    file binary."""
+def review_patch_lines(section: str) -> list[tuple[str, int, str]]:
+    """The added and removed lines of one file's `-U0` patch."""
     lines: list[tuple[str, int, str]] = []
-    binary = in_hunk = False
+    in_hunk = False
     old = new = 0
     for row in section.split("\n"):
         hunk = REVIEW_HUNK.match(row)
         if hunk:
             old, new, in_hunk = int(hunk[1]), int(hunk[2]), True
         elif not in_hunk:
-            binary = binary or row.startswith("Binary files ")
+            continue
         elif row.startswith("+"):
             lines.append(("+", new, row[1:].rstrip("\r")))
             new += 1
         elif row.startswith("-"):
             lines.append(("-", old, row[1:].rstrip("\r")))
             old += 1
-    return lines, binary
+    return lines
 
 
 def review_tracked_changes(root: pathlib.Path, revisions: list[str]) -> list[ReviewChange]:
     """The tracked files that differ between two commits, or between one commit and the
     working tree. One git call gives the NUL-separated list of names and then the patch,
-    whose file sections come in the order of the list."""
+    whose file sections come in the order of the list. The patch is asked for as text:
+    what a file is called by git, or by an attribute the tree under review sets, keeps
+    none of its lines from the questions."""
     out = review_git_output(
-        ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short",
+        ["diff", "--text", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short",
          "--find-renames", "--inter-hunk-context=0", "-U0", "--raw", "-z", "--patch",
          *revisions, "--"],
         root,
@@ -2399,7 +2394,6 @@ def review_tracked_changes(root: pathlib.Path, revisions: list[str]) -> list[Rev
         if status == "R":
             old_path, path = path, os.fsdecode(next(fields))
         lines: list[tuple[str, int, str]] = []
-        binary = False
         # A change of file type is written as a deletion and then a creation.
         for _ in range(2 if status == "T" else 1):
             section = next(sections, None)
@@ -2407,10 +2401,8 @@ def review_tracked_changes(root: pathlib.Path, revisions: list[str]) -> list[Rev
                 raise LaunchError(
                     "the files changed while git was reading them; run this command again"
                 )
-            found, is_binary = review_patch_lines(section)
-            lines += found
-            binary = binary or is_binary
-        changes.append(ReviewChange(status, path, old_path, lines, binary, path))
+            lines += review_patch_lines(section)
+        changes.append(ReviewChange(status, path, old_path, lines, path))
     return changes
 
 
@@ -2424,8 +2416,8 @@ def review_present_files(root: pathlib.Path, selectors: list[str]) -> list[Revie
         path = root / name
         if not name or not os.path.lexists(path) or (path.is_dir() and not path.is_symlink()):
             continue
-        lines, binary = review_file_lines(path, follow_links=False)
-        changes.append(ReviewChange("A", name, None, lines, binary, name))
+        lines = review_file_lines(path, follow_links=False)
+        changes.append(ReviewChange("A", name, None, lines, name))
     return changes
 
 
@@ -2438,7 +2430,7 @@ def review_named_file(
             f"{name!r} is not a file that can be read; type `files` followed by the paths "
             "of existing files"
         )
-    lines, binary = review_file_lines(path, follow_links=True)
+    lines = review_file_lines(path, follow_links=True)
     shown = name.replace(os.sep, "/")
     repo_path = shown
     if root is not None:
@@ -2446,18 +2438,19 @@ def review_named_file(
         relative = os.path.relpath(real, os.path.realpath(root)).replace(os.sep, "/")
         if relative.split("/")[0] != "..":
             repo_path = relative
-    return ReviewChange("A", shown, None, lines, binary, repo_path)
+    return ReviewChange("A", shown, None, lines, repo_path)
 
 
 def review_target_changes(
     target: list[str], cwd: pathlib.Path
-) -> tuple[pathlib.Path | None, list[ReviewChange]]:
-    """The git top level of `cwd` (None outside a work tree) and the changed files the
-    target words name."""
+) -> tuple[pathlib.Path | None, str | None, list[ReviewChange]]:
+    """The git top level of `cwd` (None outside a work tree), the commit the target is
+    compared with (None for one compared with nothing) and the changed files the target
+    words name."""
     form, rest = target[0], target[1:]
     root = review_git_top(cwd)
     if form == "files" and rest:
-        return root, [review_named_file(name, cwd, root) for name in rest]
+        return root, None, [review_named_file(name, cwd, root) for name in rest]
     if not (form == "uncommitted" and not rest or form in ("base", "commit") and len(rest) == 1):
         raise LaunchError(
             f"{' '.join(target)!r} is not a review target; type {REVIEW_TARGET_FORMS} after "
@@ -2471,8 +2464,11 @@ def review_target_changes(
     head = review_git_commit(root, "HEAD")
     if form == "uncommitted":
         if head is None:
-            return root, review_present_files(root, ["--cached", "--others"])
-        return root, review_tracked_changes(root, [head]) + review_present_files(root, ["--others"])
+            return root, None, review_present_files(root, ["--cached", "--others"])
+        return (
+            root, head,
+            review_tracked_changes(root, [head]) + review_present_files(root, ["--others"]),
+        )
     named = review_git_commit(root, rest[0])
     if named is None:
         raise LaunchError(
@@ -2483,7 +2479,7 @@ def review_target_changes(
         parent = review_git_commit(root, f"{named}^1") or review_git_output(
             ["hash-object", "-t", "tree", "--stdin"], root
         ).decode("ascii").strip()
-        return root, review_tracked_changes(root, [parent, named])
+        return root, parent, review_tracked_changes(root, [parent, named])
     merged = review_git(["merge-base", named, "HEAD"], root)
     if merged.returncode:
         raise LaunchError(
@@ -2491,53 +2487,87 @@ def review_target_changes(
             "one started from"
         )
     base = merged.stdout.decode("ascii").strip()
-    return root, review_tracked_changes(root, [base]) + review_present_files(root, ["--others"])
+    return (
+        root, base,
+        review_tracked_changes(root, [base]) + review_present_files(root, ["--others"]),
+    )
 
 
-def read_review_declaration(
-    root: pathlib.Path | None,
-) -> tuple[pathlib.Path | None, dict[str, list[str]]]:
-    """The declaration file at the git top level (None where there is none) and the lists
-    its [review_answers] table adds to each code question."""
-    rules: dict[str, list[str]] = {key: [] for key in REVIEW_CODE_QUESTIONS}
-    path = None if root is None else root / REVIEW_DECLARATION_NAME
-    if path is None or not os.path.lexists(path):
-        return None, rules
+def review_declared_rules(text: str, where: str) -> dict[str, list[str]]:
+    """The lists one declaration's [review_answers] table adds to the code questions."""
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+        data = tomllib.loads(text)
+    except ValueError as exc:
         raise LaunchError(
-            f"{path} could not be read ({exc}); fix the file and run this command again"
+            f"{where} could not be read ({exc}); fix the file and run this command again"
         ) from exc
     table = data.get(REVIEW_DECLARATION_TABLE, {})
     allowed = ", ".join(REVIEW_CODE_QUESTIONS)
     if not isinstance(table, dict):
         raise LaunchError(
-            f"{path}: {REVIEW_DECLARATION_TABLE} must be a table with the keys {allowed}"
+            f"{where}: {REVIEW_DECLARATION_TABLE} must be a table with the keys {allowed}"
         )
+    rules: dict[str, list[str]] = {key: [] for key in REVIEW_CODE_QUESTIONS}
     for key, value in table.items():
-        where = f"{path}: [{REVIEW_DECLARATION_TABLE}] {key}"
+        named = f"{where}: [{REVIEW_DECLARATION_TABLE}] {key}"
         if key not in rules:
-            raise LaunchError(f"{where} is not a key of this table; use only {allowed}")
+            raise LaunchError(f"{named} is not a key of this table; use only {allowed}")
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-            raise LaunchError(f"{where} must be a list of strings")
+            raise LaunchError(f"{named} must be a list of strings")
         if key == "K1":
             for item in value:
                 try:
                     re.compile(item)
                 except (re.error, OverflowError) as exc:
                     raise LaunchError(
-                        f"{where} holds {item!r}, which is not a regular expression ({exc}); "
+                        f"{named} holds {item!r}, which is not a regular expression ({exc}); "
                         "correct it"
                     ) from exc
         rules[key] = value
+    return rules
+
+
+def read_review_declaration(
+    root: pathlib.Path | None, base: str | None
+) -> tuple[pathlib.Path | None, dict[str, list[str]]]:
+    """The declaration file at the git top level (None where there is none) and the lists
+    it adds to each code question. The file is part of what a change can alter, so the
+    lists it held before the change are added to them: at `base`, the commit the target
+    is compared with, or at HEAD for a target compared with nothing. A change adds to what
+    the questions look for and takes nothing away from it. An earlier file that cannot be
+    read adds nothing."""
+    rules: dict[str, list[str]] = {key: [] for key in REVIEW_CODE_QUESTIONS}
+    if root is None:
+        return None, rules
+    path: pathlib.Path | None = root / REVIEW_DECLARATION_NAME
+    if os.path.lexists(path):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, ValueError) as exc:
+            raise LaunchError(
+                f"{path} could not be read ({exc}); fix the file and run this command again"
+            ) from exc
+        rules = review_declared_rules(text, str(path))
+    else:
+        path = None
+    earlier = base or review_git_commit(root, "HEAD")
+    shown = (
+        review_git(["show", f"{earlier}:{REVIEW_DECLARATION_NAME}"], root) if earlier else None
+    )
+    if shown is not None and shown.returncode == 0:
+        try:
+            before = review_declared_rules(shown.stdout.decode("utf-8", "replace"), "")
+        except LaunchError:
+            before = {}
+        for key, items in before.items():
+            rules[key] = rules[key] + [item for item in items if item not in rules[key]]
     return path, rules
 
 
-def review_is_code(path: str, binary: bool) -> bool:
-    return not (
-        binary or REVIEW_TEST_PATH.search(path) or path.endswith(REVIEW_DOCUMENT_SUFFIXES)
-    )
+def review_is_code(path: str) -> bool:
+    """Decided by the name alone: a file's content, and what git calls the file, set none
+    of its lines aside."""
+    return not (REVIEW_TEST_PATH.search(path) or path.endswith(REVIEW_DOCUMENT_SUFFIXES))
 
 
 def review_public_names(text: str) -> list[str]:
@@ -2581,7 +2611,7 @@ def review_code_answers(
     for change in changes:
         for sign, number, text in change.lines:
             side = review_line_side(change, sign)
-            if not review_is_code(side, change.binary):
+            if not review_is_code(side):
                 continue
             if any(call.search(text) for call in calls):
                 destructive.append(f"{side}:{number} {text.strip()[:80]}")
@@ -2596,7 +2626,7 @@ def review_code_answers(
             gone.setdefault(("path", before), before)
         for sign, number, text in change.lines:
             side = review_line_side(change, sign)
-            if sign == "-" and review_is_code(side, change.binary):
+            if sign == "-" and review_is_code(side):
                 for name in review_public_names(text):
                     if name not in added_names:
                         gone.setdefault(("name", name), f"{name} {side}:{number}")
@@ -2661,7 +2691,7 @@ def render_review_choice(
     signs = [sign for change in changes for sign, _, _ in change.lines]
     declared_line = "none" if declaration is None else str(declaration)
     if any(REVIEW_DECLARATION_NAME in (change.repo_path, change.old_path) for change in changes):
-        declared_line += ", changed in this target"
+        declared_line += ", changed in this target: what it declared before applies as well"
     out = [
         f"Target: {review_shown(' '.join(target))} ({len(changes)} files, "
         f"{signs.count('+')} lines added, {signs.count('-')} removed)",
@@ -2696,8 +2726,8 @@ def review_choice_command(
     """Answer which review a change gets, from the changed files and the session's
     answers. The user's word, `asked`, decides over both."""
     session = None if yes is None or asked is not None else parse_review_yes(yes)
-    root, changes = review_target_changes(target, pathlib.Path.cwd())
-    declaration, rules = read_review_declaration(root)
+    root, base, changes = review_target_changes(target, pathlib.Path.cwd())
+    declaration, rules = read_review_declaration(root, base)
     print(render_review_choice(
         target, changes, declaration, review_code_answers(changes, rules), session, asked,
         deep_steps, builtin_steps,

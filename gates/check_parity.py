@@ -17381,7 +17381,8 @@ def review_choice(fx):
         "K4 yes — house/rules.txt (1 matches)",
     ]
     answers("a declaration in the target", declared / "lib", ["uncommitted"],
-            [f"Declaration: {declaration}, changed in this target", *yes_lines])
+            [f"Declaration: {declaration}, changed in this target: what it declared before "
+             "applies as well", *yes_lines])
     git(declared, "add", ".agent-launch.toml")
     git(declared, "commit", "-q", "-m", "declare", "--", ".agent-launch.toml")
     answers("a committed declaration", declared, ["uncommitted"],
@@ -17397,6 +17398,46 @@ def review_choice(fx):
     ):
         write(declared, {".agent-launch.toml": text})
         refused(label, declared, ["uncommitted"], f".agent-launch.toml: [review_answers] {said} ")
+
+    # The declaration is part of what a change can alter, so what it declared before the
+    # change still applies: a change that drops a rule, or the whole file, and touches a
+    # file the rule names is answered by the rule. A `files` target is compared with
+    # nothing, so there the rules of HEAD apply.
+    kept = repository("kept", {
+        ".agent-launch.toml": '[review_answers]\nK4 = ["house/*"]\n', "house/rules.txt": "one\n",
+    })
+    write(kept, {".agent-launch.toml": "[review_answers]\nK4 = []\n", "house/rules.txt": "two\n"})
+    answers("a change that drops the rule it falls under", kept, ["uncommitted"],
+            ["K4 yes — house/rules.txt (1 matches)"])
+    answers("named files, with the rule dropped in the working tree", kept,
+            ["files", "house/rules.txt"], ["K4 yes — house/rules.txt (1 matches)"])
+    write(kept, {".agent-launch.toml": None})
+    answers("a change that deletes the declaration it falls under", kept, ["uncommitted"], [
+        "Declaration: none, changed in this target: what it declared before applies as well",
+        "K4 yes — house/rules.txt (1 matches)",
+    ])
+    dropped = commit(kept, {})
+    answers("the same change once committed", kept, ["commit", dropped],
+            ["K4 yes — house/rules.txt (1 matches)"])
+    write(kept, {"house/rules.txt": "three\n"})
+    answers("a change after the commit that dropped the rule", kept, ["uncommitted"],
+            ["Declaration: none", "K4 no"])
+    # Every changed line is read. An attribute the change itself sets, and a NUL byte in
+    # the file, set no line aside: tracked, committed, untracked and named.
+    marked = repository("marked", {"app.py": "value = 1\n", "tool.sh": "echo one\n"})
+    write(marked, {
+        ".gitattributes": "*.py binary\n*.sh -diff\n",
+        "app.py": "value = 1\nos.remove(path)\n",
+        "tool.sh": "echo one\x00\nrm -rf \"$1\"\n",
+        "fresh.py": "blob = b'\x00'\nshutil.rmtree(path)\n",
+    })
+    hidden = [
+        "K1 yes — app.py:2 os.remove(path) (3 matches)",
+    ]
+    answers("code its change marks as binary", marked, ["uncommitted"], hidden)
+    answers("a named file that holds a NUL byte", marked, ["files", "fresh.py"],
+            ["K1 yes — fresh.py:2 shutil.rmtree(path) (1 matches)"])
+    answers("the same change once committed", marked, ["commit", commit(marked, {})], hidden)
 
     # The decision, from the session's answers and from the user's word.
     answers("no yes at all", quiet, ["uncommitted", "--yes-to", "none"], [
