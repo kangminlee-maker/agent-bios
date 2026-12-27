@@ -585,7 +585,7 @@ class CodexProtocolTests(unittest.TestCase):
         # each place it imports that module asks for raise_on_termination before calling into it
         text = (ROOT / 'launch' / 'agent-launch.py').read_text()
         sites = text.count('        import instructions_session\n')
-        self.assertEqual(3, sites)
+        self.assertEqual(4, sites)
         self.assertEqual(sites, text.count('        import instructions_session\n'
                                            '        instructions_session.raise_on_termination()\n'))
 

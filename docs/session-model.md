@@ -123,6 +123,14 @@ recorded unset, set, or explicitly empty state. A relative native home is resolv
 from the recorded canonical cwd. Pins lacking that context fail explicitly at resume;
 it is never inferred from the caller's environment.
 
+A pin also records the environment values its launch asked to have again at resume
+(`launch_environment`). The launcher records one: `AGENT_LAUNCH_REVIEW`, the review
+settings of the launch — its host, the profile it read, the family its deep reviewers
+run on and the frontier model of each host. A resume through the launcher sets what
+the pin recorded, and `agent-launch --review` reads the same entry from the pin of the
+session its shell names when the value is absent from that shell. A pin without the
+entry sets nothing, and its session reviews with the installed profile.
+
 Named native Codex profiles (`--profile` / `-p`) are not supported for private
 activation by the verified 0.153.4 adapter: that host exposes profiles on runtime
 commands but not its effective-config app-server surface. The launcher refuses

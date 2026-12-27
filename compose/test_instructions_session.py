@@ -654,6 +654,50 @@ class PinTests(unittest.TestCase):
                 else:
                     self.assertEqual(drifted['HOME'], resumed['HOME'])
 
+    def test_resume_sets_the_launch_environment_its_pin_recorded(self):
+        home = {'HOME': str(self.root / 'record-home')}
+        carried = {'AGENT_LAUNCH_REVIEW': '{"schema":1}'}
+        record = session.prepare(self.root, 'claude', self.snapshot, [], self.root, home,
+                                 launch_environment=carried)
+        self.assertEqual(carried, record['launch_environment'])
+        session.observe_and_pin(self.root, record, 'claude-carried', {'method': 'test-control'})
+        bare = session.prepare(self.root, 'claude', self.snapshot, [], self.root, home)
+        self.assertNotIn('launch_environment', bare)
+        session.observe_and_pin(self.root, bare, 'claude-bare', {'method': 'test-control'})
+        caller = {**home, 'AGENT_LAUNCH_REVIEW': 'the-callers-own'}
+        for host_id, expected in (('claude-carried', '{"schema":1}'), ('claude-bare', 'the-callers-own')):
+            with self.subTest(pin=host_id):
+                with mock.patch.object(session.subprocess, 'call', return_value=0) as call:
+                    self.assertEqual(0, session.launch('claude', [], self.root, 'claude', self.snapshot,
+                                                       self.root, caller, resume_id=host_id))
+                # What the pin recorded is set; a pin that recorded nothing sets nothing,
+                # so what the caller passes in decides there.
+                self.assertEqual(expected, call.call_args.kwargs['env']['AGENT_LAUNCH_REVIEW'])
+
+    def test_the_launch_environment_of_a_session_is_read_from_its_pin(self):
+        home = {'HOME': str(self.root / 'record-home')}
+        carried = {'AGENT_LAUNCH_REVIEW': '{"schema":1}'}
+        record = session.prepare(self.root, 'claude', self.snapshot, [], self.root, home,
+                                 launch_environment=carried)
+        session.observe_and_pin(self.root, record, 'claude-carried', {'method': 'test-control'})
+        self.assertEqual(carried, session.pinned_launch_environment(self.root, 'claude', 'claude-carried'))
+        self.assertEqual({}, session.pinned_launch_environment(self.root, 'claude', 'claude-unknown'))
+        self.assertEqual({}, session.pinned_launch_environment(self.root, 'codex', 'claude-carried'))
+        pin = self.root / 'sessions' / 'pins' / 'claude' / 'claude-carried.json'
+        stored = json.loads(pin.read_text())
+        for label, change in (
+            ('another session', {'session_id': 'claude-other'}),
+            ('a value that is not text', {'launch_environment': {'AGENT_LAUNCH_REVIEW': 7}}),
+            ('entries that are not a table', {'launch_environment': ['AGENT_LAUNCH_REVIEW']}),
+        ):
+            with self.subTest(pin=label):
+                pin.write_text(json.dumps({**stored, **change}))
+                with self.assertRaises(session.SessionError):
+                    session.pinned_launch_environment(self.root, 'claude', 'claude-carried')
+        with self.assertRaises(session.SessionError):
+            session.prepare(self.root, 'claude', self.snapshot, [], self.root, home,
+                            launch_environment={'AGENT_LAUNCH_REVIEW': 7})
+
     def test_old_or_wrong_shape_pin_environment_fails_before_native_invocation(self):
         record = session.prepare(self.root, 'claude', self.snapshot, [], self.root, {'HOME': str(self.root / 'home')})
         session.observe_and_pin(self.root, record, 'claude-old-pin', {'method': 'test-control'})

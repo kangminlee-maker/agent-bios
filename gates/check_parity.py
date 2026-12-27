@@ -16316,6 +16316,484 @@ def builtin_review_surface(fx):
             )
 
 @launcher_check
+def review_entry(fx):
+    """The entry that runs a deep review is checked by running it on folders of packets,
+    with a recording CLI standing in for each host. A packet tells its stand-in how to end,
+    so one folder holds a reviewer that reports, one that fails and one that says nothing.
+    What is expected of the seat is read from the fixture profile and written out here."""
+    launcher_module = fx.launcher_module
+    if launcher_module is None:
+        return
+    env, profile_text, tmp = fx.env, fx.profile_text, fx.tmp
+    flag, backup = launcher_module.REVIEW_FLAG, launcher_module.BACKUP_FLAG
+    work = tmp / "review-entry"
+    work.mkdir()
+    calls = work / "calls"
+    recorders = {}
+    for host in ("codex", "claude"):
+        (calls / host).mkdir(parents=True)
+        recorder = work / f"{host}-cli"
+        recorder.write_text(
+            "#!/usr/bin/env bash\n"
+            f"out={json.dumps(str(calls / host))}\n"
+            "packet=$(cat)\n"
+            "field() { printf '%s\\n' \"$packet\" | sed -n \"s/^$1: //p\" | head -1; }\n"
+            "name=$(field reviewer)\n"
+            "printf '%s\\n' \"$@\" > \"$out/$name.argv\"\n"
+            "echo x >> \"$out/$name.count\"\n"
+            "pwd -P > \"$out/$name.cwd\"\n"
+            "echo $$ > \"$out/$name.pid\"\n"
+            "touch \"$out/$name.started\"\n"
+            "printf '%s\\n' \"${AGENT_LAUNCH_REVIEW:-absent}\" > \"$out/$name.settings\"\n"
+            "other=$(field wait-for)\n"
+            "if [ -n \"$other\" ]; then\n"
+            "  for _ in $(seq 1 200); do [ -e \"$out/$other.started\" ] && break; sleep 0.05; done\n"
+            "  [ -e \"$out/$other.started\" ] || { echo \"never saw $other start\" >&2; exit 9; }\n"
+            "fi\n"
+            "[ -n \"$(field hang)\" ] && exec sleep 60\n"
+            "echo \"complaint from $name\" >&2\n"
+            "[ -n \"$(field say-nothing)\" ] && exit 0\n"
+            f"echo \"report on $name from {host}\"\n"
+            "status=$(field exit)\n"
+            "exit ${status:-0}\n"
+        )
+        recorder.chmod(0o755)
+        recorders[host] = recorder
+
+    def rewire(text, commands):
+        for host, command in commands.items():
+            head, marker, tail = text.partition(f"[backends.{host}]\n")
+            lines = tail.split("\n")
+            index = next((i for i, line in enumerate(lines) if line.startswith("command = ")), None)
+            if not marker or index is None:
+                return None
+            lines[index] = f"command = {json.dumps(str(command))}"
+            text = head + marker + "\n".join(lines)
+        return text
+
+    rewired = rewire(profile_text, recorders)
+    if rewired is None:
+        mark_fail("review entry: the fixture profile has no backend command to rewire")
+        return
+    profile = work / "profiles.toml"
+    profile.write_text(rewired)
+    frontier = {
+        host: tomllib.loads(profile_text)["hosts"][host]["tiers"]["frontier"]["model"]
+        for host in ("codex", "claude")
+    }
+    signs = ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")
+    plain = {key: value for key, value in (env or os.environ).items() if key not in signs}
+
+    def count(host, name):
+        path = calls / host / f"{name}.count"
+        return len(path.read_text().split()) if path.exists() else 0
+
+    def clear_calls():
+        for host in ("codex", "claude"):
+            for path in (calls / host).iterdir():
+                path.unlink()
+
+    def folder_of(label, packets):
+        folder = work / label
+        folder.mkdir()
+        for name, lines in packets.items():
+            (folder / f"{name}.md").write_text("\n".join([f"reviewer: {name}", *lines]) + "\n")
+        return folder
+
+    def run(folder, *more, session="claude", using=profile, extra=None):
+        words = [sys.executable, str(launcher), "--config", str(using), flag, str(folder), *more]
+        if session:
+            words.append(session)
+        return invoke(words, env={**plain, **(extra or {})})
+
+    def seat_of(host, name):
+        argv = (calls / host / f"{name}.argv").read_text().split("\n")[:-1]
+        model = argv[argv.index("-m" if host == "codex" else "--model") + 1]
+        return model, argv[argv.index("--effort") + 1]
+
+    # Two reviewers that each wait to see the other start: started one after the other,
+    # the first would give up.
+    pair = folder_of("pair", {"alpha": ["wait-for: beta"], "beta": ["wait-for: alpha"]})
+    ran = run(pair)
+    rows = ran.stdout.splitlines()
+    if ran.returncode != 0:
+        mark_fail(
+            f"review entry, two packets: exit {ran.returncode}, want 0: "
+            f"{ran.stdout[-400:]!r} {ran.stderr[-300:]!r}"
+        )
+    else:
+        want_head = [
+            f"Settings: installed profile {profile}",
+            f"Reviewers: codex {frontier['codex']} xhigh, the other family",
+        ]
+        if rows[:2] != want_head:
+            mark_fail(f"review entry, two packets: opens with {rows[:2]}, want {want_head}")
+        for index, name in enumerate(("alpha", "beta")):
+            row = rows[2 + index] if len(rows) > 2 + index else ""
+            start = f"{name}: ok — codex {frontier['codex']} xhigh, exit 0, report "
+            end = f" — {pair / (name + '.report.md')}"
+            if not (row.startswith(start) and ", attempt 1, " in row and row.endswith(end)):
+                mark_fail(f"review entry, two packets: row {row!r}, want {start!r} ... {end!r}")
+            if (pair / f"{name}.report.md").read_text() != f"report on {name} from codex\n":
+                mark_fail(f"review entry: {name}'s report is not what its reviewer wrote on stdout")
+            if f"complaint from {name}" not in (pair / f"{name}.stderr").read_text():
+                mark_fail(f"review entry: {name}.stderr does not hold what its reviewer wrote on stderr")
+            if seat_of("codex", name) != (frontier["codex"], "xhigh"):
+                mark_fail(
+                    f"review entry: {name} started as {seat_of('codex', name)}, want the codex "
+                    f"frontier model at xhigh"
+                )
+            if count("claude", name):
+                mark_fail(f"review entry: {name} of a claude session ran on claude with the codex CLI at hand")
+        if not rows or not rows[-1].startswith("Re-check both sides of every finding against the sources"):
+            mark_fail(f"review entry, every report in: the last line is {rows[-1:]!r}")
+        state = json.loads((pair / "status.json").read_text())
+        if [state["reviewers"][name]["state"] for name in ("alpha", "beta")] != ["ok", "ok"]:
+            mark_fail(f"review entry: status.json does not record both reviewers ok: {state}")
+        again = run(pair)
+        if again.returncode != 0 or count("codex", "alpha") != 1 or count("codex", "beta") != 1:
+            mark_fail("review entry, run again with every report in: a reviewer started a second time")
+        if again.stdout.splitlines()[2:4] != rows[2:4]:
+            mark_fail("review entry, run again with every report in: the rows differ from the first run's")
+
+    # A codex session reviews on claude, and a session named by its shell's sign alone is
+    # known: one sign names the host, both or neither settle nothing.
+    clear_calls()
+    mirror = folder_of("mirror", {"solo": []})
+    ran = run(mirror, session="codex")
+    if (
+        ran.returncode != 0 or count("claude", "solo") != 1 or count("codex", "solo")
+        or seat_of("claude", "solo") != (frontier["claude"], "xhigh")
+        or f"Reviewers: claude {frontier['claude']} xhigh, the other family" not in ran.stdout
+    ):
+        mark_fail(
+            f"review entry, codex session: the reviewer did not run on claude at its frontier "
+            f"model: exit {ran.returncode} {ran.stdout[:300]!r} {ran.stderr[-200:]!r}"
+        )
+    clear_calls()
+    signed = run(folder_of("signed", {"solo": []}), session=None, extra={"CLAUDE_CODE_SESSION_ID": "s"})
+    if signed.returncode != 0 or count("codex", "solo") != 1:
+        mark_fail(
+            f"review entry: a shell carrying the claude sign alone did not review on codex: "
+            f"exit {signed.returncode} {signed.stderr[-200:]!r}"
+        )
+    for label, extra in (
+        ("both signs", {"CLAUDE_CODE_SESSION_ID": "s", "CODEX_THREAD_ID": "t"}), ("no sign", {}),
+    ):
+        clear_calls()
+        unsettled = run(folder_of(label.replace(" ", "-"), {"solo": []}), session=None, extra=extra)
+        if unsettled.returncode != 2 or unsettled.stdout or count("codex", "solo") or count("claude", "solo"):
+            mark_fail(
+                f"review entry, {label} and no host named: exit {unsettled.returncode}, want a "
+                f"refusal that starts nothing"
+            )
+
+    # One reviewer reports, one fails, one ends cleanly having said nothing.
+    clear_calls()
+    mixed = folder_of("mixed", {"good": [], "bad": ["exit: 7"], "mute": ["say-nothing: yes"]})
+    ran = run(mixed)
+    rows = ran.stdout.splitlines()
+    want = {
+        "good": f"good: ok — codex {frontier['codex']} xhigh, exit 0, report ",
+        "bad": f"bad: failed — codex {frontier['codex']} xhigh, exit 7, report ",
+        "mute": f"mute: failed — codex {frontier['codex']} xhigh, exit 0, report 0 bytes, attempt 1, ",
+    }
+    got = {row.split(":", 1)[0]: row for row in rows[2:5]}
+    if ran.returncode != 1 or any(not got.get(name, "").startswith(start) for name, start in want.items()):
+        mark_fail(f"review entry, a failed and a silent reviewer: exit {ran.returncode}, rows {rows[2:5]}")
+    elif not got["bad"].endswith(f" — stderr {mixed / 'bad.stderr'}"):
+        mark_fail(f"review entry: a failed reviewer's row does not end with its stderr file: {got['bad']!r}")
+    if not rows or f"{backup} NAME" not in rows[-1] or "ask the user" not in rows[-1]:
+        mark_fail(f"review entry, a reviewer without a report: the last line does not say what follows: {rows[-1:]!r}")
+    ran = run(mixed)
+    rows = ran.stdout.splitlines()
+    if (
+        ran.returncode != 1 or count("codex", "good") != 1
+        or count("codex", "bad") != 2 or count("codex", "mute") != 2
+        or not any(row.startswith("bad: failed") and ", attempt 2, " in row for row in rows)
+    ):
+        mark_fail(
+            "review entry, run again after a failure: want only the two reviewers without a "
+            f"report started again and counted as attempt 2; exit {ran.returncode}, rows {rows[2:5]}"
+        )
+    # The backup moves the named reviewer to the session's own family, once.
+    ran = run(mixed, backup, "bad")
+    rows = ran.stdout.splitlines()
+    if (
+        ran.returncode != 1 or count("claude", "bad") != 1 or count("codex", "bad") != 2
+        or seat_of("claude", "bad") != (frontier["claude"], "xhigh")
+        or not any(row.startswith(f"bad: failed — claude {frontier['claude']} xhigh, exit 7") for row in rows)
+    ):
+        mark_fail(
+            f"review entry, {backup} bad: the reviewer did not move to the claude frontier "
+            f"model: exit {ran.returncode}, rows {rows[2:5]}"
+        )
+    ran = run(mixed, backup, "bad")
+    rows = ran.stdout.splitlines()
+    if (
+        ran.returncode != 1 or count("claude", "bad") != 1
+        or not any(row.startswith("bad: uncovered — ") for row in rows)
+    ):
+        mark_fail(
+            f"review entry, {backup} bad a second time: want `uncovered` and nothing started; "
+            f"exit {ran.returncode}, rows {rows[2:5]}"
+        )
+    before = {
+        (host, name): count(host, name)
+        for host in ("codex", "claude") for name in ("good", "bad", "mute")
+    }
+    for label, name in (("a reviewer that has its report", "good"), ("a name no packet has", "nosuch")):
+        ran = run(mixed, backup, name)
+        after = {key: count(*key) for key in before}
+        if ran.returncode != 2 or ran.stdout or after != before:
+            mark_fail(f"review entry, {backup} for {label}: exit {ran.returncode}, want a refusal that starts nothing")
+    # A packet that reads differently is a reviewer without a report.
+    (mixed / "good.md").write_text("reviewer: good\nasked again\n")
+    ran = run(mixed)
+    if count("codex", "good") != 2 or not any(
+        row.startswith("good: ok") and ", attempt 1, " in row for row in ran.stdout.splitlines()
+    ):
+        mark_fail("review entry: a changed packet did not start its reviewer again as a first attempt")
+
+    # What the folder may hold. Each of these starts nothing.
+    clear_calls()
+    refused = {"a folder that is not there": work / "absent"}
+    refused["a folder without a packet"] = folder_of("empty", {})
+    shouting = folder_of("shouting", {"quiet": []})
+    (shouting / "Security.md").write_text("reviewer: Security\n")
+    refused["a packet named in capitals"] = shouting
+    stray = folder_of("stray", {"quiet": []})
+    (stray / "notes.txt").write_text("x\n")
+    refused["a file that is no packet"] = stray
+    nested = folder_of("nested", {"quiet": []})
+    (nested / "more").mkdir()
+    refused["a folder inside"] = nested
+    blank = folder_of("blank", {"quiet": []})
+    (blank / "hollow.md").write_text(" \n")
+    refused["an empty packet"] = blank
+    orphan = folder_of("orphan", {"quiet": []})
+    (orphan / "gone.report.md").write_text("old\n")
+    refused["a report whose packet is gone"] = orphan
+    torn = folder_of("torn", {"quiet": []})
+    (torn / "status.json").write_text("{")
+    refused["a status file it cannot read"] = torn
+    for label, folder in refused.items():
+        ran = run(folder)
+        started = sum(
+            count(host, name) for host in ("codex", "claude") for name in ("quiet", "Security", "hollow")
+        )
+        if ran.returncode != 2 or ran.stdout or started:
+            mark_fail(
+                f"review entry, {label}: exit {ran.returncode}, {started} started, want a "
+                f"refusal that starts nothing: {ran.stderr[-200:]!r}"
+            )
+
+    # The other family's CLI is not on this machine: the reviewers run on the session's own
+    # family and the Reviewers line says why.
+    clear_calls()
+    lone = work / "lone.toml"
+    lone.write_text(rewire(profile_text, {"codex": work / "no-such-cli", "claude": recorders["claude"]}))
+    ran = run(folder_of("lone", {"solo": []}), using=lone)
+    want = (
+        f"Reviewers: claude {frontier['claude']} xhigh, the family of this session: "
+        "the codex reviewer is unavailable on this machine"
+    )
+    if ran.returncode != 0 or count("claude", "solo") != 1 or want not in ran.stdout.splitlines():
+        mark_fail(
+            f"review entry, the codex CLI missing: exit {ran.returncode}, want {want!r}; "
+            f"got {ran.stdout.splitlines()[:2]} {ran.stderr[-200:]!r}"
+        )
+
+    # Where the settings come from. A launch's own settings in the environment decide the
+    # family and the models, and a reviewer's own environment is without them.
+    settings_name = launcher_module.REVIEW_SETTINGS_ENV
+
+    def carried(host, family, **more):
+        return json.dumps({
+            "schema": 1, "host": host, "config": str(profile), "family": family,
+            "frontier": {"claude": "Launch Claude", "codex": "Launch Codex"}, **more,
+        })
+
+    for family, seat, model, where in (
+        ("same", "claude", "Launch Claude", "the family of this session, as its launch asked"),
+        ("cross", "codex", "Launch Codex", "the other family"),
+    ):
+        clear_calls()
+        ran = run(
+            folder_of(f"carried-{family}", {"solo": []}), session=None,
+            extra={settings_name: carried("claude", family)},
+        )
+        head = ran.stdout.splitlines()[:2]
+        want_head = ["Settings: launch environment", f"Reviewers: {seat} {model} xhigh, {where}"]
+        seen = calls / seat / "solo.settings"
+        if (
+            ran.returncode != 0 or head != want_head or count(seat, "solo") != 1
+            or seat_of(seat, "solo") != (model, "xhigh")
+        ):
+            mark_fail(
+                f"review entry, a launch that asked for the {family} family: exit "
+                f"{ran.returncode}, opens with {head}, want {want_head}: {ran.stderr[-200:]!r}"
+            )
+        elif seen.read_text().strip() != "absent":
+            mark_fail(f"review entry: a reviewer's environment holds {settings_name}")
+    # Settings another session left in the environment are passed over: the shell's sign
+    # says claude, the value says codex.
+    clear_calls()
+    ran = run(
+        folder_of("inherited", {"solo": []}), session=None,
+        extra={settings_name: carried("codex", "same"), "CLAUDE_CODE_SESSION_ID": "s"},
+    )
+    if (
+        ran.returncode != 0 or count("codex", "solo") != 1
+        or ran.stdout.splitlines()[:1] != [f"Settings: installed profile {profile}"]
+    ):
+        mark_fail(
+            f"review entry, settings of a codex launch in a claude session's shell: exit "
+            f"{ran.returncode}, opens with {ran.stdout.splitlines()[:2]}"
+        )
+    for label, value in (
+        ("that is not JSON", "{"), ("of another schema", carried("claude", "same", schema=2)),
+        ("with a family it does not know", carried("claude", "native")),
+    ):
+        clear_calls()
+        ran = run(
+            folder_of("unread-" + label.split()[-1].lower(), {"solo": []}), session=None,
+            extra={settings_name: value},
+        )
+        if (
+            ran.returncode != 2 or ran.stdout or count("codex", "solo") or count("claude", "solo")
+            or "review settings in the environment of this session" not in ran.stderr
+        ):
+            mark_fail(
+                f"review entry, settings {label}: exit {ran.returncode}, want a refusal that "
+                f"starts nothing and names the settings: {ran.stderr[-200:]!r}"
+            )
+    # A session whose shell lost the value still has its pin: the sign names the session,
+    # and the pin holds what the launch recorded.
+    state = work / "state"
+    pins = state / "sessions" / "pins" / "claude"
+    pins.mkdir(parents=True)
+    (pins / "gate-session-1.json").write_text(json.dumps({
+        "host": "claude", "session_id": "gate-session-1",
+        "launch_environment": {settings_name: carried("claude", "same")},
+    }))
+    private = {"AGENT_BIOS_PRIVATE_INSTRUCTIONS": "1", "AGENT_BIOS_STATE_DIR": str(state)}
+    for session_id, want_head, seat in (
+        ("gate-session-1", [
+            "Settings: launch record of claude session gate-session-1",
+            "Reviewers: claude Launch Claude xhigh, the family of this session, as its launch asked",
+        ], "claude"),
+        ("gate-session-2", [
+            f"Settings: installed profile {profile}",
+            f"Reviewers: codex {frontier['codex']} xhigh, the other family",
+        ], "codex"),
+    ):
+        clear_calls()
+        ran = run(
+            folder_of(f"pinned-{session_id[-1]}", {"solo": []}), session=None,
+            extra={**private, "CLAUDE_CODE_SESSION_ID": session_id},
+        )
+        if ran.returncode != 0 or ran.stdout.splitlines()[:2] != want_head or count(seat, "solo") != 1:
+            mark_fail(
+                f"review entry, the session {session_id} named by its shell's sign: exit "
+                f"{ran.returncode}, opens with {ran.stdout.splitlines()[:2]}, want {want_head}: "
+                f"{ran.stderr[-200:]!r}"
+            )
+    # What a launch hands its session. A stand-in host records the value: the family is the
+    # launch's own where its setup has the deep route and the other family elsewhere, and a
+    # bare launch hands on none, whatever its own environment holds.
+    seen = work / "seen-settings"
+    host_cli = work / "host-cli"
+    host_cli.write_text(
+        "#!/usr/bin/env bash\n"
+        f"printf '%s\\n' \"${{{settings_name}:-absent}}\" > {json.dumps(str(seen))}\n"
+    )
+    host_cli.chmod(0o755)
+    launching = work / "launching.toml"
+    launching.write_text(
+        rewire(profile_text, {"codex": host_cli, "claude": host_cli})
+        + legacy_preset_toml("gate-deep-same", "deep-review", family="same")
+    )
+    unpinned = {**plain, "AGENT_BIOS_PRIVATE_INSTRUCTIONS": "0", settings_name: "left by another session"}
+    for words, want in (
+        (["--preset", "deep-review", "--yes"], "cross"),
+        (["--preset", "gate-deep-same", "--yes"], "same"),
+        (["--preset", "balanced", "--yes"], "cross"),
+        (["--no-tui"], None),
+    ):
+        seen.unlink(missing_ok=True)
+        ran = invoke([sys.executable, str(launcher), "--config", str(launching), *words, "claude"], env=unpinned)
+        got = seen.read_text().strip() if seen.exists() else None
+        if want is None:
+            if got != "absent":
+                mark_fail(f"agent-launch {' '.join(words)}: a bare launch handed its session {settings_name}: {got!r}")
+            continue
+        try:
+            value = json.loads(got or "")
+        except ValueError:
+            value = None
+        expected = {
+            "schema": 1, "host": "claude", "config": str(launching), "family": want,
+            "frontier": frontier,
+        }
+        if value != expected:
+            mark_fail(
+                f"agent-launch {' '.join(words)} handed its session {got!r} as {settings_name}, "
+                f"want {expected}: exit {ran.returncode} {ran.stderr[-200:]!r}"
+            )
+
+    # Stopped while a reviewer is still at work, the entry leaves nothing running, keeps
+    # the report that was in, and records the stopped reviewer as without one. The finished
+    # reviewer is in the status file before the stop: the entry records each one as it ends.
+    clear_calls()
+    halted = folder_of("halted", {"quick": [], "slow": ["hang: yes"]})
+    stopped = subprocess.Popen(
+        [sys.executable, str(launcher), "--config", str(profile), flag, str(halted), "claude"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=plain,
+    )
+    try:
+        deadline = time.monotonic() + 30
+        state_path = halted / "status.json"
+
+        def quick_recorded():
+            try:
+                return json.loads(state_path.read_text())["reviewers"]["quick"]["state"] == "ok"
+            except (OSError, ValueError, KeyError):
+                return False
+
+        while time.monotonic() < deadline and not (
+            (calls / "codex" / "slow.started").exists() and quick_recorded()
+        ):
+            time.sleep(0.05)
+        if not (calls / "codex" / "slow.started").exists():
+            mark_fail("review entry never started the slow reviewer in the stop scenario")
+        else:
+            reviewer_folder = (calls / "codex" / "slow.cwd").read_text().strip()
+            child = int((calls / "codex" / "slow.pid").read_text().strip())
+            stopped.send_signal(signal.SIGTERM)
+            status = stopped.wait(timeout=60)
+            if status != 128 + signal.SIGTERM:
+                mark_fail(f"review entry exited {status} when stopped, want {128 + signal.SIGTERM}")
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                pass
+            else:
+                mark_fail(f"review entry left a reviewer's CLI running when stopped (pid {child})")
+                os.kill(child, signal.SIGKILL)
+            if os.path.exists(reviewer_folder):
+                mark_fail(f"review entry left a reviewer's folder behind when stopped: {reviewer_folder}")
+            state = json.loads(state_path.read_text()) if state_path.exists() else {}
+            states = {name: entry.get("state") for name, entry in state.get("reviewers", {}).items()}
+            if states != {"quick": "ok", "slow": "failed"}:
+                mark_fail(f"review entry, stopped: status.json records {states}, want quick ok and slow failed")
+    finally:
+        if stopped.poll() is None:
+            stopped.kill()
+            stopped.wait()
+
+
+@launcher_check
 def reviewer_runner(fx):
     """The runner is the one place a deep reviewer's command line exists, so it is checked
     by running it: a recording CLI stands in for each host and reports the argv, the

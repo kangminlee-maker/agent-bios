@@ -1639,7 +1639,8 @@ def run_reviewer_command(host: str, model: str, effort: str, config_path: pathli
     process = None
     try:
         process = subprocess.Popen(
-            reviewer_argv(host, executable, model, effort, folder), cwd=folder
+            reviewer_argv(host, executable, model, effort, folder), cwd=folder,
+            env=environment_without_review_settings(),
         )
         return process.wait()
     finally:
@@ -1660,6 +1661,446 @@ def run_reviewer_command(host: str, model: str, effort: str, config_path: pathli
             signal.signal(number, handler)
 
 
+REVIEW_FLAG = "--review"
+BACKUP_FLAG = "--backup"
+# The entry's own files in a review folder, beside the packets. A packet is NAME.md; its
+# report is NAME.report.md and what its reviewer wrote on stderr is NAME.stderr.
+REVIEW_STATUS_NAME = "status.json"
+REVIEW_STATUS_SCHEMA = 1
+REVIEW_REPORT_SUFFIX = ".report.md"
+REVIEW_STDERR_SUFFIX = ".stderr"
+REVIEW_PACKET_SUFFIX = ".md"
+REVIEW_NAME_CHARACTERS = frozenset(string.ascii_lowercase + string.digits + "-")
+# What each host puts in the environment of the shell its tools run. A command a session
+# runs reads it to know which host that session is on.
+SESSION_HOST_SIGNS = {"claude": "CLAUDE_CODE_SESSION_ID", "codex": "CODEX_THREAD_ID"}
+# What the entry prints after the reviewers' rows: the step that follows for the session.
+REVIEW_NEXT_COMPLETE = (
+    "Re-check both sides of every finding against the sources, then report the findings "
+    "that stand, what was covered, what stays uncertain, and the Settings and Reviewers "
+    "lines above."
+)
+REVIEW_NEXT_MISSING = (
+    "For each reviewer without a report, read the cause in its stderr file. A cause the "
+    "user can clear, such as a missing sign-in: ask the user, and run the same command "
+    "again once it is cleared. A cause that stays, such as a usage limit or a sign-in the "
+    f"user is unable to complete: run the same command with {BACKUP_FLAG} NAME added for "
+    "that reviewer, which moves it to the family of this session. An unclear cause: run "
+    "the same command once more. Report each reviewer that ran on the family of this "
+    "session and each uncovered one, with its cause."
+)
+
+
+# The review settings of a launch, carried in the environment of its session and in its
+# pin, so the entry starts the reviewers that launch settled on.
+REVIEW_SETTINGS_ENV = "AGENT_LAUNCH_REVIEW"
+REVIEW_SETTINGS_SCHEMA = 1
+
+
+def review_settings_value(plan: dict[str, Any], config_path: pathlib.Path) -> str:
+    """REVIEW_SETTINGS_ENV for a launch: its host, the profile it read, the family its deep
+    reviewers run on and the frontier model bound on each host. The family is the one the
+    launch asked for where its setup has the deep route, and the other family elsewhere:
+    a setup without that route asks nothing about deep reviewers, and its session reaches
+    them when its user asks for the deep review. Whether the other host's CLI is there is
+    read when a review runs."""
+    frontier = {}
+    for host, tiers in (
+        (plan["host"], plan.get("tiers")), (REVIEW_HOST[plan["host"]], plan.get("review_tiers")),
+    ):
+        model = (tiers or {}).get("frontier", {}).get("model")
+        if isinstance(model, str) and model:
+            frontier[host] = model
+    family = "cross"
+    if "deep" in REVIEW_ROUTES.get(plan.get("review_setup"), ()):
+        family = plan.get("review_family_requested", plan.get("review_family", "cross"))
+    return json.dumps({
+        "schema": REVIEW_SETTINGS_SCHEMA, "host": plan["host"],
+        "config": str(config_path.expanduser().absolute()), "family": family, "frontier": frontier,
+    }, separators=(",", ":"))
+
+
+def environment_without_review_settings() -> dict[str, str]:
+    """This process's environment for a session that carries no review settings of its
+    own: a bare launch, and a resume before its pin's values are set."""
+    return {name: value for name, value in os.environ.items() if name != REVIEW_SETTINGS_ENV}
+
+
+def read_review_settings(value: str, source: str) -> dict[str, Any]:
+    """The settings one REVIEW_SETTINGS_ENV value holds. A value this launcher does not
+    read, such as one written under another schema, is refused as it stands."""
+    try:
+        settings = json.loads(value)
+    except ValueError:
+        settings = None
+    frontier = settings.get("frontier") if isinstance(settings, dict) else None
+    sound = (
+        isinstance(frontier, dict) and settings.get("schema") == REVIEW_SETTINGS_SCHEMA
+        and settings.get("host") in LAUNCH_HOSTS and settings.get("family") in ("cross", "same")
+        and isinstance(settings.get("config"), str)
+        and pathlib.Path(settings["config"]).is_absolute()
+        and all(host in LAUNCH_HOSTS and isinstance(model, str) and model
+                for host, model in frontier.items())
+    )
+    if not sound:
+        raise LaunchError(
+            f"the review settings in the {source} are not ones this launcher reads; start "
+            f"the session with this launcher again, or unset {REVIEW_SETTINGS_ENV} to "
+            f"review with the installed profile"
+        )
+    return settings
+
+
+def settings_review_plan(settings: dict[str, Any]) -> dict[str, Any]:
+    """The review part of a plan from a launch's settings: its host and family, the
+    frontier models it bound, and the backends of the profile it read."""
+    host = settings["host"]
+    config = load_config(pathlib.Path(settings["config"]))
+    family, _, _ = effective_review_family(config, host, settings["family"])
+    tiers = {
+        name: {"frontier": {"model": model}} for name, model in settings["frontier"].items()
+    }
+    if host not in tiers:
+        raise LaunchError(f"the launch of this session bound no frontier tier on {host}")
+    return {
+        "host": host, "review_host": REVIEW_HOST[host], "review_family": family,
+        "review_family_requested": settings["family"],
+        "tiers": tiers[host], "review_tiers": tiers.get(REVIEW_HOST[host], {}),
+        "backends": config.get("backends", {}),
+    }
+
+
+def calling_session_review(
+    named_host: str | None, config_path: pathlib.Path, env: dict[str, str]
+) -> tuple[str, pathlib.Path, dict[str, Any]]:
+    """Where the review settings of the calling session came from, the profile they read,
+    and the review part of its plan. Three places, in this order:
+
+    the session's environment, which a launch fills and a resume through the launcher
+    fills again; the pin of the session the shell's host sign names, for a session whose
+    environment reaches its shell filtered or that was resumed by the host alone; the
+    profile at `config_path` with the other family asked for, for a session no launch of
+    this launcher started. The first one that holds settings for the host this session is
+    known to run on decides, and the caller prints which it was."""
+    signed = [host for host, sign in SESSION_HOST_SIGNS.items() if env.get(sign)]
+    known = named_host or (signed[0] if len(signed) == 1 else None)
+    carried = env.get(REVIEW_SETTINGS_ENV)
+    if carried:
+        settings = read_review_settings(carried, "environment of this session")
+        if known in (None, settings["host"]):
+            return "launch environment", pathlib.Path(settings["config"]), settings_review_plan(settings)
+    host = calling_session_host(named_host, env)
+    if host in signed and private_instructions_enabled():
+        session_id = env[SESSION_HOST_SIGNS[host]]
+        store = instructions_store()
+        import instructions_session
+        instructions_session.raise_on_termination()
+        try:
+            recorded = instructions_session.pinned_launch_environment(
+                store.state_root, host, session_id
+            ).get(REVIEW_SETTINGS_ENV)
+        except instructions_session.SessionError:
+            recorded = None
+        if recorded:
+            settings = read_review_settings(recorded, f"pin of {host} session {session_id}")
+            if settings["host"] == host:
+                return (
+                    f"launch record of {host} session {session_id}",
+                    pathlib.Path(settings["config"]), settings_review_plan(settings),
+                )
+    profile = PINNED_CONFIG or config_path
+    return f"installed profile {profile}", profile, profile_review_plan(host, load_config(config_path))
+
+
+def calling_session_host(named: str | None, env: dict[str, str]) -> str:
+    """The host of the session that runs this command: the one it names, or the one whose
+    sign its shell carries. A shell that carries both signs or neither settles nothing,
+    and the command asks for the name."""
+    if named:
+        return named
+    signed = [host for host, sign in SESSION_HOST_SIGNS.items() if env.get(sign)]
+    if len(signed) != 1:
+        raise LaunchError(
+            f"name the host of this session after the folder, {' or '.join(LAUNCH_HOSTS)}: "
+            f"its environment carries {'the signs of both hosts' if signed else 'no host sign'}"
+        )
+    return signed[0]
+
+
+def profile_review_plan(host: str, config: dict[str, Any]) -> dict[str, Any]:
+    """The review part of a plan for a session on `host`, from the profile alone: the
+    profile's tiers for the host and the other family asked for. It is what a session
+    that carries no launch settings reviews with."""
+    tiers = config.get("hosts", {}).get(host, {}).get("tiers")
+    if not isinstance(tiers, dict):
+        raise LaunchError(f"host {host!r} is not configured in this profile")
+    validate_host_tiers(host, tiers)
+    family, review_tiers, _ = effective_review_family(config, host, "cross")
+    return {
+        "host": host, "review_host": REVIEW_HOST[host], "review_family": family,
+        "review_family_requested": "cross",
+        "tiers": tiers, "review_tiers": review_tiers,
+        "backends": config.get("backends", {}),
+    }
+
+
+def review_packets(folder: pathlib.Path) -> dict[str, bytes]:
+    """The packets of a review folder by reviewer name. Every entry of the folder is a
+    packet NAME.md, one of the entry's own files for a packet that is there, or the
+    reason nothing starts: a file that looks like a packet and is left out would be a
+    perspective nobody reviewed."""
+    if not folder.is_dir():
+        raise LaunchError(
+            f"{folder} is not a folder: write one packet per reviewer as NAME"
+            f"{REVIEW_PACKET_SUFFIX} in a folder of their own and name that folder"
+        )
+    entries = sorted(folder.iterdir(), key=lambda entry: entry.name)
+
+    def reviewer_name(name: str, suffix: str) -> str | None:
+        stem = name[: -len(suffix)] if name.endswith(suffix) else ""
+        valid = stem and stem[0] != "-" and set(stem) <= REVIEW_NAME_CHARACTERS
+        return stem if valid else None
+
+    packets: dict[str, bytes] = {}
+    own = []
+    strays = []
+    for entry in entries:
+        name = entry.name
+        if name in (REVIEW_STATUS_NAME, REVIEW_STATUS_NAME + ".tmp") and entry.is_file():
+            continue
+        produced = next(
+            (stem for suffix in (REVIEW_REPORT_SUFFIX, REVIEW_STDERR_SUFFIX)
+             if (stem := reviewer_name(name, suffix))),
+            None,
+        )
+        if produced and entry.is_file():
+            own.append((name, produced))
+            continue
+        packet = reviewer_name(name, REVIEW_PACKET_SUFFIX)
+        if packet and entry.is_file():
+            try:
+                packets[packet] = entry.read_bytes()
+            except OSError as exc:
+                raise LaunchError(f"cannot read the packet {entry}: {exc}") from exc
+            continue
+        strays.append(name)
+    strays += [name for name, stem in own if stem not in packets]
+    if strays:
+        raise LaunchError(
+            f"{folder} holds entries that are neither a packet nor this command's output "
+            f"for a packet that is there: {', '.join(sorted(strays))}. A packet is NAME"
+            f"{REVIEW_PACKET_SUFFIX}, the name in lowercase letters, digits and hyphens"
+        )
+    if not packets:
+        raise LaunchError(f"{folder} holds no packet: write one NAME{REVIEW_PACKET_SUFFIX} per reviewer")
+    empty = sorted(name for name, body in packets.items() if not body.strip())
+    if empty:
+        raise LaunchError(f"empty packet in {folder}: {', '.join(empty)}")
+    return packets
+
+
+def read_review_status(path: pathlib.Path) -> dict[str, dict[str, Any]]:
+    """What earlier runs on this folder recorded for each reviewer, or nothing for a folder
+    run for the first time. A file this command did not write is refused as it stands."""
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise LaunchError(f"cannot read {path}: {exc}; use a new folder") from exc
+    reviewers = data.get("reviewers") if isinstance(data, dict) else None
+    sound = (
+        isinstance(reviewers, dict) and data.get("schema") == REVIEW_STATUS_SCHEMA
+        and all(
+            isinstance(entry, dict) and isinstance(entry.get("packet_sha256"), str)
+            and entry.get("state") in ("ok", "failed", "uncovered")
+            and isinstance(entry.get("attempts"), list)
+            and all(
+                isinstance(attempt, dict) and isinstance(attempt.get("host"), str)
+                for attempt in entry["attempts"]
+            )
+            for entry in reviewers.values()
+        )
+    )
+    if not sound:
+        raise LaunchError(f"{path} is not a status file this command wrote; use a new folder")
+    return reviewers
+
+
+def write_review_status(path: pathlib.Path, reviewers: dict[str, dict[str, Any]]) -> None:
+    scratch = path.with_name(path.name + ".tmp")
+    scratch.write_text(
+        json.dumps({"schema": REVIEW_STATUS_SCHEMA, "reviewers": reviewers}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(scratch, path)
+
+
+def review_row(name: str, entry: dict[str, Any], folder: pathlib.Path) -> str:
+    """One reviewer's line of the entry's output: its state, the seat and outcome of its
+    last attempt, and the file to read next."""
+    report = folder / f"{name}{REVIEW_REPORT_SUFFIX}"
+    errors = folder / f"{name}{REVIEW_STDERR_SUFFIX}"
+    attempts = entry["attempts"]
+    if not attempts:
+        return f"{name}: {entry['state']} — no attempt yet"
+    last = attempts[-1]
+    seat = f"{last['host']} {last.get('model', '')} {last.get('effort', '')}".rstrip()
+    outcome = (
+        f"{seat}, exit {last.get('exit')}, report {last.get('report_bytes', 0)} bytes, "
+        f"attempt {len(attempts)}, {last.get('seconds', 0)} s"
+    )
+    if entry["state"] == "ok":
+        return f"{name}: ok — {outcome} — {report}"
+    if entry["state"] == "uncovered":
+        return (
+            f"{name}: uncovered — its last attempt ran on the family of this session: "
+            f"{outcome} — stderr {errors}"
+        )
+    return f"{name}: failed — {outcome} — stderr {errors}"
+
+
+def run_review_command(
+    folder_name: str, backups: list[str], named_host: str | None, config_path: pathlib.Path
+) -> int:
+    """Run the deep review of one folder of packets: one reviewer per packet, every one a
+    fresh process of this launcher's runner at the frontier model of its seat and
+    DEEP_REVIEW_EFFORT, all started together. Each report lands beside its packet, and
+    stdout says which settings were used, where the reviewers ran, how each one ended,
+    and the step that follows.
+
+    A reviewer is done when its last attempt ended with status 0 and a report that says
+    something, for the packet as it reads now. Run again on the same folder, the entry
+    starts the reviewers that are not done, each on the seat of its last attempt; one
+    named with BACKUP_FLAG starts on the host of this session, and where its last attempt
+    already ran there it becomes `uncovered` and nothing starts for it. The status is 0
+    when every packet has its report, 1 when one is without, and a refusal (2) starts
+    nothing."""
+    folder = pathlib.Path(folder_name).expanduser().absolute()
+    packets = review_packets(folder)
+    status_path = folder / REVIEW_STATUS_NAME
+    recorded = read_review_status(status_path)
+    source, profile, plan = calling_session_review(named_host, config_path, dict(os.environ))
+    host = plan["host"]
+    seat = deep_review_seat(plan)
+    models = {host: deep_reviewer_model(host, plan["tiers"])}
+    if plan["review_tiers"]:
+        models[plan["review_host"]] = deep_reviewer_model(plan["review_host"], plan["review_tiers"])
+    if deep_seat_command(plan, seat) is None:
+        raise LaunchError(
+            f"this profile starts no deep reviewer for a session on {host}: neither host's "
+            f"CLI resolves ({', '.join(LAUNCH_HOSTS)})"
+        )
+    unknown = sorted(set(backups) - set(packets))
+    if unknown:
+        raise LaunchError(
+            f"{BACKUP_FLAG} names no packet of {folder}: {', '.join(unknown)}; its packets "
+            f"are {', '.join(sorted(packets))}"
+        )
+
+    reviewers: dict[str, dict[str, Any]] = {}
+    starts: dict[str, str] = {}
+    for name, body in sorted(packets.items()):
+        digest = hashlib.sha256(body).hexdigest()
+        entry = recorded.get(name)
+        if entry is None or entry["packet_sha256"] != digest:
+            entry = {"packet_sha256": digest, "state": "failed", "attempts": []}
+        reviewers[name] = entry
+        report = folder / f"{name}{REVIEW_REPORT_SUFFIX}"
+        done = entry["state"] == "ok" and report.is_file() and bool(report.read_bytes().strip())
+        last = entry["attempts"][-1]["host"] if entry["attempts"] else None
+        if name in backups:
+            if done:
+                raise LaunchError(
+                    f"{name} has its report; {BACKUP_FLAG} moves a reviewer that is without one"
+                )
+            if last == host:
+                entry["state"] = "uncovered"
+            else:
+                starts[name] = host
+        elif not done:
+            entry["state"] = "failed"
+            starts[name] = last if last in models else seat
+
+    def stop(signum: int, _frame: Any) -> NoReturn:
+        raise SystemExit(128 + signum)
+
+    restore = {}
+    for signal_name in ("SIGTERM", "SIGHUP"):
+        number = getattr(signal, signal_name, None)
+        if number is not None:
+            restore[number] = signal.signal(number, stop)
+    runner = [sys.executable, str(pathlib.Path(__file__).resolve()), "--config", str(profile)]
+    running: dict[str, tuple[subprocess.Popen, float]] = {}
+    ended: set[str] = set()
+
+    def record(name: str) -> None:
+        """Enter a reviewer that has exited into the status file, as soon as it has: a
+        stop that gives this process no turn then leaves the finished ones recorded."""
+        process, began = running[name]
+        report = folder / f"{name}{REVIEW_REPORT_SUFFIX}"
+        said = len(report.read_bytes().strip()) if report.is_file() else 0
+        entry = reviewers[name]
+        entry["attempts"].append({
+            "host": starts[name], "model": models[starts[name]],
+            "effort": DEEP_REVIEW_EFFORT, "exit": process.returncode, "report_bytes": said,
+            "seconds": round(time.monotonic() - began),
+        })
+        entry["state"] = "ok" if process.returncode == 0 and said else "failed"
+        ended.add(name)
+        write_review_status(status_path, reviewers)
+
+    try:
+        for name, on in starts.items():
+            with (
+                open(folder / f"{name}{REVIEW_PACKET_SUFFIX}", "rb") as packet,
+                open(folder / f"{name}{REVIEW_REPORT_SUFFIX}", "wb") as report,
+                open(folder / f"{name}{REVIEW_STDERR_SUFFIX}", "wb") as errors,
+            ):
+                running[name] = (
+                    subprocess.Popen(
+                        [*runner, RUN_REVIEWER_FLAG, on, models[on], DEEP_REVIEW_EFFORT],
+                        stdin=packet, stdout=report, stderr=errors,
+                    ),
+                    time.monotonic(),
+                )
+        while len(ended) < len(running):
+            for name, (process, _) in running.items():
+                if name not in ended and process.poll() is not None:
+                    record(name)
+            if len(ended) < len(running):
+                time.sleep(0.2)
+    finally:
+        for name, (process, _) in running.items():
+            if name in ended:
+                continue
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            record(name)
+        write_review_status(status_path, reviewers)
+        for number, handler in restore.items():
+            signal.signal(number, handler)
+
+    cause = deep_review_cause(plan)
+    where = (
+        "the other family" if seat != host
+        else f"the family of this session: {cause}" if cause
+        else "the family of this session, as its launch asked"
+    )
+    print(f"Settings: {source}")
+    print(f"Reviewers: {seat} {models[seat]} {DEEP_REVIEW_EFFORT}, {where}")
+    for name, entry in reviewers.items():
+        print(review_row(name, entry, folder))
+    complete = all(entry["state"] == "ok" for entry in reviewers.values())
+    print(REVIEW_NEXT_COMPLETE if complete else REVIEW_NEXT_MISSING)
+    return 0 if complete else 1
+
+
 PRINT_DEEP_REVIEW_FLAG = "--print-deep-review"
 
 
@@ -1674,18 +2115,7 @@ def print_deep_review_command(host: str, config_path: pathlib.Path) -> int:
         raise LaunchError(
             f"no session runs on host {host!r}; known hosts: {', '.join(LAUNCH_HOSTS)}"
         )
-    config = load_config(config_path)
-    tiers = config.get("hosts", {}).get(host, {}).get("tiers")
-    if not isinstance(tiers, dict):
-        raise LaunchError(f"host {host!r} is not configured in this profile")
-    validate_host_tiers(host, tiers)
-    family, review_tiers, _ = effective_review_family(config, host, "cross")
-    plan = {
-        "host": host, "review_host": REVIEW_HOST[host], "review_family": family,
-        "review_family_requested": "cross",
-        "tiers": tiers, "review_tiers": review_tiers,
-        "backends": config.get("backends", {}),
-    }
+    plan = profile_review_plan(host, load_config(config_path))
     if deep_review_command(plan) is None:
         raise LaunchError(
             f"this profile starts no deep reviewer for a session on {host}: neither host's "
@@ -11286,6 +11716,19 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
              "status returned",
     )
     parser.add_argument(
+        REVIEW_FLAG, metavar="FOLDER",
+        help="run the deep review of a folder of packets, one NAME.md per reviewer: "
+             "every reviewer starts at once as a fresh process, its report lands beside "
+             "its packet as NAME.report.md, and stdout says how each one ended. Run "
+             "again, it starts the reviewers that are without a report. The host of the "
+             "calling session may follow the folder",
+    )
+    parser.add_argument(
+        BACKUP_FLAG, action="append", metavar="NAME", default=[],
+        help=f"with {REVIEW_FLAG}: start this reviewer on the calling session's own "
+             "family; repeatable",
+    )
+    parser.add_argument(
         PRINT_DEEP_REVIEW_FLAG, metavar="SESSION_HOST",
         help="print the deep review procedure for a session on SESSION_HOST, with the "
              "reviewer command this installation resolves",
@@ -11308,10 +11751,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         args.verify_receipts or args.emit_receipt or args.fold_receipts
         or args.check_adapter or args.compile_criterion or args.check_findings
         or args.check_schema_flag or args.run_reviewer or args.instructions
-        or args.print_deep_review
+        or args.print_deep_review or args.review
     )
     if args.host is None and not hostless:
         parser.error("the following arguments are required: host")
+    if args.backup and not args.review:
+        parser.error(f"{BACKUP_FLAG} only applies to {REVIEW_FLAG}")
+    if args.review and args.forward:
+        parser.error(f"{REVIEW_FLAG} takes a folder and, after it, the host of the session")
     if args.understand and (args.preset or args.custom or args.instructions or args.resume_session
                            or args.instructions_native or args.instructions_domains is not None
                            or args.exclude_global_instructions or args.forward):
@@ -11574,6 +12021,10 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         )
     if args.run_reviewer:
         return run_reviewer_command(*args.run_reviewer, config_path=args.config.expanduser())
+    if args.review:
+        return run_review_command(
+            args.review, args.backup, args.host, args.config.expanduser()
+        )
     if args.print_deep_review:
         return print_deep_review_command(args.print_deep_review, args.config.expanduser())
     if args.check_adapter:
@@ -11633,7 +12084,10 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         store = instructions_store()
         import instructions_session
         instructions_session.raise_on_termination()
+        # The resumed session's review settings are the ones its pin recorded, so a value
+        # this process inherited from another session stays out.
         return instructions_session.launch(command, [], store.state_root, args.host, {},
+                                     env=environment_without_review_settings(),
                                      resume_id=args.resume_session)
     nudge = session_distill_nudge(config)
     if nudge:
@@ -11658,7 +12112,7 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
             raise LaunchError("instructions launch options require --preset NAME or an interactive configured launch")
         # The bare launch: nothing decides policy but the backend's own bare-launch
         # arguments. Every other path below projects the preset's policy instead.
-        exec_backend(command, [*bare_args, *args.forward])
+        exec_backend(command, [*bare_args, *args.forward], environment_without_review_settings())
 
     interactive_setup = (not args.preset and not args.understand) or args.custom
     if interactive_setup:
@@ -11824,6 +12278,7 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
             print("Answer y to launch, n or q to cancel.", file=sys.stderr)
     env = os.environ.copy()
     env["AGENT_LAUNCH_ACTIVE"] = "1"
+    env[REVIEW_SETTINGS_ENV] = review_settings_value(plan, config_path)
     if learning is not None:
         session = understand_manager().start(plan["understand_bundle"], host=args.host,
                                              expected_source_ref=learning["source_ref"])
@@ -11835,7 +12290,8 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         instructions_session.raise_on_termination()
         return instructions_session.launch(command, projected, store.state_root, args.host,
                                      snapshot, env=env,
-                                     include_global_instructions=plan["include_global_instructions"])
+                                     include_global_instructions=plan["include_global_instructions"],
+                                     launch_environment={REVIEW_SETTINGS_ENV: env[REVIEW_SETTINGS_ENV]})
     exec_backend(command, projected, env)
 
 
