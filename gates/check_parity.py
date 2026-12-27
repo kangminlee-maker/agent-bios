@@ -17158,6 +17158,244 @@ def reviewer_runner(fx):
 
 
 @launcher_check
+def review_choice(fx):
+    """`--review-choice` decides which review a session runs, so it is run against real
+    repositories built here. The expected lines are written out and not read from the
+    launcher."""
+    env, tmp = fx.env, fx.tmp
+    work = tmp / "review-choice"
+    work.mkdir()
+    env = {key: value for key, value in env.items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+               GIT_CEILING_DIRECTORIES=os.path.realpath(work))
+    script = str(launcher.resolve())
+    questions = [
+        "Answer each with yes or no, and keep the fact each answer rests on for your report.",
+        "L1: reverting this change leaves someone affected in the changed state (a published "
+        "package, deleted user files, a changed stored format).",
+        "L2: whether the change is right depends on something the checks that ran leave "
+        "uncovered: ordering against another process, a real CLI or model that tests replace "
+        "with a stand-in, an operating system the checks ran without.",
+        "L3: a value that decides who may do what changes: permission, signing, authentication.",
+        "L4: a fix for the same symptom already failed in this work.",
+        "Then run this command again with --yes-to and the names of the answers that are yes, "
+        "as in --yes-to L2,L4, or with --yes-to none.",
+    ]
+    built_in = "Run the built-in review of this CLI on the target."
+    all_no = ["K1 no", "K2 no", "K3 no", "K4 no"]
+
+    def git(repo, *args):
+        ran = invoke(["git", "-c", "user.name=gate", "-c", "user.email=gate@example.invalid",
+                      "-c", "commit.gpgsign=false", "-c", f"core.hooksPath={os.devnull}",
+                      *args], env=env, cwd=str(repo))
+        if ran.returncode:
+            mark_fail(f"review choice: the fixture's git {args[0]} failed: {ran.stderr.strip()[:200]}")
+        return ran.stdout.strip()
+
+    def write(folder, files):
+        for name, text in files.items():
+            target = folder / name
+            if text is None:
+                target.unlink()
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+
+    def repository(name, files=None):
+        repo = work / name
+        repo.mkdir()
+        git(repo, "init", "-q", "-b", "main")
+        if files:
+            commit(repo, files)
+        return repo
+
+    def commit(repo, files):
+        write(repo, files)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "gate")
+        return git(repo, "rev-parse", "HEAD")
+
+    def choose(cwd, *words):
+        return invoke([sys.executable, script, "--review-choice", *words], env=env, cwd=str(cwd))
+
+    def answers(label, cwd, words, want):
+        """The run succeeds and prints every line of `want`, each as a whole line."""
+        ran = choose(cwd, *words)
+        printed = ran.stdout.split("\n")
+        if ran.returncode != 0:
+            mark_fail(f"review choice, {label}: exit {ran.returncode}: {ran.stderr.strip()[-300:]}")
+        elif any(line not in printed for line in want):
+            mark_fail(f"review choice, {label}: missing "
+                      f"{[line for line in want if line not in printed]!r} in {printed[:12]!r}")
+
+    def exactly(label, cwd, words, want):
+        ran = choose(cwd, *words)
+        if ran.returncode != 0 or ran.stdout != "\n".join(want) + "\n":
+            mark_fail(f"review choice, {label}: exit {ran.returncode}, printed {ran.stdout!r}, "
+                      f"want {want!r} {ran.stderr.strip()[-300:]}")
+
+    def refused(label, cwd, words, said):
+        ran = choose(cwd, *words)
+        if ran.returncode != 2 or ran.stdout or said not in ran.stderr:
+            mark_fail(f"review choice, {label}: exit {ran.returncode}, stdout {ran.stdout[:100]!r}, "
+                      f"stderr {ran.stderr.strip()[-300:]!r}; want exit 2, no stdout, {said!r}")
+
+    # Each question's yes, with its evidence and count, and every no.
+    four = repository("four", {
+        "app.py": 'import os\ndef drop(p):\n    return p\nFLAG = "--old-flag"\n'
+                  'MODE = os.environ.get("APP_MODE")\n',
+        "CLAUDE.md": "one\n",
+    })
+    write(four, {"app.py": "import os\ndef drop(p):\n    os.remove(p)\n    shutil.rmtree(p)\n"
+                           "    return p\n",
+                 "CLAUDE.md": "two\n", "tests/golden/out.txt": "stored\n"})
+    exactly("four yes answers", four, ["uncommitted"], [
+        "Target: uncommitted (3 files, 4 lines added, 3 removed)",
+        "Declaration: none",
+        "K1 yes — app.py:3 os.remove(p) (2 matches)",
+        "K2 yes — tests/golden/out.txt (1 matches)",
+        "K3 yes — --old-flag app.py:4 (2 matches)",
+        "K4 yes — CLAUDE.md (1 matches)",
+        "", *questions,
+    ])
+    quiet = repository("quiet", {"app.py": "value = 1\n"})
+    write(quiet, {"app.py": "value = 2\n"})
+    exactly("an all-no change", quiet, ["uncommitted"], [
+        "Target: uncommitted (1 files, 1 lines added, 1 removed)",
+        "Declaration: none", *all_no, "", *questions,
+    ])
+
+    # A destructive call counts in code alone.
+    inert = repository("inert", {"app.py": "value = 1\n"})
+    write(inert, {"tests/test_app.py": "shutil.rmtree(path)\n",
+                  "notes.md": "rm -rf build\n"})
+    answers("a destructive call in a test and a document", inert, ["uncommitted"],
+            ["Target: uncommitted (2 files, 2 lines added, 0 removed)", "K1 no"])
+
+    # A public name that moves stays; one that goes is named with its old line.
+    moved = repository("moved", {"a.py": 'A = "--moved"\nshutil.rmtree(a)\n', "b.py": "B = 1\n"})
+    write(moved, {"a.py": "shutil.rmtree(a)\n", "b.py": 'B = 1\nA = "--moved"\n'})
+    answers("an option that moves between files", moved, ["uncommitted"], ["K1 no", "K3 no"])
+    write(moved, {"a.py": "keep = 1\n", "b.py": "B = 1\n"})
+    answers("an option that is removed", moved, ["uncommitted"], [
+        "K1 yes — a.py:2 shutil.rmtree(a) (1 matches)",
+        "K3 yes — --moved a.py:1 (1 matches)",
+    ])
+
+    # What each target form reads.
+    forms = repository("forms", {"seed.py": "seed = 1\n", "snapshots/a b.txt": "old\n"})
+    root_sha = git(forms, "rev-parse", "HEAD")
+    git(forms, "checkout", "-q", "-b", "work")
+    sha = commit(forms, {"committed.py": "os.rmdir(a)\n"})
+    write(forms, {"staged.py": "shutil.move(a, b)\n"})
+    git(forms, "add", "staged.py")
+    write(forms, {"seed.py": "seed = 1\nos.rename(a, b)\n", "new file.py": "f.truncate()\n"})
+    answers("uncommitted", forms, ["uncommitted"], [
+        "Target: uncommitted (3 files, 3 lines added, 0 removed)",
+        "K1 yes — seed.py:2 os.rename(a, b) (3 matches)",
+    ])
+    answers("base", forms, ["base", "main"], [
+        "Target: base main (4 files, 4 lines added, 0 removed)",
+        "K1 yes — committed.py:1 os.rmdir(a) (4 matches)",
+    ])
+    answers("commit", forms, ["commit", sha], [
+        f"Target: commit {sha} (1 files, 1 lines added, 0 removed)",
+        "K1 yes — committed.py:1 os.rmdir(a) (1 matches)",
+    ])
+    answers("a root commit", forms, ["commit", root_sha], [
+        f"Target: commit {root_sha} (2 files, 2 lines added, 0 removed)",
+        "K2 yes — snapshots/a b.txt (1 matches)",
+    ])
+    git(forms, "mv", "snapshots/a b.txt", "plain name.txt")
+    answers("a renamed stored output", forms, ["uncommitted"], ["K2 yes — snapshots/a b.txt (1 matches)"])
+    unborn = repository("unborn")
+    write(unborn, {"first.py": "os.replace(a, b)\n"})
+    answers("a repository with no commit", unborn, ["uncommitted"], [
+        "Target: uncommitted (1 files, 1 lines added, 0 removed)",
+        "K1 yes — first.py:1 os.replace(a, b) (1 matches)",
+    ])
+    loose = work / "loose"
+    write(loose, {"x.py": "os.removedirs(a)\n", "y.md": "rm -rf build\n"})
+    answers("files outside a repository", loose, ["files", "x.py", "y.md"], [
+        "Target: files x.py y.md (2 files, 2 lines added, 0 removed)",
+        "Declaration: none",
+        "K1 yes — x.py:1 os.removedirs(a) (1 matches)",
+    ])
+
+    # The declaration adds to each question.
+    declared = repository("declared", {
+        "lib/run.py": "value = 1\n", "api/schema.json": '{\n  "name": 1,\n  "size": 2\n}\n',
+    })
+    write(declared, {"lib/run.py": "client.purge(everything)\n",
+                     "fixtures/expected/out.dat": "1\n", "api/schema.json": '{\n  "size": 2\n}\n',
+                     "house/rules.txt": "rule\n"})
+    answers("without a declaration", declared, ["uncommitted"], ["Declaration: none", *all_no])
+    declaration = os.path.join(os.path.realpath(declared), ".agent-launch.toml")
+    write(declared, {".agent-launch.toml":
+                     "[other]\nx = 1\n\n[review_answers]\nK1 = ['\\.purge\\(']\n"
+                     'K2 = ["fixtures/*"]\nK3 = ["api/*"]\nK4 = ["house/*"]\n'})
+    yes_lines = [
+        "K1 yes — lib/run.py:1 client.purge(everything) (1 matches)",
+        "K2 yes — fixtures/expected/out.dat (1 matches)",
+        "K3 yes — name api/schema.json:2 (1 matches)",
+        "K4 yes — house/rules.txt (1 matches)",
+    ]
+    answers("a declaration in the target", declared / "lib", ["uncommitted"],
+            [f"Declaration: {declaration}, changed in this target", *yes_lines])
+    git(declared, "add", ".agent-launch.toml")
+    git(declared, "commit", "-q", "-m", "declare", "--", ".agent-launch.toml")
+    answers("a committed declaration", declared, ["uncommitted"],
+            [f"Declaration: {declaration}", *yes_lines])
+    write(declared, {"api/schema.json": None})
+    answers("a declared path that is deleted", declared, ["uncommitted"],
+            ["K3 yes — api/schema.json (1 matches)"])
+    for label, text, said in (
+        ("an unknown key", "[review_answers]\nK5 = []\n", "K5"),
+        ("a value that is no list", '[review_answers]\nK2 = "x"\n', "K2"),
+        ("an item that is no string", "[review_answers]\nK4 = [1]\n", "K4"),
+        ("a pattern that does not compile", '[review_answers]\nK1 = ["("]\n', "K1"),
+    ):
+        write(declared, {".agent-launch.toml": text})
+        refused(label, declared, ["uncommitted"], f".agent-launch.toml: [review_answers] {said} ")
+
+    # The decision, from the session's answers and from the user's word.
+    answers("no yes at all", quiet, ["uncommitted", "--yes-to", "none"], [
+        "L1 no  L2 no  L3 no  L4 no", "Review: built-in — every answer was no", built_in,
+    ])
+    exactly("two session yeses", quiet, ["uncommitted", "--yes-to", "L2,L4"], [
+        "Target: uncommitted (1 files, 1 lines added, 1 removed)",
+        "Declaration: none", *all_no,
+        "L1 no  L2 yes  L3 no  L4 yes", "Review: deep — L2, L4", "", "Run the deep review.",
+    ])
+    answers("code and session yeses", four, ["uncommitted", "--yes-to", "L4,L2"],
+            ["Review: deep — K1, K2, K3, K4, L2, L4"])
+    for names in ("L5", "L1,L1", ""):
+        refused(f"--yes-to {names!r}", quiet, ["uncommitted", "--yes-to", names],
+                "--yes-to does not take")
+    answers("the user asks for the built-in review", four,
+            ["uncommitted", "--asked", "built-in", "--yes-to", "L1"],
+            ["Review: built-in — the user asked", built_in])
+    answers("the user asks for the deep review", quiet, ["uncommitted", "--asked", "deep"],
+            ["Review: deep — the user asked", "Run the deep review."])
+
+    # What is not a target says what to type.
+    refused("an unknown ref", quiet, ["base", "no-such-ref"], "git knows no commit 'no-such-ref'")
+    refused("an unknown commit", quiet, ["commit", "no-such-ref"], "git knows no commit")
+    refused("an extra word", quiet, ["uncommitted", "extra"], "is not a review target")
+    refused("a missing word", quiet, ["base"], "is not a review target")
+    refused("a missing file", quiet, ["files", "absent.py"], "is not a file that can be read")
+    for words in (["uncommitted"], ["base", "main"], ["commit", "HEAD"]):
+        refused(f"{words[0]} outside a work tree", loose, words, "needs a git work tree")
+
+    # The answers and the user's word belong to this command alone.
+    for words in (["--yes-to", "none", "claude"], ["--asked", "deep", "claude"]):
+        alone = invoke([sys.executable, script, *words], env=env, cwd=str(quiet))
+        if alone.returncode != 2 or "only apply to --review-choice" not in alone.stderr:
+            mark_fail(f"review choice: {words[0]} without --review-choice was taken: exit "
+                      f"{alone.returncode}, {alone.stderr.strip()[-200:]!r}")
+
+
+@launcher_check
 def cross_floor_contract(fx):
     """A cross-family request that resolves to a same-family floor is rendered from what
     RESOLVED. The cross renderer opened with "run EVERY review route on <other family>"

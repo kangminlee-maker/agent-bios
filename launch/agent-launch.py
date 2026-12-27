@@ -6,10 +6,12 @@ from __future__ import annotations
 import argparse
 import copy
 import datetime
+import fnmatch
 import hashlib
 import json
 import os
 import pathlib
+import re
 import shlex
 import shutil
 import signal
@@ -2174,6 +2176,481 @@ def print_deep_review_command(host: str, config_path: pathlib.Path) -> int:
             f"session. {procedure}"
         )
     print(procedure)
+    return 0
+
+
+REVIEW_CHOICE_FLAG = "--review-choice"
+REVIEW_ANSWERS_FLAG = "--yes-to"
+REVIEW_DEEP_STEPS = "Run the deep review."
+REVIEW_BUILTIN_STEPS = "Run the built-in review of this CLI on the target."
+REVIEW_QUESTIONS = (
+    "Answer each with yes or no, and keep the fact each answer rests on for your report.\n"
+    "L1: reverting this change leaves someone affected in the changed state (a published "
+    "package, deleted user files, a changed stored format).\n"
+    "L2: whether the change is right depends on something the checks that ran leave "
+    "uncovered: ordering against another process, a real CLI or model that tests replace "
+    "with a stand-in, an operating system the checks ran without.\n"
+    "L3: a value that decides who may do what changes: permission, signing, "
+    "authentication.\n"
+    "L4: a fix for the same symptom already failed in this work.\n"
+    f"Then run this command again with {REVIEW_ANSWERS_FLAG} and the names of the answers "
+    f"that are yes, as in {REVIEW_ANSWERS_FLAG} L2,L4, or with {REVIEW_ANSWERS_FLAG} none."
+)
+REVIEW_SESSION_QUESTIONS = ("L1", "L2", "L3", "L4")
+REVIEW_CODE_QUESTIONS = ("K1", "K2", "K3", "K4")
+REVIEW_TARGET_FORMS = "`uncommitted`, `base REF`, `commit SHA` or `files PATH...`"
+# The optional file at the git top level that adds to what the code questions look for.
+REVIEW_DECLARATION_NAME = ".agent-launch.toml"
+REVIEW_DECLARATION_TABLE = "review_answers"
+REVIEW_TEST_PATH = re.compile(
+    r"(^|/)tests?/|(^|/)__tests__/|(^|/)test_[^/]*$|_test\.[A-Za-z0-9]+$"
+    r"|\.test\.[A-Za-z0-9]+$|(^|/)spec/|_spec\.[A-Za-z0-9]+$|\.spec\.[A-Za-z0-9]+$"
+)
+REVIEW_DOCUMENT_SUFFIXES = (
+    ".md", ".markdown", ".rst", ".txt", ".adoc", ".html", ".htm", ".svg", ".json",
+    ".jsonl", ".csv", ".tsv", ".lock",
+)
+REVIEW_DESTRUCTIVE_CALLS = tuple(re.compile(pattern) for pattern in (
+    r"shutil\.rmtree", r"\.unlink\(", r"os\.remove\(", r"os\.removedirs\(",
+    r"os\.rmdir\(", r"os\.replace\(", r"os\.rename\(", r"shutil\.move\(",
+    r"\.truncate\(", r"\brm\s+-[A-Za-z]*[rf]", r"\bgit\s+push\b.*(--force|\s-f\b)",
+    r"\bpush\s+--force", r"\breset\s+--hard", r"\bgit\s+clean\s+-[A-Za-z]*f",
+    r"\bRemove-Item\b",
+    r"\bfs\.(rm|rmSync|unlink|unlinkSync|rmdir|rmdirSync|rename|renameSync)\(",
+    r"\bos\.(Remove|RemoveAll|Rename)\(",
+    r"\bfs::(remove_file|remove_dir|remove_dir_all|rename)\(",
+))
+# A public name: a quoted option literal, or an environment name the line reads.
+REVIEW_PUBLIC_NAMES = tuple(re.compile(pattern) for pattern in (
+    r"""["'](--[a-z0-9][a-z0-9-]*)["']""",
+    r"""os\.environ\.get\(\s*["']([A-Z][A-Z0-9_]*)["']""",
+    r"""os\.environ\[\s*["']([A-Z][A-Z0-9_]*)["']\s*\]""",
+    r"""os\.getenv\(\s*["']([A-Z][A-Z0-9_]*)["']""",
+    r"""process\.env\.([A-Z][A-Z0-9_]*)""",
+    r"""process\.env\[\s*["']([A-Z][A-Z0-9_]*)["']\s*\]""",
+))
+# The key a line of a declared K3 file sets.
+REVIEW_KEY_NAME = re.compile(r"""^\s*["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*[:=]""")
+REVIEW_HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+@dataclass
+class ReviewChange:
+    """One changed file of a review target."""
+
+    status: str  # git's letter: A, M, D, R or T
+    path: str  # repository-relative; for a `files` target, as given
+    old_path: str | None  # the name before a rename
+    lines: list[tuple[str, int, str]]  # ("+" or "-", line number, text), in diff order
+    binary: bool
+    repo_path: str  # repository-relative wherever there is a repository; globs match it
+
+
+def review_git(arguments: list[str], cwd: pathlib.Path) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(
+            ["git", "-c", "core.quotepath=off", *arguments], cwd=cwd,
+            stdin=subprocess.DEVNULL, capture_output=True,
+        )
+    except OSError as exc:
+        return subprocess.CompletedProcess(arguments, 127, b"", str(exc).encode())
+
+
+def review_git_output(arguments: list[str], cwd: pathlib.Path) -> bytes:
+    result = review_git(arguments, cwd)
+    if result.returncode:
+        said = result.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise LaunchError(
+            f"git {arguments[0]} failed ({said[-1] if said else result.returncode}); "
+            f"repair the repository, or type `{REVIEW_CHOICE_FLAG} files PATH...`"
+        )
+    return result.stdout
+
+
+def review_git_top(cwd: pathlib.Path) -> pathlib.Path | None:
+    result = review_git(["rev-parse", "--show-toplevel"], cwd)
+    top = os.fsdecode(result.stdout).removesuffix("\n")
+    return pathlib.Path(top) if result.returncode == 0 and top else None
+
+
+def review_git_commit(root: pathlib.Path, ref: str) -> str | None:
+    result = review_git(
+        ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}"], root
+    )
+    return result.stdout.decode("ascii").strip() if result.returncode == 0 else None
+
+
+def review_file_lines(
+    path: pathlib.Path, follow_links: bool
+) -> tuple[list[tuple[str, int, str]], bool]:
+    """Every line of one file as an added line, and whether it reads as binary (a NUL byte
+    near its start, as git judges it). A link that is not followed reads as its target's
+    name, which is what git stores for it."""
+    try:
+        if path.is_symlink() and not follow_links:
+            data = os.fsencode(os.readlink(path))
+        else:
+            data = path.read_bytes()
+    except OSError as exc:
+        raise LaunchError(
+            f"{str(path)!r} cannot be read ({exc.strerror}); make it readable and run this "
+            "command again"
+        ) from exc
+    if b"\0" in data[:8000]:
+        return [], True
+    rows = data.decode("utf-8", "replace").split("\n")
+    if rows[-1] == "":
+        rows.pop()
+    return [("+", number, row.rstrip("\r")) for number, row in enumerate(rows, 1)], False
+
+
+def review_patch_lines(section: str) -> tuple[list[tuple[str, int, str]], bool]:
+    """The added and removed lines of one file's `-U0` patch, and whether git calls the
+    file binary."""
+    lines: list[tuple[str, int, str]] = []
+    binary = in_hunk = False
+    old = new = 0
+    for row in section.split("\n"):
+        hunk = REVIEW_HUNK.match(row)
+        if hunk:
+            old, new, in_hunk = int(hunk[1]), int(hunk[2]), True
+        elif not in_hunk:
+            binary = binary or row.startswith("Binary files ")
+        elif row.startswith("+"):
+            lines.append(("+", new, row[1:].rstrip("\r")))
+            new += 1
+        elif row.startswith("-"):
+            lines.append(("-", old, row[1:].rstrip("\r")))
+            old += 1
+    return lines, binary
+
+
+def review_tracked_changes(root: pathlib.Path, revisions: list[str]) -> list[ReviewChange]:
+    """The tracked files that differ between two commits, or between one commit and the
+    working tree. One git call gives the NUL-separated list of names and then the patch,
+    whose file sections come in the order of the list."""
+    out = review_git_output(
+        ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short",
+         "--find-renames", "--inter-hunk-context=0", "-U0", "--raw", "-z", "--patch",
+         *revisions, "--"],
+        root,
+    )
+    listing, _, patch = out.partition(b"\0\0")
+    sections = iter(re.split(r"(?m)^diff --git ", patch.decode("utf-8", "replace"))[1:])
+    fields = iter(listing.split(b"\0"))
+    changes = []
+    for header in fields:
+        if not header.startswith(b":"):
+            break
+        status = header.split()[-1][:1].decode("ascii")
+        path = os.fsdecode(next(fields))
+        old_path = None
+        if status == "R":
+            old_path, path = path, os.fsdecode(next(fields))
+        lines: list[tuple[str, int, str]] = []
+        binary = False
+        # A change of file type is written as a deletion and then a creation.
+        for _ in range(2 if status == "T" else 1):
+            section = next(sections, None)
+            if section is None:
+                raise LaunchError(
+                    "the files changed while git was reading them; run this command again"
+                )
+            found, is_binary = review_patch_lines(section)
+            lines += found
+            binary = binary or is_binary
+        changes.append(ReviewChange(status, path, old_path, lines, binary, path))
+    return changes
+
+
+def review_present_files(root: pathlib.Path, selectors: list[str]) -> list[ReviewChange]:
+    """The files of the working tree that `git ls-files` selects, each wholly added. A
+    directory in the answer (another repository inside this one) is left out."""
+    listing = review_git_output(["ls-files", "-z", *selectors, "--exclude-standard"], root)
+    changes = []
+    for raw in listing.split(b"\0"):
+        name = os.fsdecode(raw)
+        path = root / name
+        if not name or not os.path.lexists(path) or (path.is_dir() and not path.is_symlink()):
+            continue
+        lines, binary = review_file_lines(path, follow_links=False)
+        changes.append(ReviewChange("A", name, None, lines, binary, name))
+    return changes
+
+
+def review_named_file(
+    name: str, cwd: pathlib.Path, root: pathlib.Path | None
+) -> ReviewChange:
+    path = cwd / name
+    if not path.is_file():
+        raise LaunchError(
+            f"{name!r} is not a file that can be read; type `files` followed by the paths "
+            "of existing files"
+        )
+    lines, binary = review_file_lines(path, follow_links=True)
+    shown = name.replace(os.sep, "/")
+    repo_path = shown
+    if root is not None:
+        real = os.path.join(os.path.realpath(path.parent), path.name)
+        relative = os.path.relpath(real, os.path.realpath(root)).replace(os.sep, "/")
+        if relative.split("/")[0] != "..":
+            repo_path = relative
+    return ReviewChange("A", shown, None, lines, binary, repo_path)
+
+
+def review_target_changes(
+    target: list[str], cwd: pathlib.Path
+) -> tuple[pathlib.Path | None, list[ReviewChange]]:
+    """The git top level of `cwd` (None outside a work tree) and the changed files the
+    target words name."""
+    form, rest = target[0], target[1:]
+    root = review_git_top(cwd)
+    if form == "files" and rest:
+        return root, [review_named_file(name, cwd, root) for name in rest]
+    if not (form == "uncommitted" and not rest or form in ("base", "commit") and len(rest) == 1):
+        raise LaunchError(
+            f"{' '.join(target)!r} is not a review target; type {REVIEW_TARGET_FORMS} after "
+            f"{REVIEW_CHOICE_FLAG}"
+        )
+    if root is None:
+        raise LaunchError(
+            f"`{form}` needs a git work tree; run this inside one, or type "
+            f"`{REVIEW_CHOICE_FLAG} files PATH...`"
+        )
+    head = review_git_commit(root, "HEAD")
+    if form == "uncommitted":
+        if head is None:
+            return root, review_present_files(root, ["--cached", "--others"])
+        return root, review_tracked_changes(root, [head]) + review_present_files(root, ["--others"])
+    named = review_git_commit(root, rest[0])
+    if named is None:
+        raise LaunchError(
+            f"git knows no commit {rest[0]!r}; type `{form}` followed by a commit that "
+            "`git log --all` lists, or a branch name"
+        )
+    if form == "commit":
+        parent = review_git_commit(root, f"{named}^1") or review_git_output(
+            ["hash-object", "-t", "tree", "--stdin"], root
+        ).decode("ascii").strip()
+        return root, review_tracked_changes(root, [parent, named])
+    merged = review_git(["merge-base", named, "HEAD"], root)
+    if merged.returncode:
+        raise LaunchError(
+            f"{rest[0]!r} shares no commit with HEAD; type `base` followed by a branch this "
+            "one started from"
+        )
+    base = merged.stdout.decode("ascii").strip()
+    return root, review_tracked_changes(root, [base]) + review_present_files(root, ["--others"])
+
+
+def read_review_declaration(
+    root: pathlib.Path | None,
+) -> tuple[pathlib.Path | None, dict[str, list[str]]]:
+    """The declaration file at the git top level (None where there is none) and the lists
+    its [review_answers] table adds to each code question."""
+    rules: dict[str, list[str]] = {key: [] for key in REVIEW_CODE_QUESTIONS}
+    path = None if root is None else root / REVIEW_DECLARATION_NAME
+    if path is None or not os.path.lexists(path):
+        return None, rules
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise LaunchError(
+            f"{path} could not be read ({exc}); fix the file and run this command again"
+        ) from exc
+    table = data.get(REVIEW_DECLARATION_TABLE, {})
+    allowed = ", ".join(REVIEW_CODE_QUESTIONS)
+    if not isinstance(table, dict):
+        raise LaunchError(
+            f"{path}: {REVIEW_DECLARATION_TABLE} must be a table with the keys {allowed}"
+        )
+    for key, value in table.items():
+        where = f"{path}: [{REVIEW_DECLARATION_TABLE}] {key}"
+        if key not in rules:
+            raise LaunchError(f"{where} is not a key of this table; use only {allowed}")
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            raise LaunchError(f"{where} must be a list of strings")
+        if key == "K1":
+            for item in value:
+                try:
+                    re.compile(item)
+                except (re.error, OverflowError) as exc:
+                    raise LaunchError(
+                        f"{where} holds {item!r}, which is not a regular expression ({exc}); "
+                        "correct it"
+                    ) from exc
+        rules[key] = value
+    return path, rules
+
+
+def review_is_code(path: str, binary: bool) -> bool:
+    return not (
+        binary or REVIEW_TEST_PATH.search(path) or path.endswith(REVIEW_DOCUMENT_SUFFIXES)
+    )
+
+
+def review_public_names(text: str) -> list[str]:
+    found = [match for pattern in REVIEW_PUBLIC_NAMES for match in pattern.finditer(text)]
+    return [match[1] for match in sorted(found, key=lambda match: match.start())]
+
+
+def review_line_side(change: ReviewChange, sign: str) -> str:
+    """The name the file had on the side of the diff a line is on."""
+    return change.old_path if sign == "-" and change.old_path else change.path
+
+
+def review_answer(hits: list[str]) -> tuple[str, int] | None:
+    return (hits[0], len(hits)) if hits else None
+
+
+def review_path_answer(
+    changes: list[ReviewChange], matches: Callable[[str], bool]
+) -> tuple[str, int] | None:
+    """Yes when a changed file has a matching name, before or after the change."""
+    hits = []
+    for change in changes:
+        if matches(change.repo_path):
+            hits.append(change.path)
+        elif change.old_path and matches(change.old_path):
+            hits.append(change.old_path)
+    return review_answer(hits)
+
+
+def review_code_answers(
+    changes: list[ReviewChange], rules: dict[str, list[str]]
+) -> dict[str, tuple[str, int] | None]:
+    """The four questions the changed files answer: for each, None for no, or the first
+    piece of evidence and the number of matches."""
+    def declared(key: str, path: str) -> bool:
+        return any(fnmatch.fnmatchcase(path, glob) for glob in rules[key])
+
+    calls = [*REVIEW_DESTRUCTIVE_CALLS, *(re.compile(item) for item in rules["K1"])]
+    destructive = []
+    added_names: set[str] = set()
+    for change in changes:
+        for sign, number, text in change.lines:
+            side = review_line_side(change, sign)
+            if not review_is_code(side, change.binary):
+                continue
+            if any(call.search(text) for call in calls):
+                destructive.append(f"{side}:{number} {text.strip()[:80]}")
+            if sign == "+":
+                added_names.update(review_public_names(text))
+
+    # Keyed by what went away, so a name removed in two places counts once.
+    gone: dict[tuple[str, str], str] = {}
+    for change in changes:
+        before = change.old_path or change.repo_path
+        if change.status in ("D", "R") and declared("K3", before):
+            gone.setdefault(("path", before), before)
+        for sign, number, text in change.lines:
+            side = review_line_side(change, sign)
+            if sign == "-" and review_is_code(side, change.binary):
+                for name in review_public_names(text):
+                    if name not in added_names:
+                        gone.setdefault(("name", name), f"{name} {side}:{number}")
+        if change.status not in ("A", "D") and declared("K3", change.repo_path):
+            keys: dict[str, dict[str, int]] = {"+": {}, "-": {}}
+            for sign, number, text in change.lines:
+                key = REVIEW_KEY_NAME.match(text)
+                if key:
+                    keys[sign].setdefault(key[1], number)
+            for name, number in keys["-"].items():
+                if name not in keys["+"]:
+                    side = review_line_side(change, "-")
+                    gone.setdefault(("name", name), f"{name} {side}:{number}")
+
+    def reference_output(path: str) -> bool:
+        return bool(
+            {"golden", "goldens", "snapshot", "snapshots", "__snapshots__"} & set(path.split("/"))
+            or path.endswith((".snap", ".golden"))
+            or declared("K2", path)
+        )
+
+    def always_read(path: str) -> bool:
+        return bool(
+            path.split("/")[-1] in ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md")
+            or "/.claude/rules/" in f"/{path}/"
+            or declared("K4", path)
+        )
+
+    return {
+        "K1": review_answer(destructive),
+        "K2": review_path_answer(changes, reference_output),
+        "K3": review_answer(list(gone.values())),
+        "K4": review_path_answer(changes, always_read),
+    }
+
+
+def parse_review_yes(names: str) -> list[str]:
+    if names == "none":
+        return []
+    given = names.split(",")
+    if len(set(given)) != len(given) or not set(given) <= set(REVIEW_SESSION_QUESTIONS):
+        raise LaunchError(
+            f"{REVIEW_ANSWERS_FLAG} does not take {names!r}; type `{REVIEW_ANSWERS_FLAG} "
+            f"none`, or distinct names from {', '.join(REVIEW_SESSION_QUESTIONS)} joined by "
+            f"commas, as in `{REVIEW_ANSWERS_FLAG} L2,L4`"
+        )
+    return given
+
+
+def review_shown(text: str) -> str:
+    """Text from a repository, kept to one printable line."""
+    return "".join(character if character.isprintable() else " " for character in text)
+
+
+def render_review_choice(
+    target: list[str], changes: list[ReviewChange], declaration: pathlib.Path | None,
+    answers: dict[str, tuple[str, int] | None], yes: list[str] | None, asked: str | None,
+    deep_steps: str, builtin_steps: str,
+) -> str:
+    """The command's whole answer: the facts and then either the session's questions or
+    the decision and its next step."""
+    signs = [sign for change in changes for sign, _, _ in change.lines]
+    declared_line = "none" if declaration is None else str(declaration)
+    if any(REVIEW_DECLARATION_NAME in (change.repo_path, change.old_path) for change in changes):
+        declared_line += ", changed in this target"
+    out = [
+        f"Target: {review_shown(' '.join(target))} ({len(changes)} files, "
+        f"{signs.count('+')} lines added, {signs.count('-')} removed)",
+        f"Declaration: {declared_line}",
+    ]
+    for question, answer in answers.items():
+        if answer is None:
+            out.append(f"{question} no")
+        else:
+            out.append(f"{question} yes — {review_shown(answer[0])} ({answer[1]} matches)")
+    if asked is not None:
+        choice, reason = asked, "the user asked"
+    elif yes is not None:
+        out.append("  ".join(
+            f"{question} {'yes' if question in yes else 'no'}"
+            for question in REVIEW_SESSION_QUESTIONS
+        ))
+        named = [question for question, answer in answers.items() if answer]
+        named += [question for question in REVIEW_SESSION_QUESTIONS if question in yes]
+        choice = "deep" if named else "built-in"
+        reason = ", ".join(named) if named else "every answer was no"
+    else:
+        return "\n".join([*out, "", REVIEW_QUESTIONS])
+    steps = deep_steps if choice == "deep" else builtin_steps
+    return "\n".join([*out, f"Review: {choice} — {reason}", "", steps])
+
+
+def review_choice_command(
+    target: list[str], yes: str | None, asked: str | None,
+    deep_steps: str, builtin_steps: str,
+) -> int:
+    """Answer which review a change gets, from the changed files and the session's
+    answers. The user's word, `asked`, decides over both."""
+    session = None if yes is None or asked is not None else parse_review_yes(yes)
+    root, changes = review_target_changes(target, pathlib.Path.cwd())
+    declaration, rules = read_review_declaration(root)
+    print(render_review_choice(
+        target, changes, declaration, review_code_answers(changes, rules), session, asked,
+        deep_steps, builtin_steps,
+    ))
     return 0
 
 
@@ -11778,6 +12255,22 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="print the deep review procedure for a session on SESSION_HOST, with the "
              "reviewer command this installation resolves",
     )
+    parser.add_argument(
+        REVIEW_CHOICE_FLAG, nargs="+", metavar="TARGET",
+        help="say which review a change gets; TARGET is uncommitted, base REF, commit SHA "
+             f"or files PATH...; {REVIEW_ANSWERS_FLAG} NAMES then gives the session's "
+             "answers, as in L2,L4 or none",
+    )
+    parser.add_argument(
+        REVIEW_ANSWERS_FLAG, metavar="NAMES",
+        help=f"with {REVIEW_CHOICE_FLAG}: the session's questions answered yes, as in "
+             "L2,L4, or none",
+    )
+    parser.add_argument(
+        "--asked", choices=("deep", "built-in"),
+        help=f"with {REVIEW_CHOICE_FLAG}: the review the user asked for, which decides "
+             "over the answers",
+    )
     # REMAINDER and not "+": the adapter's own command line carries flags, and "+" stops
     # at the first token starting with a dash — which handed `--model` to the host
     # positional and rejected the run before the adapter was ever dispatched.
@@ -11796,7 +12289,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         args.verify_receipts or args.emit_receipt or args.fold_receipts
         or args.check_adapter or args.compile_criterion or args.check_findings
         or args.check_schema_flag or args.run_reviewer or args.instructions
-        or args.print_deep_review or args.review
+        or args.print_deep_review or args.review or args.review_choice
     )
     if args.host is None and not hostless:
         parser.error("the following arguments are required: host")
@@ -11812,6 +12305,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         parser.error("--evidence only applies to --emit-receipt")
     if args.packet and not args.verify_receipts:
         parser.error("--packet only applies to --verify-receipts")
+    if (args.asked or args.yes_to is not None) and not args.review_choice:
+        parser.error(f"--asked and {REVIEW_ANSWERS_FLAG} only apply to {REVIEW_CHOICE_FLAG}")
     if args.forward[:1] == ["--"]:
         args.forward = args.forward[1:]
     return args
@@ -12072,6 +12567,11 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         )
     if args.print_deep_review:
         return print_deep_review_command(args.print_deep_review, args.config.expanduser())
+    if args.review_choice:
+        return review_choice_command(
+            args.review_choice, args.yes_to, args.asked,
+            REVIEW_DEEP_STEPS, REVIEW_BUILTIN_STEPS,
+        )
     if args.check_adapter:
         if len(args.check_adapter) < 2:
             raise LaunchError("--check-adapter takes a seat and then the adapter command")
