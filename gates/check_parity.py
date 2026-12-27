@@ -16350,6 +16350,8 @@ def review_entry(fx):
             "  for _ in $(seq 1 200); do [ -e \"$out/$other.started\" ] && break; sleep 0.05; done\n"
             "  [ -e \"$out/$other.started\" ] || { echo \"never saw $other start\" >&2; exit 9; }\n"
             "fi\n"
+            "plant=$(field link)\n"
+            "if [ -n \"$plant\" ]; then rm -f \"${plant%% *}\"; ln -s \"${plant#* }\" \"${plant%% *}\"; fi\n"
             "[ -n \"$(field hang)\" ] && exec sleep 60\n"
             "echo \"complaint from $name\" >&2\n"
             "[ -n \"$(field say-nothing)\" ] && exit 0\n"
@@ -16741,6 +16743,66 @@ def review_entry(fx):
                 f"agent-launch {' '.join(words)} handed its session {got!r} as {settings_name}, "
                 f"want {expected}: exit {ran.returncode} {ran.stderr[-200:]!r}"
             )
+
+    # A review folder can sit where a reviewer may write (a Codex reviewer writes under the
+    # temporary folders), so the entry follows no entry of it elsewhere. A link is refused
+    # before anything starts, whichever name it takes, and the file it names stays as it was.
+    victim = work / "victim.txt"
+    kept = "a file outside the review folder\n"
+    for label, name in (
+        ("packet", "extra.md"), ("report", "solo.report.md"), ("errors", "solo.stderr"),
+        ("status", "status.json"), ("scratch", "status.json.tmp"),
+    ):
+        clear_calls()
+        victim.write_text(kept)
+        linked = folder_of(f"linked-{label}", {"solo": []})
+        (linked / name).symlink_to(victim)
+        ran = run(linked)
+        if (
+            ran.returncode != 2 or ran.stdout or count("codex", "solo") or count("codex", "extra")
+            or f"holds links: {name}" not in ran.stderr or victim.read_text() != kept
+        ):
+            mark_fail(
+                f"review entry, a link named {name} in the folder: exit {ran.returncode}, "
+                f"want a refusal that names it, starts nothing and leaves the file it "
+                f"points at: {ran.stderr[-200:]!r}, the file now reads {victim.read_text()!r}"
+            )
+    # One a reviewer puts in place of its own report during the review is not read as that
+    # report, and stops the next run before anything is written through it.
+    clear_calls()
+    victim.write_text(kept)
+    planted = folder_of("planted", {"planter": []})
+    (planted / "planter.md").write_text(
+        f"reviewer: planter\nlink: {planted / 'planter.report.md'} {victim}\n"
+    )
+    ran = run(planted)
+    row = next((line for line in ran.stdout.splitlines() if line.startswith("planter: ")), "")
+    if ran.returncode != 1 or not row.startswith("planter: failed — ") or ", report 0 bytes, " not in row:
+        mark_fail(
+            f"review entry, a reviewer that puts a link where its report goes: exit "
+            f"{ran.returncode}, row {row!r}, want a failed reviewer without a report"
+        )
+    ran = run(planted)
+    if (
+        ran.returncode != 2 or count("codex", "planter") != 1
+        or "holds links: planter.report.md" not in ran.stderr or victim.read_text() != kept
+    ):
+        mark_fail(
+            f"review entry, run again on the folder with that link: exit {ran.returncode}, "
+            f"{count('codex', 'planter')} starts, the file it points at reads "
+            f"{victim.read_text()!r}: {ran.stderr[-200:]!r}"
+        )
+    # The entry's own files are made new: one made where a link stands replaces the link.
+    own = work / "own-file"
+    own.symlink_to(victim)
+    descriptor = launcher_module.review_own_file(own)
+    os.write(descriptor, b"mine")
+    os.close(descriptor)
+    if own.is_symlink() or own.read_text() != "mine" or victim.read_text() != kept:
+        mark_fail(
+            f"review entry: a file of its own made where a link stood: still a link "
+            f"{own.is_symlink()}, the file the link named reads {victim.read_text()!r}"
+        )
 
     # Stopped while a reviewer is still at work, the entry leaves nothing running, keeps
     # the report that was in, and records the stopped reviewer as without one. The finished

@@ -13,6 +13,7 @@ import pathlib
 import shlex
 import shutil
 import signal
+import stat
 import string
 import subprocess
 import sys
@@ -1844,6 +1845,41 @@ def profile_review_plan(host: str, config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def review_file_bytes(path: pathlib.Path) -> bytes | None:
+    """What a file of a review folder holds, or None for an entry that is absent or is not
+    a file of its own. A link is never followed: a reviewer can write wherever its sandbox
+    lets it, which on Codex includes the temporary folders, so an entry of the folder
+    that points elsewhere is not the entry's to read."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        descriptor = os.open(path, flags | getattr(os, "O_BINARY", 0))
+    except OSError:
+        return None
+    with os.fdopen(descriptor, "rb") as source:
+        if path.is_symlink() or not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            return None
+        return source.read()
+
+
+def review_own_file(path: pathlib.Path) -> int:
+    """A new, empty file of the entry's own at `path`, as a descriptor open for writing.
+    What was there is removed and the file is then made exclusively, so nothing is ever
+    written through an entry someone else put there: a link is removed as a link, and
+    one put back before the file is made fails the call."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        return os.open(path, flags | getattr(os, "O_BINARY", 0), 0o600)
+    except OSError as exc:
+        raise LaunchError(
+            f"cannot make {path} as a new file ({exc.strerror or exc}); remove what is "
+            f"there and run this command again"
+        ) from exc
+
+
 def review_packets(folder: pathlib.Path) -> dict[str, bytes]:
     """The packets of a review folder by reviewer name. Every entry of the folder is a
     packet NAME.md, one of the entry's own files for a packet that is there, or the
@@ -1861,6 +1897,12 @@ def review_packets(folder: pathlib.Path) -> dict[str, bytes]:
         valid = stem and stem[0] != "-" and set(stem) <= REVIEW_NAME_CHARACTERS
         return stem if valid else None
 
+    links = [entry.name for entry in entries if entry.is_symlink()]
+    if links:
+        raise LaunchError(
+            f"{folder} holds links: {', '.join(links)}. Every entry of a review folder is "
+            f"a file of its own; remove each link, or put the file it names in its place"
+        )
     packets: dict[str, bytes] = {}
     own = []
     strays = []
@@ -1877,11 +1919,9 @@ def review_packets(folder: pathlib.Path) -> dict[str, bytes]:
             own.append((name, produced))
             continue
         packet = reviewer_name(name, REVIEW_PACKET_SUFFIX)
-        if packet and entry.is_file():
-            try:
-                packets[packet] = entry.read_bytes()
-            except OSError as exc:
-                raise LaunchError(f"cannot read the packet {entry}: {exc}") from exc
+        body = review_file_bytes(entry) if packet else None
+        if body is not None:
+            packets[packet] = body
             continue
         strays.append(name)
     strays += [name for name, stem in own if stem not in packets]
@@ -1902,11 +1942,11 @@ def review_packets(folder: pathlib.Path) -> dict[str, bytes]:
 def read_review_status(path: pathlib.Path) -> dict[str, dict[str, Any]]:
     """What earlier runs on this folder recorded for each reviewer, or nothing for a folder
     run for the first time. A file this command did not write is refused as it stands."""
-    if not path.exists():
+    if not os.path.lexists(path):
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+        data = json.loads((review_file_bytes(path) or b"").decode("utf-8"))
+    except ValueError as exc:
         raise LaunchError(f"cannot read {path}: {exc}; use a new folder") from exc
     reviewers = data.get("reviewers") if isinstance(data, dict) else None
     sound = (
@@ -1929,10 +1969,10 @@ def read_review_status(path: pathlib.Path) -> dict[str, dict[str, Any]]:
 
 def write_review_status(path: pathlib.Path, reviewers: dict[str, dict[str, Any]]) -> None:
     scratch = path.with_name(path.name + ".tmp")
-    scratch.write_text(
-        json.dumps({"schema": REVIEW_STATUS_SCHEMA, "reviewers": reviewers}, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    with os.fdopen(review_own_file(scratch), "w", encoding="utf-8") as out:
+        out.write(
+            json.dumps({"schema": REVIEW_STATUS_SCHEMA, "reviewers": reviewers}, indent=2) + "\n"
+        )
     os.replace(scratch, path)
 
 
@@ -2007,7 +2047,7 @@ def run_review_command(
             entry = {"packet_sha256": digest, "state": "failed", "attempts": []}
         reviewers[name] = entry
         report = folder / f"{name}{REVIEW_REPORT_SUFFIX}"
-        done = entry["state"] == "ok" and report.is_file() and bool(report.read_bytes().strip())
+        done = entry["state"] == "ok" and bool((review_file_bytes(report) or b"").strip())
         last = entry["attempts"][-1]["host"] if entry["attempts"] else None
         if name in backups:
             if done:
@@ -2039,7 +2079,7 @@ def run_review_command(
         stop that gives this process no turn then leaves the finished ones recorded."""
         process, began = running[name]
         report = folder / f"{name}{REVIEW_REPORT_SUFFIX}"
-        said = len(report.read_bytes().strip()) if report.is_file() else 0
+        said = len((review_file_bytes(report) or b"").strip())
         entry = reviewers[name]
         entry["attempts"].append({
             "host": starts[name], "model": models[starts[name]],
@@ -2052,18 +2092,22 @@ def run_review_command(
 
     try:
         for name, on in starts.items():
-            with (
-                open(folder / f"{name}{REVIEW_PACKET_SUFFIX}", "rb") as packet,
-                open(folder / f"{name}{REVIEW_REPORT_SUFFIX}", "wb") as report,
-                open(folder / f"{name}{REVIEW_STDERR_SUFFIX}", "wb") as errors,
-            ):
-                running[name] = (
-                    subprocess.Popen(
-                        [*runner, RUN_REVIEWER_FLAG, on, models[on], DEEP_REVIEW_EFFORT],
-                        stdin=packet, stdout=report, stderr=errors,
-                    ),
-                    time.monotonic(),
-                )
+            # The reviewer reads the packet as it was read above, through a file of the
+            # entry's own that is gone once the reviewer holds it.
+            with tempfile.TemporaryFile() as packet:
+                packet.write(packets[name])
+                packet.seek(0)
+                with (
+                    os.fdopen(review_own_file(folder / f"{name}{REVIEW_REPORT_SUFFIX}"), "wb") as report,
+                    os.fdopen(review_own_file(folder / f"{name}{REVIEW_STDERR_SUFFIX}"), "wb") as errors,
+                ):
+                    running[name] = (
+                        subprocess.Popen(
+                            [*runner, RUN_REVIEWER_FLAG, on, models[on], DEEP_REVIEW_EFFORT],
+                            stdin=packet, stdout=report, stderr=errors,
+                        ),
+                        time.monotonic(),
+                    )
         while len(ended) < len(running):
             for name, (process, _) in running.items():
                 if name not in ended and process.poll() is not None:
@@ -2071,16 +2115,17 @@ def run_review_command(
             if len(ended) < len(running):
                 time.sleep(0.2)
     finally:
-        for name, (process, _) in running.items():
-            if name in ended:
-                continue
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=20)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
+        left = [name for name in running if name not in ended]
+        for name in left:
+            if running[name][0].poll() is None:
+                running[name][0].terminate()
+        for name in left:
+            try:
+                running[name][0].wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                running[name][0].kill()
+                running[name][0].wait()
+        for name in left:
             record(name)
         write_review_status(status_path, reviewers)
         for number, handler in restore.items():
