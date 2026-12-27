@@ -649,15 +649,16 @@ about a second with exit 0, prints "--bg manages the session id; ignoring --sess
 session under an id of its own. No transcript ever carries the requested id, so the launch removes the
 activation and prints that Claude exited without creating a session, while that session runs with the
 instructions the launch composed. Nothing pins it: `launch` reads the pin of a session it is asked to
-resume, so a later `--resume` of the background session through the launcher is refused, and the
-snapshot it runs from is retained for no session. Before the removal was added the activation stayed
-pending on every later launch instead, with the same missing pin.
+resume, so a later `--resume-session` of the background session is refused, and the snapshot it runs
+from is retained for no session. A `--resume` among the forwarded arguments is Claude's own option,
+which the launcher passes on unread behind a new `--session-id`; that was not run. Before the
+removal was added the activation stayed pending on every later launch instead, with the same
+missing pin.
 
 Run once on macOS, hooks and tool servers off; the background session was stopped and removed
 afterwards. Not run: `--tmux`, a session dispatched from `claude agents`, and a foreground session
 moved to the background before its first turn, whose transcript could appear after the launch has
-closed the activation. The number is out of sequence because F-51 to F-61 are taken on a branch
-under review.
+closed the activation.
 
 Alternatives:
 
@@ -669,3 +670,138 @@ Alternatives:
 3. **Keep the activation and recover by transcript.** Leave the activation pending when the host
    returned at once, and let recovery match a transcript by working directory and start time. Risk:
    the match is a judgement, and F-18's orphan case widens.
+
+## F-63 — an activation kept for a moved configuration link stays pending for good
+
+When Claude exits with no transcript for the requested session and the configuration folder it reaches
+is not the one recorded at the start, `launch` keeps the activation (D-20261226-e6d2b3). Where that
+session wrote no transcript, nothing closes the activation afterwards: `recover_activations` finds no
+evidence for it and lists it as pending on each later launch of Claude, also once the link leads back
+to the recorded folder. Run with a stand-in host that moved the link and wrote nothing: the activation
+was pending on each recovery run after the link was put back. The cost is one line on stderr per launch
+and a retained snapshot.
+
+Alternatives:
+
+- Recovery closes a pending Claude activation when the folder reached equals the recorded one and holds
+  no entry for the session, as the exit check does.
+- A launcher option lists the pending activations and closes the ones the user names.
+- It stays: a session whose link moves under it and that writes nothing is rare.
+
+## F-64 — a transcript out of sight when Claude exits costs the session its activation
+
+The exit check compares the resolved path of the configuration folder with the recorded one and, where
+the two are equal, looks there for an entry named for the session. Equal paths do not show that the
+folder held the transcript throughout. A reviewer ran three cases with a stand-in host that wrote a
+transcript carrying the requested id and working directory: the folder renamed after the write, a link
+moved to a second folder and back with the write made while it led there, and a profile's shared
+`projects` link redirected after the write. In each the launch said Claude created no session, removed
+the activation and left no pin, and a resume was refused once the transcript was back in sight. Not run
+again here; whether Claude itself writes through a link that is redirected while it runs is not
+measured.
+
+Alternatives:
+
+- The journal records the folder's device and inode at the start and the exit check compares them too.
+  It covers the rename and not the link that returns.
+- The exit check stops closing, and recovery closes an activation at a later launch when the folder is
+  reached as recorded and holds no entry (F-63's first alternative), so a transcript that comes back
+  in sight in between is pinned.
+- It stays: each case needs the folder changed under a running session.
+
+## F-65 — recovery ends a launch on a failure it does not name
+
+`recover_activations` passes a journal that is gone when it is read and reports a `SessionError` as a
+pending activation. Another failure ends the launch with a traceback, for either host where it arises
+before the host filter:
+
+- A journal the launcher cannot read gives `PermissionError` at the read. Run with a stand-in host:
+  with read permission taken from a live activation's journal, a Claude launch and a Codex launch both
+  ended there.
+- A journal rewritten while its owner removes the activation. `atomic_json` writes a temporary file
+  beside the journal and renames it, so an activation holds two files for that moment, and the rename
+  fails with `FileNotFoundError` when the folder went in between. A reviewer reproduced it with three
+  processes and pauses; not run again here. D-20261226-05b362 says the journal is the only file in an
+  activation and the read the one point where the record can vanish; this is a second point.
+- A Codex activation whose recorded working directory is gone. Recovery starts the app server in that
+  directory and handles `SessionError` alone, so the system's error ends every later Codex launch until
+  the directory is back. A reviewer reproduced it; the code path was read here.
+
+Alternatives:
+
+- Recovery passes over a record it cannot process, lists it as pending and says why, for any `OSError`.
+- Each of the three is handled where it arises.
+- It stays: each needs a changed permission, a removed directory or a three-way interleaving.
+
+## F-66 — the launcher's exit status differs from the host's in three cases
+
+- A host ended by a signal. `launch` returns the negative return code Python reports and the launcher
+  passes it to `SystemExit`, so a host ended by SIGTERM gives 241 where a shell gives 143. Read from the
+  code; a reviewer ran it on both hosts.
+- The recorded working directory replaced by a link while the host runs: the evidence check raises
+  `SessionError` and the launch exits 2 where the host returned 3. A reviewer's run.
+- The activation folder made unwritable while the host wrote valid evidence: writing the pin raises
+  `PermissionError` and the launch exits 1. A reviewer's run.
+
+Alternatives:
+
+- A negative return code becomes 128 plus the signal's number, and a failure after the host has exited
+  is reported on stderr with the host's status returned, as a failed removal is.
+- The signal alone is mapped.
+- It stays.
+
+## F-67 — a menu entry or a skill listing offers a review the launch cannot run
+
+- `native-panel` on a Claude main with the Codex CLI missing. Availability asks whether the `codex-run`
+  wrapper is there, and the wrapper calls `codex` from PATH. The menu and the launch summary say the
+  review runs cross-family, and the dispatch the contract names exits 127. On a Codex main the same
+  question resolves the Claude executable itself. Read from the code; a reviewer reproduced it.
+- The composable provider picker says "Review runs on codex" with `codex-run` absent, and the launch
+  then gives the panel to the main. A reviewer's run.
+- A SWEEP main with `builder-base` selected lists the `deep-review` skill, while its contract and its
+  tools allow no reviewing setup. A reviewer's reading.
+
+Alternatives:
+
+- Availability of a reviewer that a wrapper dispatches asks for the wrapper and for the CLI it calls,
+  and the picker reads the same answer.
+- The skill is left out of the listing for a main whose tier allows no reviewing setup.
+- It stays, with the fallback disclosed after the choice as now.
+
+## F-68 — four planted faults in the launcher pass the gate legs that cover them
+
+One fault at a time on a23117d8, where the unplanted tree passed every leg named and a reversed occasion
+sentence failed `deep_review_surface`:
+
+- The Custom menu's entries built once before its loop and not each time the menu is shown:
+  `deep_review_surface` and `launcher_module_api` pass. The gate rebuilds the selection with
+  `apply_review_plan` and does not drive `customize`.
+- A registered capability's command quoted when the profile is loaded: `deep_review_surface`,
+  `launcher_review_contract` and `reviewer_runner` pass.
+- The warning about a reviewer's folder left behind withheld for a Claude reviewer that exited 0:
+  `reviewer_runner` passes.
+- The profile path made absolute for the print option alone: the same three legs pass.
+
+Whether each fault changes what a session or a user sees was not run. A planted fault is run for the
+checks that guard the goal of the change in hand (D-20261227-4f4082), so these wait for a change to
+their area.
+
+Alternatives:
+
+- Each leg is strengthened when its area is next changed.
+- All four are strengthened now.
+- It stays.
+
+## F-69 — the override line references of the destinations table are stale
+
+`derived_at_line` in `session-distill/tables/destinations.json` is, in the table's own words, "for a
+reader; nothing reads it". In the row of `launch/agent-launch.py` at a23117d8 the six override
+references point at lines that hold other code: `AGENT_BIOS_UPDATE_CHECK_STATE` says 8712 and is read
+at 8728, `AGENT_LAUNCH_VERSION_FILE` says 8321 and is read at 8721. The `fixed_roots` reference, which
+`destinations.py` reads, is right.
+
+Alternatives:
+
+- The derivation writes the field each time it runs.
+- The field leaves the override rows.
+- It stays, as the table says it is not authority.

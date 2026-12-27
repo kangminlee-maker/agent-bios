@@ -1088,14 +1088,24 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
                         # Claude writes no transcript for a session closed before its first
                         # turn, and nothing writes one after the host exits, so this
                         # activation can never be resumed or recovered. Removing it is
-                        # housekeeping: where that fails the activation stays as it was
-                        # before, and the host's own status is still what comes back.
+                        # housekeeping: where that fails the host's own status is still
+                        # what comes back, and the report says what the failure left. A
+                        # removal can delete the journal and then fail on the folder, as
+                        # under a parent that cannot be written, and an activation with
+                        # no journal is one recovery no longer lists.
+                        folder = intents / record['intent_id']
                         try:
-                            shutil.rmtree(intents / record['intent_id'])
+                            shutil.rmtree(folder)
                         except OSError as exc:
+                            try:
+                                (folder / 'journal.json').lstat()
+                                left = 'could not be removed and stays pending'
+                            except FileNotFoundError:
+                                left = 'closed, and its folder could not be removed'
+                            except OSError:
+                                left = 'could not be removed and stays pending'
                             print(f"agent-bios: Claude exited without creating session {requested_id}; "
-                                  f"activation {record['intent_id']} could not be removed and "
-                                  f"stays pending: {exc}", file=sys.stderr)
+                                  f"activation {record['intent_id']} {left}: {exc}", file=sys.stderr)
                         else:
                             print(f"agent-bios: Claude exited without creating session {requested_id}; "
                                   f"activation {record['intent_id']} closed.", file=sys.stderr)

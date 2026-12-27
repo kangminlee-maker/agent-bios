@@ -96,7 +96,8 @@ flags, and route names are **not** normalised — those are the behaviour under 
 
 ## Controls (all run on every capture; the capture fails if any fails)
 
-1. **Real subject count.** 192 cells, non-zero. An empty or short matrix passes
+1. **Real subject count.** The cells of the setup, host, family, opposite-CLI and
+   delegation product, every one and non-zero. An empty or short matrix passes
    vacuously, so it is rejected rather than reported.
 2. **Every axis is load-bearing.** For each axis there must exist a pair of cells
    differing only along it whose goldens differ. An axis that changes nothing means
@@ -139,7 +140,7 @@ stronger claim than it makes:
   needs only one enveloped cell rather than all of them. Closing that class is
   unbounded (every control can be made stronger), so it was deliberately stopped
   here rather than chased.
-- 22 of the 192 cells record a failure rather than argv. Those are real launcher
+- Some cells record a failure rather than argv. Those are real launcher
   rejections — control 3 confirms both routes agree on them — not harness breakage.
 
 ## Module route (added 2026-07-27)

@@ -15877,27 +15877,41 @@ def deep_review_surface(fx):
         )
     # A session launched under the deep setup holds its procedure already, for the family
     # and the models its launch chose. The option prints the procedure for the profile's
-    # tiers on the other family, so the skill sends such a session to its own text: with
-    # the deep setup chosen same-family in the Custom menu, the launch named this family's
-    # reviewers and the printed text named the other's.
+    # tiers on the other family, so the skill sends such a session to its own text, and it
+    # knows that session by the words the procedure opens with.
+    opening = launcher_module.DEEP_REVIEW_LEAD.split(":")[0] + ":"
     if (
-        f"already name the command that starts one reviewer (it carries `{runner_flag}`)"
-        not in skill
-        or "follow it as it stands" not in skill
+        f"hold a passage that opens with `{opening}`" not in skill
         or "In any other session, run `agent-launch" not in skill
     ):
         mark_fail(
             "the deep-review skill does not send a session whose instructions already hold "
             "a deep review procedure to that procedure before the printed one"
         )
-    # Where the reviewers run is the procedure's to say: the other family only where this
-    # installation can start a reviewer there.
-    if skill.count("the other model family") != skill.count(
-        "the other model family where this installation can start"
-    ):
+    # Those words are the sign only while every contract of the deep setup holds them and
+    # no other contract does. A composable preset starts reviewers through the same runner
+    # at the tier and effort it binds, so the runner is in contracts the skill's promise
+    # of frontier reviewers at the deep effort does not cover. The contracts are the
+    # stored ones, which the review-matrix capture holds equal to a fresh rendering.
+    contracts = [
+        cell["projection"]["contract"]
+        for cell in json.loads(pathlib.Path("gates/goldens/review-matrix.json").read_text()).values()
+        if cell["projection"].get("contract")
+    ]
+    deep_label = "Review setup=deep-review:"
+    astray = [text[:60] for text in contracts if (opening in text) != (deep_label in text)]
+    bound = [text for text in contracts if runner_flag in text and deep_label not in text]
+    if astray or not bound or not any(deep_label in text for text in contracts):
         mark_fail(
-            "the deep-review skill promises reviewers on the other model family without "
-            "the condition; with that host unconfigured they run on the session's family"
+            f"the words the deep-review skill knows a deep review session by ({opening!r}) "
+            f"do not mark the contracts of the deep setup and only those: {len(astray)} "
+            f"contracts differ ({astray[:2]}), {len(bound)} other contracts start a reviewer"
+        )
+    # Where the reviewers run differs by session, so it is the procedure's to say.
+    if "other model family" in skill:
+        mark_fail(
+            "the deep-review skill says which model family the reviewers run on; a launch "
+            "that chose the deep setup same-family runs them on the session's own"
         )
 
     # Where the reviewers cannot run on the other family they start on the session's own,
