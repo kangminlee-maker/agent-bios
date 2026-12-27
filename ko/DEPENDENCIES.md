@@ -179,25 +179,34 @@ claude-desktop`이 preview나 use 때 식별자를 만든다. Desktop 2.16120.0(
   설치하지 않는다. Job 검증 버전은 [영문 정본](../DEPENDENCIES.md#models-and-optional-integrations)을 따른다.
 - **Deep review** — 추가 core 도구 대신 선택된 host CLI를 사용하며, 두 host에서
   같은 절차를 따른다. Reviewer 하나가 자료에 적힌 것을 다루고, 추가 reviewer는
-  각자 자료에 적히지 않은 한쪽을 도출한다. Reviewer마다 독립적인 packet만 받고,
-  launcher의 실행기(`agent-launch --run-reviewer`)가 새 process로 시작한다. Codex
-  자리는 `codex exec`, Claude 자리는 `claude -p`이며, 실행기가 만든 빈 폴더에서 돌고
-  끝나면 그 폴더는 지워진다. Reviewer는 파일을 어디서나 읽고, 자기 폴더와 CLI의 임시
+  각자 자료에 적히지 않은 한쪽을 도출한다. Session은 reviewer마다 독립적인 packet 하나를
+  폴더에 쓰고, launcher의 리뷰 실행 명령(`agent-launch --review FOLDER`)을 그 폴더에 한 번
+  실행한다. 이 명령이 모든 reviewer를 함께, 각자 자기 packet만 받은 새 process로 시작하며,
+  그 process는 launcher의 실행기(`agent-launch --run-reviewer`)다. Codex 자리는
+  `codex exec`, Claude 자리는 `claude -p`이며, 각자 실행기가 만든 빈 폴더에서 돌고 끝나면
+  그 폴더는 지워진다. 사용자가 조합한 preset의 review 행은 reviewer 하나에 같은 실행기를
+  직접 쓴다. 명령은 보고서를 packet 옆에 쓰고, 어떤 설정을 썼는지, reviewer가
+  어디서 돌았는지, 각자 어떻게 끝났는지, 다음에 할 일을 출력한다. Reviewer는 파일을
+  어디서나 읽고, 자기 폴더와 CLI의 임시
   영역에만 쓰고, 공개 웹을 읽는다. 연결된 tool server와 앱은 없고, session hook을 실행하지
   않으며, 다른 agent를 띄우지 않는다. 쓰기 범위는 각 CLI의 sandbox가 지킨다. Codex는
   `workspace-write`이고, sandbox 밖 실행 요청은 승인 reviewer가 사람으로 지정되어 있고
   `codex exec`에는 물어볼 사람이 없어 거절된다. Claude Code는 shell sandbox이며, native
   Windows에는 sandbox가 없어 도구 목록만 적용된다.
-  모델과 effort는 launch binding을 따른다. 사용자 수준 지침과 로그인은 그대로 상속한다.
-  Reviewer가 실패하면, 절차는 session이 그 CLI가 밝힌 원인에 따라 움직이게 한다.
-  로그인 누락처럼 사용자가 풀 수 있는 원인은 사용자에게 요청하고, 풀리면 같은 reviewer를 다시
-  실행한다. 사용량 한도나 사용자가 할 수 없는 로그인처럼 남는 원인은 그 관점을 백업인 session
-  자신의 계열에서 같은 실행기로 실행한다(reviewer가 이미 그 계열이었다면 다루지 못한 관점으로
-  보고한다). 원인이 불분명한 실패는 한 번 더 실행한다. Launch 시점에 반대 계열 CLI가
-  설치되어 있지 않으면 contract가 그 사실을 밝히고 reviewer는 session 자신의 계열에서
-  시작한다. `deep-review`와 `session-distill` preset은 이 절차를 contract에 담고,
-  `deep-review` skill은 그 skill을 가진 다른 session에 요청 시 같은 절차를 주며 그 절차를
-  `agent-launch --print-deep-review`에서 읽는다. Session이 skill을 갖는 경우는 launcher가
+  계열·모델·effort는 그 session의 launch가 정한 설정을 따른다. 실행 명령은 그 설정을
+  session의 환경(`AGENT_LAUNCH_REVIEW`), session의 launch 기록, 또는 launch 없이 시작한
+  session이면 설치된 profile에서 읽는다. 사용자 수준 지침과 로그인은 그대로 상속한다.
+  Reviewer가 보고서 없이 끝나면, 실행 명령이 그 CLI가 밝힌 원인에 따라 다음 할 일을
+  출력한다. 로그인 누락처럼 사용자가 풀 수 있는 원인은 사용자에게 요청하고, 풀리면 같은
+  명령을 다시 실행한다. 사용량 한도나 사용자가 할 수 없는 로그인처럼 남는 원인은
+  `--backup NAME`을 붙여 다시 실행하고, 그 reviewer는 session 자신의 계열로 옮겨진다
+  (이미 그 계열이었다면 다루지 못한 관점으로 보고한다). 원인이 불분명한 실패는 한 번 더
+  실행한다. 다시 실행하면 보고서가 없는 reviewer만 시작한다. 반대 계열 CLI가 설치되어
+  있지 않으면 contract가 그 사실을 밝히고, 실행 명령은 reviewer를 session 자신의 계열에서
+  시작한다. `deep-review`와 `session-distill` preset은 이 절차를 contract에 담는다.
+  `agent-launch --review-choice TARGET`은 deep review를 받는 변경에 이 절차를 출력하고,
+  `deep-review` skill은 그 skill을 가진 session에서 요청 시 거기서 절차를 읽는다.
+  Session이 skill을 갖는 경우는 launcher가
   `builder-base` domain을 선택해 활성화했을 때이고, 그 session의 instructions가 요청 시
   절차 목록에 skill을 파일 경로와 함께 싣는다. 개인 reviewer는
   `review-methods.local.toml`에 등록한다.

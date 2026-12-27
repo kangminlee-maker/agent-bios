@@ -458,27 +458,24 @@ DEEP_REVIEW_LEAD = (
     "Deep review: where the instructions of this session name the review-request "
     "guide, choose the perspectives and write the packets as it describes;"
 )
-# The deep review procedure, one text for every surface that states it: the deep-review
-# setup's contract, the output of `--print-deep-review` that the deep-review skill reads,
-# and the two shipped method descriptors, which a gate holds equal to it. The slots are
-# the method slots of the same names; `{command}` is the whole start of one reviewer, the
-# runner with its host, model and effort.
+# The deep review procedure of a session, one text for every surface that states it: the
+# deep-review setup's contract, and what `--review-choice` prints for a change that gets
+# the deep review, which is what the deep-review skill reads. It says what the session
+# does itself. Which family the reviewers run on, their model and what a failed one leads
+# to are the entry's to settle and to say (`run_review_command`), so the text names none
+# of them. `{command}` is the entry as the session types it, up to the folder.
 DEEP_REVIEW_PROCEDURE = (
     "one reviewer covers what the material states, and each further reviewer derives one "
-    "side the material leaves unstated. Start each reviewer by running {command} as a "
-    "fresh process, with a self-contained packet of its own on stdin and its "
-    "report on stdout. Write every path in a packet as an absolute path: a reviewer starts "
-    "in an empty folder of its own. When a reviewer exits with an error or an empty report, "
-    "read the cause its CLI states and act on it. A cause the user can clear, such as a "
-    "missing sign-in, goes to the user as a request, and the same reviewer runs again once "
-    "it is cleared. A cause that stays, such as a usage limit or a sign-in the user is "
-    "unable to complete, sends that perspective to the backup, the family of this session, "
-    "where the reviewer ran on the other one — the same command with the host and "
-    "frontier model of this session in place of {host} and {model} — and otherwise to "
-    "the report as uncovered. A failure with an unclear cause is run once more unchanged. "
-    "Name in the report each perspective that ran on the family of this session and each "
-    "uncovered one, with its cause. Require every finding to carry one of {severities}. "
-    "Re-check both sides of every finding and report coverage and uncertainty"
+    "side the material leaves unstated. Write one self-contained packet per reviewer as "
+    "NAME.md, the name in lowercase letters, digits and hyphens, into a new folder that "
+    "holds nothing else. Write every path in a packet as an absolute path: a reviewer "
+    "starts in an empty folder of its own. Require in each packet that every finding "
+    "carry one of {severities}. Then run {command} followed by the path of that folder, "
+    "and wait for it to end: it starts every reviewer together, each a fresh process on a "
+    "frontier-tier model at {effort} effort, and one reviewer can take several minutes. "
+    "Its output says which settings it used, where the reviewers ran and how each one "
+    "ended, names the file that holds each report, and ends with the step that follows; "
+    "take that step"
 )
 
 # Each review setup decomposes into review routes. "native" is same-model
@@ -1563,6 +1560,26 @@ def reviewer_runner_command(host: str, model: str, effort: str) -> str:
     return shell_words([*parts, RUN_REVIEWER_FLAG, host, model, effort])
 
 
+def review_entry_command() -> str:
+    """What a session types to run the review entry, up to the folder: this launcher, named
+    as `reviewer_runner_command` names it, so the entry a session calls is the code that
+    described it, reading the profile that process read."""
+    parts = [sys.executable, str(pathlib.Path(__file__).resolve())]
+    if PINNED_CONFIG is not None:
+        parts += ["--config", str(PINNED_CONFIG)]
+    return shell_words([*parts, REVIEW_FLAG])
+
+
+def deep_review_text() -> str:
+    """The deep review procedure as a session reads it: the opening and the procedure,
+    with the entry of this launcher. It is one text for every session, because the entry
+    settles where the reviewers run."""
+    return f"{DEEP_REVIEW_LEAD} " + DEEP_REVIEW_PROCEDURE.format(
+        command=review_entry_command(), effort=DEEP_REVIEW_EFFORT,
+        severities=", ".join(SEVERITY_LADDER),
+    ) + "."
+
+
 def reviewer_argv(host: str, executable: str, model: str, effort: str, folder: str) -> list[str]:
     """The whole command line of one reviewer on `host`, working in `folder`.
 
@@ -2199,41 +2216,9 @@ def run_review_command(
     return 0 if complete else 1
 
 
-PRINT_DEEP_REVIEW_FLAG = "--print-deep-review"
-
-
-def print_deep_review_command(host: str, config_path: pathlib.Path) -> int:
-    """Print the deep review procedure for a session on `host`, with the reviewer command
-    this installation resolves. It is what the deep-review skill reads. It reads the
-    profile's tiers for the host and asks for the other family, so it equals what a
-    launch carries after the sentence that says when where the launch does the same, as
-    the shipped deep presets do; a launch that asks for the same family, or binds other
-    tiers, carries its own procedure."""
-    if host not in LAUNCH_HOSTS:
-        raise LaunchError(
-            f"no session runs on host {host!r}; known hosts: {', '.join(LAUNCH_HOSTS)}"
-        )
-    plan = profile_review_plan(host, load_config(config_path))
-    if deep_review_command(plan) is None:
-        raise LaunchError(
-            f"this profile starts no deep reviewer for a session on {host}: neither host's "
-            f"CLI resolves ({', '.join(LAUNCH_HOSTS)})"
-        )
-    procedure = deep_review_procedure(plan)
-    cause = deep_review_cause(plan)
-    if cause:
-        procedure = (
-            f"{cause[0].upper()}{cause[1:]}, so the reviewers run on the family of this "
-            f"session. {procedure}"
-        )
-    print(procedure)
-    return 0
-
-
 REVIEW_CHOICE_FLAG = "--review-choice"
 REVIEW_ANSWERS_FLAG = "--yes-to"
-REVIEW_DEEP_STEPS = "Run the deep review."
-REVIEW_BUILTIN_STEPS = "Run the built-in review of this CLI on the target."
+REVIEW_BUILTIN_STEPS = "Run the built-in code review of this CLI on the target."
 REVIEW_QUESTIONS = (
     "Answer each with yes or no, and keep the fact each answer rests on for your report.\n"
     "L1: reverting this change leaves someone affected in the changed state (a published "
@@ -5968,8 +5953,8 @@ def deep_review_command(plan: dict[str, Any]) -> str | None:
 
 def deep_reviewer_model(host: str, tiers: dict[str, Any]) -> str:
     """The frontier model a deep reviewer on `host` runs on. A model that does not accept
-    DEEP_REVIEW_EFFORT is refused here, for the seat and for the backup alike, before a
-    procedure names a start its CLI rejects."""
+    DEEP_REVIEW_EFFORT is refused here, for the seat and for the backup alike, before the
+    entry starts a CLI that rejects it."""
     model = tiers.get("frontier", {}).get("model", "<frontier-tier model>")
     if "frontier" in tiers and (
         not model_requires_effort(host, model)
@@ -5983,46 +5968,32 @@ def deep_reviewer_model(host: str, tiers: dict[str, Any]) -> str:
     return model
 
 
-def deep_reviewer_clause(plan: dict[str, Any]) -> str:
-    """DEEP_REVIEW_PROCEDURE for the route's seat: this launcher's runner for that host,
-    the seat's frontier model and DEEP_REVIEW_EFFORT. One shape on either host, in either
-    family and with delegation on or off, so the reviewers are the same wherever they
-    run. Where the seat is the other family, the session's own host and frontier model
-    follow, because they are what the backup command is built from."""
-    seat = deep_review_seat(plan)
-    model = deep_reviewer_model(
-        seat, plan["tiers"] if seat == plan["host"] else plan["review_tiers"]
-    )
-    clause = DEEP_REVIEW_PROCEDURE.format(
-        command=reviewer_runner_command(seat, model, DEEP_REVIEW_EFFORT), model=model,
-        effort=DEEP_REVIEW_EFFORT, host=seat, severities=", ".join(SEVERITY_LADDER),
-    ) + "."
-    if seat != plan["host"]:
-        own = deep_reviewer_model(plan["host"], plan["tiers"])
-        clause += f" This session runs on {plan['host']}; its frontier model is {own}."
-    return clause
-
-
 def deep_review_procedure(plan: dict[str, Any]) -> str:
-    """The deep review procedure as a session reads it: the opening and the procedure for
-    the seat. It is what `--print-deep-review` prints, for a session that runs it because
-    the user asked."""
-    return f"{DEEP_REVIEW_LEAD} {deep_reviewer_clause(plan)}"
+    """`deep_review_text()` for a launch, once the frontier model of every seat its
+    reviewers can start on takes DEEP_REVIEW_EFFORT: the route's seat and, where that is
+    the other family, the session's own host, which the backup runs on. A model that
+    refuses the effort stops the launch here, before a session is told to run the entry."""
+    seat = deep_review_seat(plan)
+    deep_reviewer_model(seat, plan["tiers"] if seat == plan["host"] else plan["review_tiers"])
+    if seat != plan["host"]:
+        deep_reviewer_model(plan["host"], plan["tiers"])
+    return deep_review_text()
 
 
 def deep_review_route(plan: dict[str, Any]) -> str:
     """The deep setup's review section of a contract: when the session runs the route,
     then the procedure. A session launched under the setup is told when; a session that
-    reads the printed procedure is not, so its own setup keeps deciding its review gates."""
+    reads the procedure from `--review-choice` is not, so its own setup keeps deciding its
+    review gates."""
     return f"{REVIEW_SETUPS['deep-review']['contract']} {deep_review_procedure(plan)}"
 
 
 def deep_review_cause(plan: dict[str, Any]) -> str | None:
     """Why the deep reviewers run on the session's own family where the other one was
-    asked for, or None where they run as asked. The setup menu, the printed procedure and
-    the contract's family line for a missing CLI read it. The family line for a host that
-    is not configured and the launch summary word the same two causes themselves; a gate
-    reads all four surfaces for both."""
+    asked for, or None where they run as asked. The setup menu, the Reviewers line of the
+    entry and the contract's family line for a missing CLI read it. The family line for a
+    host that is not configured and the launch summary word the same two causes
+    themselves; gates read all four surfaces for both."""
     review_host = plan["review_host"]
     family = plan.get("review_family", "cross")
     if plan.get("review_family_requested", family) == "same":
@@ -12332,11 +12303,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
              "family; repeatable",
     )
     parser.add_argument(
-        PRINT_DEEP_REVIEW_FLAG, metavar="SESSION_HOST",
-        help="print the deep review procedure for a session on SESSION_HOST, with the "
-             "reviewer command this installation resolves",
-    )
-    parser.add_argument(
         REVIEW_CHOICE_FLAG, nargs="+", metavar="TARGET",
         help="say which review a change gets; TARGET is uncommitted, base REF, commit SHA "
              f"or files PATH...; {REVIEW_ANSWERS_FLAG} NAMES then gives the session's "
@@ -12370,7 +12336,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         args.verify_receipts or args.emit_receipt or args.fold_receipts
         or args.check_adapter or args.compile_criterion or args.check_findings
         or args.check_schema_flag or args.run_reviewer or args.instructions
-        or args.print_deep_review or args.review or args.review_choice
+        or args.review or args.review_choice
     )
     if args.host is None and not hostless:
         parser.error("the following arguments are required: host")
@@ -12646,12 +12612,10 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         return run_review_command(
             args.review, args.backup, args.host, args.config.expanduser()
         )
-    if args.print_deep_review:
-        return print_deep_review_command(args.print_deep_review, args.config.expanduser())
     if args.review_choice:
         return review_choice_command(
             args.review_choice, args.yes_to, args.asked,
-            REVIEW_DEEP_STEPS, REVIEW_BUILTIN_STEPS,
+            deep_review_text(), REVIEW_BUILTIN_STEPS,
         )
     if args.check_adapter:
         if len(args.check_adapter) < 2:

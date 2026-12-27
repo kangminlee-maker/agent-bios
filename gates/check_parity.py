@@ -6526,10 +6526,10 @@ def launcher_delegation_clause(fx):
                     f"agent-launch {subject} does not say no child fallback is "
                     f"available: {text[:200]!r}"
                 )
-        elif "sends that perspective to the backup, the family of this session" not in text:
+        elif f"{launcher_module.REVIEW_FLAG} followed by the path of that folder" not in text:
             mark_fail(
-                f"agent-launch {subject}: the deep route does not state its own backup: "
-                f"{text[:200]!r}"
+                f"agent-launch {subject}: the deep route does not name the entry that runs "
+                f"its reviewers: {text[:200]!r}"
             )
     if not (seen_on and seen_off):
         mark_fail(
@@ -15162,13 +15162,15 @@ def cross_family(fx):
         sys.executable, str(launcher), "--config", str(cross_profile),
         "--preset", "gate-cross-deep", "--yes", "--dry-run", "claude",
     ], env=cross_env)
-    # The procedure sentence is the same on either main; what follows it is the runner on
-    # the seat the reviewers run on — codex from a claude main, claude from a codex main.
+    # The procedure is one text on either main: it names the entry, and the entry settles
+    # which family the reviewers run on, so the contract names no reviewer start. The
+    # runner and its tail are what a composable row carries, read further down.
     runner_flag = fx.launcher_module.RUN_REVIEWER_FLAG
     runner_tail = (
         "as a fresh process, with a self-contained packet of its own on stdin and its "
         "report on stdout"
     )
+    entry_step = f"{fx.launcher_module.REVIEW_FLAG} followed by the path of that folder"
     packet_paths = "Write every path in a packet as an absolute path"
     deep_sentence = (
         "each further reviewer derives one side the material leaves unstated"
@@ -15176,14 +15178,8 @@ def cross_family(fx):
     expect_text(
         claude_deep,
         "agent-launch Claude cross-family deep review projection",
-        (
-            "Review family=cross",
-            deep_sentence,
-            "Start each reviewer by running ",
-            f"{runner_flag} codex {expected_launch_tiers['frontier'][0]} xhigh {runner_tail}",
-            packet_paths,
-        ),
-        (f"{runner_flag} claude", "exec -s read-only", "--disallowed-tools"),
+        ("Review family=cross", deep_sentence, packet_paths, entry_step),
+        (runner_flag, "exec -s read-only", "--disallowed-tools"),
     )
     codex_deep = invoke([
         sys.executable, str(launcher), "--config", str(cross_profile),
@@ -15192,14 +15188,8 @@ def cross_family(fx):
     expect_text(
         codex_deep,
         "agent-launch Codex cross-family deep review projection",
-        (
-            "Review family=cross",
-            deep_sentence,
-            "Start each reviewer by running ",
-            f"{runner_flag} claude {expected_claude_tiers['frontier'][0]} xhigh {runner_tail}",
-            packet_paths,
-        ),
-        (f"{runner_flag} codex", "exec -s read-only", "--disallowed-tools"),
+        ("Review family=cross", deep_sentence, packet_paths, entry_step),
+        (runner_flag, "exec -s read-only", "--disallowed-tools"),
     )
 
     # Module-level: the composable deep-review preset pins the deep reviewers' rendered
@@ -15438,19 +15428,16 @@ def cross_family(fx):
     except Exception as exc:  # noqa: BLE001 — a refusal here is the finding
         mark_fail(f"agent-launch refused the shipped deep-review preset on one host: {exc!r}")
     else:
-        for needle in (
-            "Review family=same (configured cross;",
-            f"{runner_flag} codex {expected_launch_tiers['frontier'][0]} xhigh {runner_tail}",
-        ):
+        for needle in ("Review family=same (configured cross;", entry_step):
             if needle not in shipped_single:
                 mark_fail(
                     f"agent-launch shipped deep-review on a single-host profile does not "
                     f"carry {needle!r}"
                 )
-        if f"{runner_flag} claude" in shipped_single:
+        if runner_flag in shipped_single:
             mark_fail(
                 "agent-launch shipped deep-review on a single-host profile names a reviewer "
-                "on the host that is not configured"
+                "start of its own; the entry settles where the reviewers run"
             )
 
     # An all-disabled option list raises a clean LaunchError, not a hang.
@@ -15467,18 +15454,15 @@ def cross_family(fx):
 def same_family(fx):
     backend, env, profile_text, tmp = fx.backend, fx.env, fx.profile_text, fx.tmp
     # review_family=same lands review on the LAUNCH host, and the deep route follows it
-    # (round 18, #4). Both hosts read the SAME procedure sentence and the SAME start; what
-    # differs is the host the runner is told to start a reviewer on, which is the launch
-    # host: codex on a Codex main, claude on a Claude main, with no other host beside it.
+    # (round 18, #4). Both hosts read the SAME procedure and the SAME entry. The family
+    # travels with the launch, in the settings it hands its session, and the entry starts
+    # the reviewers on it: `review_entry` reads what a launch hands on and where the
+    # reviewers then start.
     deep_sentence = (
         "each further reviewer derives one side the material leaves unstated"
     )
-    start_clause = "Start each reviewer by running "
+    entry_step = f"{fx.launcher_module.REVIEW_FLAG} followed by the path of that folder"
     runner_flag = fx.launcher_module.RUN_REVIEWER_FLAG
-    runner_tail = (
-        "as a fresh process, with a self-contained packet of its own on stdin and its "
-        "report on stdout"
-    )
     same_family_profile = tmp / "same-family.toml"
     same_family_profile.write_text(
         profile_text + legacy_preset_toml("gate-degrade", "deep-review", family="same")
@@ -15489,14 +15473,9 @@ def same_family(fx):
     ], env=env)
     expect_text(
         same_family_codex,
-        "agent-launch review_family=same on a codex main names the codex deep route",
-        (
-            "Review family=same",
-            deep_sentence,
-            start_clause,
-            f"{runner_flag} codex {expected_launch_tiers['frontier'][0]} xhigh {runner_tail}",
-        ),
-        ("cross-family review", f"{runner_flag} claude"),
+        "agent-launch review_family=same on a codex main names the deep route",
+        ("Review family=same", deep_sentence, entry_step),
+        ("cross-family review", runner_flag),
     )
     same_family_claude = invoke([
         sys.executable, str(launcher), "--config", str(same_family_profile),
@@ -15504,39 +15483,26 @@ def same_family(fx):
     ], env=env)
     expect_text(
         same_family_claude,
-        "agent-launch review_family=same on a claude main names the claude deep route",
-        (
-            "Review family=same",
-            deep_sentence,
-            start_clause,
-            f"{runner_flag} claude {expected_claude_tiers['frontier'][0]} xhigh {runner_tail}",
-        ),
-        ("cross-family review", f"{runner_flag} codex"),
+        "agent-launch review_family=same on a claude main names the deep route",
+        ("Review family=same", deep_sentence, entry_step),
+        ("cross-family review", runner_flag),
     )
-    # Delegation changes nothing about how a reviewer starts or what a failed one leads to:
-    # the same runner line and the same failure handling with delegation off, on both
-    # launch hosts.
+    # Delegation changes nothing about how the reviewers start: the same procedure and
+    # the same entry with delegation off, on both launch hosts.
     no_delegation_profile = tmp / "same-family-no-delegation.toml"
     no_delegation_profile.write_text(
         profile_text
         + legacy_preset_toml("gate-degrade-off", "deep-review", family="same", delegation=False)
     )
-    for off_host, off_model in (
-        ("codex", expected_launch_tiers["frontier"][0]),
-        ("claude", expected_claude_tiers["frontier"][0]),
-    ):
+    for off_host in ("codex", "claude"):
         expect_text(
             invoke([
                 sys.executable, str(launcher), "--config", str(no_delegation_profile),
                 "--preset", "gate-degrade-off", "--yes", "--dry-run", off_host,
             ], env=env),
             f"agent-launch review_family=same on a {off_host} main without delegation",
-            (
-                deep_sentence,
-                f"{runner_flag} {off_host} {off_model} xhigh {runner_tail}",
-                "A failure with an unclear cause is run once more unchanged",
-            ),
-            ("fall back to native same-model subagent review",),
+            (deep_sentence, entry_step),
+            ("fall back to native same-model subagent review", runner_flag),
         )
 
     frontier_profile = tmp / "frontier.toml"
@@ -15575,11 +15541,11 @@ def same_family(fx):
     expect_text(
         unavailable_claude,
         "agent-launch claude same-family deep route with codex absent",
-        (deep_sentence, start_clause, f"{runner_flag} claude"),
-        ("deep unavailable", f"{runner_flag} codex", "--mcp-config"),
+        (deep_sentence, entry_step),
+        ("deep unavailable", runner_flag, "--mcp-config"),
     )
     # A same-family deep route is available wherever the session itself starts: its
-    # reviewers are the CLI being launched, which is what the runner starts. The capability
+    # reviewers are the CLI being launched, which is what the entry starts. The capability
     # table does not decide it, so a profile whose reviewer capability names a missing
     # program, as a profile written for an earlier launcher can, still starts its reviewers
     # and reports nothing unavailable. The block's own `command` line is rewritten, so the
@@ -15605,46 +15571,63 @@ def same_family(fx):
         expect_text(
             moved,
             f"agent-launch {own_host} same-family deep route with its capability moved",
-            (deep_sentence, start_clause, f"{runner_flag} {own_host}"),
-            ("deep unavailable",),
+            (deep_sentence, entry_step),
+            ("deep unavailable", runner_flag),
         )
 
 @launcher_check
 def deep_review_surface(fx):
-    """The deep review procedure has one home and three readers, held equal here: the
-    contract of a launch that names the deep route, the text `--print-deep-review` prints
-    for the deep-review skill, and the two shipped reviewer descriptors a composable preset
-    binds. A reader that drifts tells its session a different procedure than the others."""
+    """The deep review procedure has one home and two readers, held equal here: the
+    contract of a launch that names the deep route, and what `--review-choice` prints for
+    a change that gets the deep review, which is what the deep-review skill reads. A
+    reader that drifts tells its session a different procedure than the other. The two
+    shipped reviewer descriptors a composable preset binds state a start of their own,
+    through the runner, and are held equal to each other."""
     launcher_module = fx.launcher_module
     if launcher_module is None:
         return
     env, fake_profile, profile_text, tmp = fx.env, fx.fake_profile, fx.profile_text, fx.tmp
-    flag = launcher_module.PRINT_DEEP_REVIEW_FLAG
+    flag = launcher_module.REVIEW_CHOICE_FLAG
+    review_flag = launcher_module.REVIEW_FLAG
     runner_flag = launcher_module.RUN_REVIEWER_FLAG
     effort = launcher_module.DEEP_REVIEW_EFFORT
 
-    # The descriptors carry the procedure itself, slots unfilled.
+    # The two descriptors a composable preset binds tell a session one and the same thing.
     methods = tomllib.loads(launch_profile_path.read_text()).get("review_methods", {})
-    for method_id in sorted(launcher_module.LEGACY_DEEP_CAPABILITY.values()):
-        if methods.get(method_id, {}).get("instructions") != launcher_module.DEEP_REVIEW_PROCEDURE:
-            mark_fail(
-                f"agent-launch's shipped {method_id!r} reviewer does not carry the launcher's "
-                f"deep review procedure word for word"
-            )
+    described = {
+        methods.get(method_id, {}).get("instructions")
+        for method_id in launcher_module.LEGACY_DEEP_CAPABILITY.values()
+    }
+    if len(described) != 1 or not all(described):
+        mark_fail(
+            "agent-launch's two shipped reviewer descriptors do not carry one and the same "
+            "instructions"
+        )
 
-    # The printed text is the review section of a deep-review launch on the same host, and
-    # both name the other host's frontier model at the one deep effort. The launcher is
-    # pointed at a profile other than the installed one, so every runner command names it.
+    # The printed text is the procedure of a deep-review launch, on either host: it names
+    # the entry, and the entry settles the family and the models. The launcher is pointed
+    # at a profile other than the installed one, so every entry command names it.
     config = launcher_module.load_config(fake_profile)
     frontier = {
         host: config["hosts"][host]["tiers"]["frontier"]["model"] for host in ("claude", "codex")
     }
     others = (("claude", "codex"), ("codex", "claude"))
-    unclear = "A failure with an unclear cause is run once more unchanged."
-    closing = "Re-check both sides of every finding and report coverage and uncertainty."
+    asked = ["files", str(fake_profile), "--asked", "deep"]
+    decision = "Review: deep — the user asked\n\n"
 
-    def printed_for(profile, host):
-        return invoke([sys.executable, str(launcher), "--config", str(profile), flag, host], env=env)
+    def printed_for(profile, run_env=None):
+        """`--review-choice` for a review the user asked for, on a file that stands for
+        the material. `profile` None leaves the profile unnamed."""
+        named = [] if profile is None else ["--config", str(profile)]
+        return invoke(
+            [sys.executable, str(launcher), *named, flag, *asked],
+            env=env if run_env is None else run_env,
+        )
+
+    def steps_of(run):
+        """What the output says to do: everything after the line that states the decision."""
+        _, found, steps = run.stdout.partition(decision)
+        return steps.strip() if found else ""
 
     def launched_on(profile, host, preset="deep-review"):
         """The review line of the launch summary and the whole dry-run output."""
@@ -15703,44 +15686,37 @@ def deep_review_surface(fx):
                     f"{occasion!r} in its contract sentence: {sentence[:200]!r}"
                 )
 
-    def procedure_on(profile, seat):
-        """The deep procedure a session reads when its reviewers start on `seat` from
-        `profile`: the opening and the whole procedure, every slot written out here. Compared
-        whole, because a sentence changed for one launch condition passed a check that
-        read how each sentence opens."""
-        start = shlex.join([
+    def procedure_on(profile):
+        """The deep procedure a session reads from a launcher that read `profile`: the
+        opening and the whole procedure, every slot written out here. Compared whole,
+        because a sentence changed for one launch condition passed a check that read how
+        each sentence opens. `review_choice` holds the same text written out in full."""
+        entry = shlex.join([
             sys.executable, str(launcher.resolve()), "--config", os.path.abspath(profile),
-            runner_flag, seat, frontier[seat], effort,
+            review_flag,
         ])
         return launcher_module.DEEP_REVIEW_LEAD + " " + (
             launcher_module.DEEP_REVIEW_PROCEDURE.format(
-                command=start, model=frontier[seat], effort=effort, host=seat,
+                command=entry, effort=effort,
                 severities=", ".join(launcher_module.SEVERITY_LADDER),
             )
         ) + "."
 
+    printed = printed_for(fake_profile)
+    text = steps_of(printed)
+    label = f"agent-launch {flag} for a review the user asked for"
+    if printed.returncode != 0 or text != procedure_on(fake_profile):
+        mark_fail(
+            f"{label} does not end with the deep procedure for the profile it was given, and "
+            f"nothing after it: exit {printed.returncode}, {text[:200]!r}, "
+            f"{printed.stderr.strip()[-200:]!r}"
+        )
+    if runner_flag in text or any(model in text for model in frontier.values()):
+        mark_fail(
+            f"{label} names a reviewer start or a model of its own; the entry settles "
+            f"both: {text[:200]!r}"
+        )
     for host, seat in others:
-        printed = printed_for(fake_profile, host)
-        label = f"agent-launch {flag} {host}"
-        if printed.returncode != 0:
-            mark_fail(f"{label} returned {printed.returncode}: {printed.stderr.strip()[:300]}")
-            continue
-        text = printed.stdout.strip()
-        start_words = shlex.join(
-            ["--config", os.path.abspath(fake_profile), runner_flag, seat, frontier[seat], effort]
-        ) + " as a fresh process"
-        if start_words not in text:
-            mark_fail(f"{label} does not start the reviewers as {start_words!r}: {text[:300]!r}")
-        if not text.endswith(f"This session runs on {host}; its frontier model is {frontier[host]}."):
-            mark_fail(f"{label} does not end with the host and frontier model it prints for")
-        if text != (
-            f"{procedure_on(fake_profile, seat)} This session runs on {host}; its frontier "
-            f"model is {frontier[host]}."
-        ):
-            mark_fail(
-                f"{label} prints another text than the procedure for the {seat} seat followed "
-                f"by the host and frontier model of the session: {text[:200]!r}"
-            )
         launcher_module.PINNED_CONFIG = pathlib.Path(os.path.abspath(fake_profile))
         try:
             for preset in ("deep-review", "session-distill"):
@@ -15773,94 +15749,55 @@ def deep_review_surface(fx):
                 f"{run.returncode}, {line!r}"
             )
 
-    # The runner command names the profile the process read, in the spelling it was named
-    # by. Two subjects, each a way the reviewer could otherwise read another profile than
-    # the session: an environment that names a second profile while `--config` names the
-    # first, and a link whose target has other local files beside it.
+    # The entry command names the profile the process read, in the spelling it was named
+    # by. Each subject is a way the entry could otherwise read another profile than the
+    # session: an environment that names a second profile while `--config` names the
+    # first, the environment alone, the installed profile, no profile named (which is how
+    # the deep-review skill runs the command) and a link. `reviewer_runner` types such
+    # commands into a shell and sees which CLI they start.
     elsewhere = tmp / "elsewhere"
     elsewhere.mkdir()
     other_profile = elsewhere / "profiles.toml"
     other_profile.write_text(fake_profile.read_text())
-    for host, _seat in others:
-        named = invoke(
-            [sys.executable, str(launcher), "--config", str(fake_profile), flag, host],
-            env={**env, "AGENT_LAUNCH_CONFIG": str(other_profile)},
-        )
-        if named.returncode != 0 or shlex.join(["--config", os.path.abspath(fake_profile)]) not in named.stdout:
-            mark_fail(
-                f"agent-launch {flag} {host}: with AGENT_LAUNCH_CONFIG naming another profile, "
-                f"the runner command does not name the profile --config named: "
-                f"{named.returncode}, {named.stdout.strip()[:260]!r}"
-            )
-        ambient = invoke(
-            [sys.executable, str(launcher), flag, host],
-            env={**env, "AGENT_LAUNCH_CONFIG": str(other_profile)},
-        )
-        if ambient.returncode != 0 or shlex.join(["--config", os.path.abspath(other_profile)]) not in ambient.stdout:
-            mark_fail(
-                f"agent-launch {flag} {host}: the runner command does not name the profile "
-                f"AGENT_LAUNCH_CONFIG named: {ambient.returncode}, {ambient.stdout.strip()[:260]!r}"
-            )
-    # The installed profile is named like any other: `--config` naming it has to win over
-    # an environment that names a second profile when the reviewer starts, too.
     pin_home = tmp / "pin-home"
     installed = pin_home / ".config" / "agent-launch" / "profiles.toml"
     installed.parent.mkdir(parents=True)
     installed.write_text(fake_profile.read_text())
-    for host, _seat in others:
-        named = invoke(
-            [sys.executable, str(launcher), "--config", str(installed), flag, host],
-            env={**env, "HOME": str(pin_home), "AGENT_LAUNCH_CONFIG": str(other_profile)},
-        )
-        if named.returncode != 0 or shlex.join(["--config", os.path.abspath(installed)]) not in named.stdout:
-            mark_fail(
-                f"agent-launch {flag} {host}: with --config naming the installed profile and "
-                f"AGENT_LAUNCH_CONFIG naming another, the runner command does not name the "
-                f"installed one: {named.returncode}, {named.stdout.strip()[:260]!r}"
-            )
-    # The skill runs the option with no profile named, so it is run that way here: the
-    # installed profile is read and the procedure for it comes back whole, without the
-    # sentence that says when a launch runs it. A print that differed only for the
-    # installed profile passed while every subject named its profile.
-    skill_env = {key: value for key, value in env.items() if key != "AGENT_LAUNCH_CONFIG"}
-    skill_env["HOME"] = str(pin_home)
-    for host, seat in others:
-        bare = invoke([sys.executable, str(launcher), flag, host], env=skill_env)
-        expected = (
-            f"{procedure_on(installed, seat)} This session runs on {host}; its frontier "
-            f"model is {frontier[host]}."
-        )
-        if bare.returncode != 0 or bare.stdout.strip() != expected:
-            mark_fail(
-                f"agent-launch {flag} {host} with no profile named, as the deep-review skill "
-                f"runs it, does not print the procedure for the installed profile and "
-                f"nothing else: exit {bare.returncode}, {bare.stdout.strip()[:240]!r}, "
-                f"{bare.stderr.strip()[-160:]!r}"
-            )
-    (elsewhere / "presets.local.toml").write_text("[not-a-preset]\nvalue = 1\n")
     link = tmp / "linked-profile.toml"
     link.symlink_to(other_profile)
-    through_link = invoke([sys.executable, str(launcher), "--config", str(link), flag, "claude"], env=env)
-    at_target = invoke([sys.executable, str(launcher), "--config", str(other_profile), flag, "claude"], env=env)
-    if at_target.returncode == 0:
-        mark_fail(
-            "agent-launch link control: a malformed presets.local.toml beside the target "
-            "profile did not refuse the profile read at the target, so the link subject proves nothing"
-        )
-    if through_link.returncode != 0 or shlex.join(["--config", os.path.abspath(link)]) not in through_link.stdout:
-        mark_fail(
-            f"agent-launch {flag} through a linked profile: the runner command does not name "
-            f"the link, so the reviewer reads other local files than the session: "
-            f"{through_link.returncode}, {through_link.stdout.strip()[:260]!r}"
-        )
-
-    # The skill reads the procedure through the same option, each host with its own word.
-    skill = " ".join(pathlib.Path("claude/skills/deep-review/SKILL.md").read_text().split())
-    for host, session in (("claude", "a Claude Code session"), ("codex", "a Codex session")):
-        if f"`agent-launch {flag} {host}` in {session}" not in skill:
+    other_env = {**env, "AGENT_LAUNCH_CONFIG": str(other_profile)}
+    skill_env = {key: value for key, value in env.items() if key != "AGENT_LAUNCH_CONFIG"}
+    skill_env["HOME"] = str(pin_home)
+    for state, named, run_env, read in (
+        ("--config and an environment naming another profile",
+         fake_profile, other_env, fake_profile),
+        ("an environment naming the profile", None, other_env, other_profile),
+        ("--config naming the installed profile and an environment naming another",
+         installed, {**other_env, "HOME": str(pin_home)}, installed),
+        ("no profile named, as the deep-review skill runs it", None, skill_env, installed),
+        ("a linked profile", link, env, link),
+    ):
+        got = printed_for(named, run_env)
+        if got.returncode != 0 or steps_of(got) != procedure_on(read):
             mark_fail(
-                f"the deep-review skill does not read the procedure with {flag} {host} in "
-                f"{session}"
+                f"agent-launch {flag} with {state} does not print the procedure whose entry "
+                f"names {read}: exit {got.returncode}, {steps_of(got)[:260]!r}, "
+                f"{got.stderr.strip()[-160:]!r}"
+            )
+
+    # The skill reads the procedure through that command, one way on every host and in
+    # every session, with the material the user named as the target.
+    skill = " ".join(pathlib.Path("claude/skills/deep-review/SKILL.md").read_text().split())
+    if f"`agent-launch {flag} TARGET --asked deep`" not in skill:
+        mark_fail(
+            f"the deep-review skill does not read the procedure with "
+            f"`agent-launch {flag} TARGET --asked deep`"
+        )
+    for form in ("`uncommitted`", "`base REF`", "`commit SHA`", "`files PATH...`"):
+        if form not in skill or form not in launcher_module.REVIEW_TARGET_FORMS:
+            mark_fail(
+                f"the deep-review skill and the launcher do not both name the target form "
+                f"{form}"
             )
     if "guides/" in skill:
         mark_fail(
@@ -15875,39 +15812,7 @@ def deep_review_surface(fx):
             "the session's instructions naming it; a selection that carries the skill "
             "without the guide would be sent to a file it cannot find"
         )
-    # A session launched under the deep setup holds its procedure already, for the family
-    # and the models its launch chose. The option prints the procedure for the profile's
-    # tiers on the other family, so the skill sends such a session to its own text, and it
-    # knows that session by the words the procedure opens with.
-    opening = launcher_module.DEEP_REVIEW_LEAD.split(":")[0] + ":"
-    if (
-        f"hold a passage that opens with `{opening}`" not in skill
-        or "In any other session, run `agent-launch" not in skill
-    ):
-        mark_fail(
-            "the deep-review skill does not send a session whose instructions already hold "
-            "a deep review procedure to that procedure before the printed one"
-        )
-    # Those words are the sign only while every contract of the deep setup holds them and
-    # no other contract does. A composable preset starts reviewers through the same runner
-    # at the tier and effort it binds, so the runner is in contracts the skill's promise
-    # of frontier reviewers at the deep effort does not cover. The contracts are the
-    # stored ones, which the review-matrix capture holds equal to a fresh rendering.
-    contracts = [
-        cell["projection"]["contract"]
-        for cell in json.loads(pathlib.Path("gates/goldens/review-matrix.json").read_text()).values()
-        if cell["projection"].get("contract")
-    ]
-    deep_label = "Review setup=deep-review:"
-    astray = [text[:60] for text in contracts if (opening in text) != (deep_label in text)]
-    bound = [text for text in contracts if runner_flag in text and deep_label not in text]
-    if astray or not bound or not any(deep_label in text for text in contracts):
-        mark_fail(
-            f"the words the deep-review skill knows a deep review session by ({opening!r}) "
-            f"do not mark the contracts of the deep setup and only those: {len(astray)} "
-            f"contracts differ ({astray[:2]}), {len(bound)} other contracts start a reviewer"
-        )
-    # Where the reviewers run differs by session, so it is the procedure's to say.
+    # Where the reviewers run differs by session, so it is the entry's to say.
     if "other model family" in skill:
         mark_fail(
             "the deep-review skill says which model family the reviewers run on; a launch "
@@ -15915,8 +15820,8 @@ def deep_review_surface(fx):
         )
 
     # Where the reviewers cannot run on the other family they start on the session's own,
-    # and every surface says so with the cause: the printed procedure, the contract's
-    # family line and the launch summary. Both launch hosts, because a disclosure that
+    # and every surface of a launch says so with the cause: the contract's family line,
+    # the launch summary and the setup menu. Both launch hosts, because a disclosure that
     # held for one passed while the other announced a cross-family review that never ran.
     needle = f"command = {json.dumps(str(fx.backend))}"
 
@@ -15939,12 +15844,11 @@ def deep_review_surface(fx):
         path.write_text(text)
         return path
 
-    # Each cause on each host, read from all four surfaces: the printed procedure, the
-    # launch summary, the contract's family line and the setup menu. The launched text is
-    # read for the reviewer start and the failure handling as well, on both deep presets,
-    # because a fallback that printed the right cause over another start passed.
-    signin = "A cause the user can clear, such as a missing sign-in, goes to the user as a request"
-    stays = "A cause that stays, such as a usage limit or a sign-in the user is unable to complete"
+    # Each cause on each host, read from the three surfaces of a launch: the launch
+    # summary, the contract's family line and the setup menu. The fourth surface is the
+    # Reviewers line of the entry, which `review_entry` reads for both causes with a CLI
+    # standing in for each host. The launched text is read for the whole procedure as
+    # well, on both deep presets.
 
     def menu_of(profile, host, preset="deep-review"):
         plan = launcher_module.build_plan(launcher_module.load_config(profile), host, preset)
@@ -15975,7 +15879,6 @@ def deep_review_surface(fx):
         return entry, None, floor
 
     for host, seat in others:
-        own_start = f"{runner_flag} {host} {frontier[host]} {effort} as a fresh process"
         subjects = (
             (
                 f"the {seat} CLI missing",
@@ -15991,26 +15894,7 @@ def deep_review_surface(fx):
             ),
         )
         for state, profile, cause, summary in subjects:
-            whole = procedure_on(profile, host)
-            printed = printed_for(profile, host)
-            expect_text(
-                printed,
-                f"agent-launch {flag} {host} with {state}",
-                (
-                    f"{cause[0].upper()}{cause[1:]}, so the reviewers run on the family of "
-                    f"this session. Deep review:",
-                    own_start, signin, stays, unclear, closing,
-                ),
-                (f"{runner_flag} {seat}",),
-            )
-            if printed.returncode == 0 and printed.stdout.strip() != (
-                f"{cause[0].upper()}{cause[1:]}, so the reviewers run on the family of this "
-                f"session. {whole}"
-            ):
-                mark_fail(
-                    f"agent-launch {flag} {host} with {state} prints another procedure than "
-                    f"the cause sentence followed by the whole deep route for this host"
-                )
+            whole = procedure_on(profile)
             family_line = (
                 f"Review family=same (configured cross; {cause}, so review runs same-family). "
                 f"Review setup=deep-review: "
@@ -16028,7 +15912,7 @@ def deep_review_surface(fx):
                             f"{family_line}{when} {whole}" not in given,
                         ),
                         ("a cross family line", "Review family=cross" in given),
-                        ("other-family start", f"{runner_flag} {seat} " in given),
+                        ("a reviewer start of its own", runner_flag in given),
                     ) if bad
                 ]
                 if wrong:
@@ -16171,16 +16055,38 @@ def deep_review_surface(fx):
                 f"status {lab_row.status}, {lab_row.detail!r}, row {(lab_row.instruction or '')[:200]!r}"
             )
 
-    # Controls: a host no session runs on, tiers that are incomplete, a frontier model that
-    # takes no effort, and a profile in which neither CLI resolves are refused by name
-    # instead of printing a procedure nothing can follow. Each through the public option
-    # on both hosts, with the diagnostic it is refused by. Availability is the CLI the
-    # runner starts: a reviewer capability pointed at a program that exists makes no seat.
-    unknown = printed_for(fake_profile, "gate-no-host")
-    if unknown.returncode == 0 or "no session runs on host" not in unknown.stderr:
+    # Controls: a host no session runs on, tiers that are incomplete, a
+    # frontier model that takes no effort, and a profile in which neither CLI resolves are
+    # refused by name before a reviewer starts. Each through the entry, as a session that
+    # carries no launch settings runs it, on both hosts, with the diagnostic it is refused
+    # by. Availability is the CLI the runner starts: a reviewer capability pointed at a
+    # program that exists makes no seat.
+    packets = tmp / "deep-surface-packets"
+    packets.mkdir()
+    (packets / "one.md").write_text("packet\n")
+    carried = (*launcher_module.SESSION_HOST_SIGNS.values(), launcher_module.REVIEW_SETTINGS_ENV)
+    unsigned = {key: value for key, value in env.items() if key not in carried}
+
+    def entered(profile, host):
+        """The entry on one packet, for a session on `host`."""
+        return invoke(
+            [sys.executable, str(launcher), "--config", str(profile),
+             review_flag, str(packets), host], env=unsigned,
+        )
+
+    def refused_with(run, said):
+        """Refused with `said`, with nothing printed and nothing left in the folder."""
+        return (
+            run.returncode == 2 and not run.stdout.strip() and said in run.stderr
+            and "Traceback" not in run.stderr
+            and [path.name for path in packets.iterdir()] == ["one.md"]
+        )
+
+    unknown = entered(fake_profile, "gate-no-host")
+    if not refused_with(unknown, "invalid choice: 'gate-no-host'"):
         mark_fail(
-            f"agent-launch {flag} accepted a host no session runs on: exit "
-            f"{unknown.returncode}, {unknown.stderr.strip()[:200]!r}"
+            f"agent-launch {review_flag} accepted a host no session runs on: exit "
+            f"{unknown.returncode}, {unknown.stderr.strip()[-200:]!r}"
         )
     no_cli = profile_without("deep-surface-no-cli.toml", ["codex", "claude"])
     for host, seat in others:
@@ -16189,21 +16095,19 @@ def deep_review_surface(fx):
         no_tier.write_text(
             profile_text[:head] + profile_text[profile_text.index("\n[", head + 1) + 1:]
         )
-        partial = printed_for(no_tier, host)
-        if (
-            partial.returncode != 2 or partial.stdout.strip()
-            or "tiers must be exactly" not in partial.stderr or "Traceback" in partial.stderr
-        ):
+        partial = entered(no_tier, host)
+        if not refused_with(partial, "tiers must be exactly"):
             mark_fail(
-                f"agent-launch {flag} {host} with incomplete tiers is not refused by its tier "
-                f"diagnostic: exit {partial.returncode}, {partial.stdout.strip()[:120]!r}, "
-                f"{partial.stderr.strip()[-200:]!r}"
+                f"agent-launch {review_flag} on {host} with incomplete tiers is not refused "
+                f"by its tier diagnostic: exit {partial.returncode}, "
+                f"{partial.stdout.strip()[:120]!r}, {partial.stderr.strip()[-200:]!r}"
             )
-        none = printed_for(no_cli, host)
-        if none.returncode != 2 or none.stdout.strip() or "starts no deep reviewer" not in none.stderr:
+        none = entered(no_cli, host)
+        if not refused_with(none, "starts no deep reviewer"):
             mark_fail(
-                f"agent-launch {flag} {host} printed a procedure with neither CLI resolving: "
-                f"exit {none.returncode}, {none.stdout.strip()[:200]!r}"
+                f"agent-launch {review_flag} on {host} started a review with neither CLI "
+                f"resolving: exit {none.returncode}, {none.stdout.strip()[:200]!r}, "
+                f"{none.stderr.strip()[-200:]!r}"
             )
         plan = launcher_module.build_plan(launcher_module.load_config(no_cli), host, "deep-review")
         for capability in launcher_module.LEGACY_DEEP_CAPABILITY.values():
@@ -16222,8 +16126,8 @@ def deep_review_surface(fx):
                 f"agent-launch on {host} sends deep reviewers to {seat} because the {seat} "
                 f"capability names a program that exists, while the {seat} CLI does not resolve"
             )
-    # The one deep effort is an effort every model the procedure names has to accept: a
-    # model that takes none is refused before a procedure names a start its CLI rejects.
+    # The one deep effort is an effort every model a reviewer can start on has to accept:
+    # a model that takes none is refused before the entry starts a CLI that rejects it.
     # Read on the other family's seat from a Codex session, on the session's own seat from
     # a Claude session whose Codex CLI is missing, and on the backup of a Claude session
     # whose reviewers run on Codex.
@@ -16245,15 +16149,15 @@ def deep_review_surface(fx):
         # The backup of a Claude session whose reviewers run on Codex is this same model.
         ("claude", without_effort("deep-surface-no-effort-backup.toml", profile_text)),
     ):
-        refused = printed_for(profile, host)
-        if refused.returncode != 2 or refused.stdout.strip() or "does not accept" not in refused.stderr:
+        refused = entered(profile, host)
+        if not refused_with(refused, "does not accept"):
             mark_fail(
-                f"agent-launch {flag} {host} prints a deep procedure at {effort} for a frontier "
-                f"model that takes no effort: exit {refused.returncode}, "
+                f"agent-launch {review_flag} on {host} starts a review at {effort} with a "
+                f"frontier model that takes no effort: exit {refused.returncode}, "
                 f"{refused.stdout.strip()[:120]!r}, {refused.stderr.strip()[-200:]!r}"
             )
-        # The launch refuses what the print refuses: with the model checked only where the
-        # procedure is printed, a deep launch started and named that model as its backup.
+        # The launch refuses what the entry refuses: with the model checked only where the
+        # reviewers start, a deep launch started and its session met the refusal later.
         started, _ = launched_on(profile, host)
         if started.returncode != 2 or "does not accept" not in started.stderr:
             mark_fail(
@@ -16606,6 +16510,22 @@ def review_entry(fx):
         mark_fail(
             f"review entry, the codex CLI missing: exit {ran.returncode}, want {want!r}; "
             f"got {ran.stdout.splitlines()[:2]} {ran.stderr[-200:]!r}"
+        )
+
+    # The other family is not configured on this machine at all: the same, with that cause.
+    clear_calls()
+    head = rewired.index("[backends.codex]")
+    bare = work / "bare.toml"
+    bare.write_text(rewired[:head] + rewired[rewired.index("\n[", head + 1) + 1:])
+    ran = run(folder_of("bare", {"solo": []}), using=bare)
+    want = (
+        f"Reviewers: claude {frontier['claude']} xhigh, the family of this session: "
+        "the codex host is not configured on this machine"
+    )
+    if ran.returncode != 0 or count("claude", "solo") != 1 or want not in ran.stdout.splitlines():
+        mark_fail(
+            f"review entry, the codex host not configured: exit {ran.returncode}, want "
+            f"{want!r}; got {ran.stdout.splitlines()[:2]} {ran.stderr[-200:]!r}"
         )
 
     # Where the settings come from. A launch's own settings in the environment decide the
@@ -17063,7 +16983,7 @@ def reviewer_runner(fx):
         if hung.poll() is None:
             hung.kill()
             hung.wait()
-    # The start a session is given is typed into a shell, so it is run through one: a
+    # The entry a session is given is typed into a shell, so it is run through one: a
     # frontier model whose identifier has a space, in a profile under a folder with a
     # space, has to reach the CLI as one model argument with the packet behind it.
     spaced_dir = work / "spaced profile"
@@ -17076,32 +16996,62 @@ def reviewer_runner(fx):
         + re.sub(r"^model = .*$", 'model = "Team Frontier"', rewired[head:tail], count=1, flags=re.M)
         + rewired[tail:]
     )
-    printed = invoke(
-        [sys.executable, str(launcher), "--config", str(spaced),
-         launcher_module.PRINT_DEEP_REVIEW_FLAG, "claude"], env=env,
+    choice_flag = launcher_module.REVIEW_CHOICE_FLAG
+    session_signs = (
+        "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", launcher_module.REVIEW_SETTINGS_ENV,
     )
-    start = re.search(r"Start each reviewer by running (.+?) as a fresh process", printed.stdout)
-    if printed.returncode != 0 or start is None:
+    typed_env = {
+        key: value for key, value in (env or os.environ).items() if key not in session_signs
+    }
+    typed_env["GATE_REVIEWER_EXIT"] = "0"
+
+    def entry_from(profile_words, run_env, *, cwd=None, script=str(launcher)):
+        """The run of `--review-choice` for a review the user asked for, and the entry
+        command its procedure tells the session to run (None where there is none)."""
+        printed = invoke(
+            [sys.executable, script, *profile_words, choice_flag,
+             "files", str(runner_profile), "--asked", "deep"], env=run_env, cwd=cwd,
+        )
+        found = re.search(r"Then run (.+?) followed by the path of that folder", printed.stdout)
+        return printed, found.group(1) if printed.returncode == 0 and found else None
+
+    def typed_review(entry, label, host, run_env, *, cwd=None):
+        """One packet run through `entry` as a shell reads it, in a folder with a space
+        in its name: the run and the report it left (None where it left none)."""
+        folder = work / f"typed {label}"
+        folder.mkdir()
+        (folder / "one.md").write_text("packet through a shell\n")
+        ran = invoke(
+            ["/bin/sh", "-c", f"{entry} {shlex.quote(str(folder))} {host}"], env=run_env, cwd=cwd,
+        )
+        report = folder / "one.report.md"
+        return ran, report.read_text() if report.exists() else None
+
+    printed, entry = entry_from(["--config", str(spaced)], typed_env)
+    if entry is None:
         mark_fail(
-            f"agent-launch reviewer runner: no reviewer start to run for a model with a "
+            f"agent-launch review entry: nothing to run for a profile under a folder with a "
             f"space: exit {printed.returncode}, {printed.stderr.strip()[:200]!r}"
         )
     else:
         _, calls = recorders["codex"]
         for stale in ("argv", "stdin"):
             (calls / stale).unlink(missing_ok=True)
-        typed = invoke(["/bin/sh", "-c", start.group(1)], input_text="packet through a shell\n", env=env)
+        typed, report = typed_review(entry, "with spaces", "claude", typed_env)
         argv = (calls / "argv").read_text().split("\n")[:-1] if (calls / "argv").exists() else []
         model = argv[argv.index("-m") + 1] if "-m" in argv[:-1] else None
         got = (calls / "stdin").read_text() if (calls / "stdin").exists() else None
-        if typed.returncode != 7 or model != "Team Frontier" or got != "packet through a shell\n":
+        if (
+            typed.returncode != 0 or model != "Team Frontier"
+            or got != "packet through a shell\n" or report != "report-from-codex\n"
+        ):
             mark_fail(
-                f"agent-launch reviewer start, typed into a shell as printed, did not reach "
+                f"agent-launch review entry, typed into a shell as printed, did not reach "
                 f"the CLI with its model as one argument and the packet on stdin: exit "
-                f"{typed.returncode}, model {model!r}, stdin {got!r}, "
-                f"{typed.stderr.strip()[-200:]!r}; typed {start.group(1)!r}"
+                f"{typed.returncode}, model {model!r}, stdin {got!r}, report {report!r}, "
+                f"{typed.stderr.strip()[-200:]!r}; typed {entry!r}"
             )
-    # A start names the profile the launch read, so each one is typed as printed where a
+    # An entry names the profile the launch read, so each one is typed as printed where a
     # reviewer started later could read another profile: an environment that names a
     # second one, the installed location, a linked file whose target has other local files
     # beside it, and a path that steps back out of a linked folder. The second profile
@@ -17126,63 +17076,57 @@ def reviewer_runner(fx):
     (pin / "proper" / "profile.toml").write_text(rewired)
     (pin / "profile.toml").write_text(wrong_text)
     (pin / "branch").symlink_to(pin / "proper" / "child")
-    base_env = dict(env or os.environ)
+    base_env = dict(typed_env)
     elsewhere = {**base_env, "AGENT_LAUNCH_CONFIG": str(wrong_profile)}
-    for state, named, start_env in (
+    for index, (state, named, start_env) in enumerate((
         ("an environment naming another profile", runner_profile, elsewhere),
         ("the installed profile and an environment naming another", installed,
          {**elsewhere, "HOME": str(pin / "home")}),
         ("a linked profile whose target has other local files", pin / "linked.toml", base_env),
         ("a path that steps back out of a linked folder",
          f"{pin / 'branch'}{os.sep}..{os.sep}profile.toml", base_env),
-    ):
-        printed = invoke(
-            [sys.executable, str(launcher), "--config", str(named),
-             launcher_module.PRINT_DEEP_REVIEW_FLAG, "claude"], env=start_env,
-        )
-        start = re.search(r"Start each reviewer by running (.+?) as a fresh process", printed.stdout)
-        if printed.returncode != 0 or start is None:
+    )):
+        printed, entry = entry_from(["--config", str(named)], start_env)
+        if entry is None:
             mark_fail(
-                f"agent-launch reviewer start with {state}: nothing to run: exit "
+                f"agent-launch review entry with {state}: nothing to run: exit "
                 f"{printed.returncode}, {printed.stderr.strip()[-200:]!r}"
             )
             continue
-        typed = invoke(["/bin/sh", "-c", start.group(1)], input_text="packet\n", env=start_env)
-        if typed.returncode != 7 or typed.stdout != "report-from-codex\n":
+        typed, report = typed_review(entry, f"profile {index}", "claude", start_env)
+        if typed.returncode != 0 or report != "report-from-codex\n":
             mark_fail(
-                f"agent-launch reviewer start with {state}, typed as printed, did not start "
-                f"the CLI of the profile the print read: exit {typed.returncode}, "
-                f"{typed.stdout.strip()[:80]!r}, {typed.stderr.strip()[-200:]!r}; typed "
-                f"{start.group(1)!r}"
+                f"agent-launch review entry with {state}, typed as printed, did not start "
+                f"the CLI of the profile the print named: exit {typed.returncode}, "
+                f"{report!r}, {typed.stderr.strip()[-200:]!r}; typed {entry!r}"
             )
     # A profile named by a relative path is made absolute where the launch read it. The
-    # start is printed in one folder and typed in another that holds a file of the same
+    # entry is printed in one folder and typed in another that holds a file of the same
     # name for the other CLI: every subject above named its profile by an absolute path
-    # and ran where it was printed, so a start that kept the relative name passed.
+    # and ran where it was printed, so an entry that kept the relative name passed.
     here, there = pin / "here", pin / "there"
     here.mkdir()
     there.mkdir()
     (here / "profiles.toml").write_text(rewired)
     (there / "profiles.toml").write_text(wrong_text)
     for host, seat in (("claude", "codex"), ("codex", "claude")):
-        printed = invoke(
-            [sys.executable, str(pathlib.Path(launcher).resolve()), "--config", "profiles.toml",
-             launcher_module.PRINT_DEEP_REVIEW_FLAG, host], env=base_env, cwd=str(here),
+        printed, entry = entry_from(
+            ["--config", "profiles.toml"], base_env,
+            cwd=str(here), script=str(pathlib.Path(launcher).resolve()),
         )
-        start = re.search(r"Start each reviewer by running (.+?) as a fresh process", printed.stdout)
-        if printed.returncode != 0 or start is None:
+        if entry is None:
             mark_fail(
-                f"agent-launch reviewer start on {host} with a profile named by a relative "
-                f"path: nothing to run: exit {printed.returncode}, {printed.stderr.strip()[-200:]!r}"
+                f"agent-launch review entry with a profile named by a relative path: "
+                f"nothing to run: exit {printed.returncode}, {printed.stderr.strip()[-200:]!r}"
             )
             continue
-        typed = invoke(["/bin/sh", "-c", start.group(1)], input_text="packet\n", env=base_env, cwd=str(there))
-        if typed.returncode != 7 or typed.stdout != f"report-from-{seat}\n":
+        typed, report = typed_review(entry, f"elsewhere {host}", host, base_env, cwd=str(there))
+        if typed.returncode != 0 or report != f"report-from-{seat}\n":
             mark_fail(
-                f"agent-launch reviewer start on {host} with a profile named by a relative "
+                f"agent-launch review entry on {host} with a profile named by a relative "
                 f"path, typed in another folder, did not start the CLI of the profile the "
-                f"print read: exit {typed.returncode}, {typed.stdout.strip()[:80]!r}, "
-                f"{typed.stderr.strip()[-200:]!r}; typed {start.group(1)!r}"
+                f"print named: exit {typed.returncode}, {report!r}, "
+                f"{typed.stderr.strip()[-200:]!r}; typed {entry!r}"
             )
     # A seat the runner does not know is refused before anything is started.
     unknown = invoke(
@@ -17221,7 +17165,24 @@ def review_choice(fx):
         "Then run this command again with --yes-to and the names of the answers that are yes, "
         "as in --yes-to L2,L4, or with --yes-to none.",
     ]
-    built_in = "Run the built-in review of this CLI on the target."
+    built_in = "Run the built-in code review of this CLI on the target."
+    named = work / "named profile.toml"
+    entry = shlex.join([sys.executable, script, "--config", str(named), "--review"])
+    deep = (
+        "Deep review: where the instructions of this session name the review-request guide, "
+        "choose the perspectives and write the packets as it describes; one reviewer covers "
+        "what the material states, and each further reviewer derives one side the material "
+        "leaves unstated. Write one self-contained packet per reviewer as NAME.md, the name "
+        "in lowercase letters, digits and hyphens, into a new folder that holds nothing "
+        "else. Write every path in a packet as an absolute path: a reviewer starts in an "
+        "empty folder of its own. Require in each packet that every finding carry one of "
+        f"blocker, high, medium, low, info. Then run {entry} followed by the path of that "
+        "folder, and wait for it to end: it starts every reviewer together, each a fresh "
+        "process on a frontier-tier model at xhigh effort, and one reviewer can take "
+        "several minutes. Its output says which settings it used, where the reviewers ran "
+        "and how each one ended, names the file that holds each report, and ends with the "
+        "step that follows; take that step."
+    )
     all_no = ["K1 no", "K2 no", "K3 no", "K4 no"]
 
     def git(repo, *args):
@@ -17443,10 +17404,11 @@ def review_choice(fx):
     answers("no yes at all", quiet, ["uncommitted", "--yes-to", "none"], [
         "L1 no  L2 no  L3 no  L4 no", "Review: built-in — every answer was no", built_in,
     ])
-    exactly("two session yeses", quiet, ["uncommitted", "--yes-to", "L2,L4"], [
+    exactly("two session yeses", quiet,
+            ["uncommitted", "--yes-to", "L2,L4", "--config", str(named)], [
         "Target: uncommitted (1 files, 1 lines added, 1 removed)",
         "Declaration: none", *all_no,
-        "L1 no  L2 yes  L3 no  L4 yes", "Review: deep — L2, L4", "", "Run the deep review.",
+        "L1 no  L2 yes  L3 no  L4 yes", "Review: deep — L2, L4", "", deep,
     ])
     answers("code and session yeses", four, ["uncommitted", "--yes-to", "L4,L2"],
             ["Review: deep — K1, K2, K3, K4, L2, L4"])
@@ -17456,8 +17418,9 @@ def review_choice(fx):
     answers("the user asks for the built-in review", four,
             ["uncommitted", "--asked", "built-in", "--yes-to", "L1"],
             ["Review: built-in — the user asked", built_in])
-    answers("the user asks for the deep review", quiet, ["uncommitted", "--asked", "deep"],
-            ["Review: deep — the user asked", "Run the deep review."])
+    answers("the user asks for the deep review", quiet,
+            ["uncommitted", "--asked", "deep", "--config", str(named)],
+            ["Review: deep — the user asked", deep])
 
     # What is not a target says what to type.
     refused("an unknown ref", quiet, ["base", "no-such-ref"], "git knows no commit 'no-such-ref'")

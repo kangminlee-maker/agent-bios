@@ -7,23 +7,22 @@ description: Review the material the user names from several perspectives, one f
 
 A deep review gives each perspective a reviewer of its own: one covers what the material
 states, and each further one derives a side the material leaves unstated. Every reviewer
-is a frontier-tier model at xhigh effort in a fresh process. The procedure names the
-model family they run on.
+is a frontier-tier model at xhigh effort in a fresh process. One command starts them all
+and says which model family they ran on.
 
 ## Get the procedure
 
-Where this session's instructions hold a passage that opens with `Deep review:`, that
-passage is the procedure of this session: follow it as it stands.
-
-In any other session, run `agent-launch --print-deep-review claude` in a Claude Code
-session, or `agent-launch --print-deep-review codex` in a Codex session. The output is the
-procedure for this installation: the command that starts one reviewer, the model and
-effort it runs at, and what a failed reviewer leads to.
+Run `agent-launch --review-choice TARGET --asked deep`, with the material the user named
+as TARGET: `uncommitted` for the changes in the working tree, `base REF` for a branch
+against the branch it started from, `commit SHA` for one commit, or `files PATH...` for
+named files. Material that is none of these goes into a file first. The output ends with
+the procedure for this installation: how to write the packets, and the command that runs
+every reviewer.
 
 ## Run it
 
 Follow the procedure on the material the user named. Where this session's instructions
 name the path of the review-request guide, read it first and choose the perspectives and
-write each reviewer's packet as it describes. Start the reviewers together and wait for
-every report; one reviewer can take several minutes. Report the findings with the
-coverage and uncertainty the procedure asks for.
+write each reviewer's packet as it describes. The command prints how each reviewer ended
+and the step that follows: take that step, and report the findings with the coverage and
+uncertainty it asks for.
