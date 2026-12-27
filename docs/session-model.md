@@ -96,7 +96,10 @@ unverified activation stays pending and the next session can start. When Claude 
 and no transcript entry exists for the requested session, the launcher closes that
 activation, so a session opened and closed untouched leaves nothing behind. The activation
 stays pending where the configuration folder is reached through a link that led elsewhere
-when the session started, and where the activation cannot be removed.
+when the session started, and where the activation cannot be removed. An activation kept
+for the link stays pending on each later launch of Claude, also once the link leads back,
+where the session wrote no transcript. A removal that deletes the record and fails on its
+folder closes the activation and leaves the empty folder.
 
 Real-host probes cover Codex and Claude first-turn delivery,
 including instructions propagation to a launcher-generated Claude workhorse. Claude

@@ -77,7 +77,8 @@ open items it closes.
   `session-distill` name the deep route on the other family. No shipped preset carries the
   repeated-pass base panel; it stays part of the composable form a user authors.
 - **Deep review on request.** The `deep-review` skill gives the same procedure to a session
-  that carries it, when its user asks for a deep or multi-perspective review: it runs the
+  that carries it, when its user asks for a deep or multi-perspective review: a session
+  whose instructions hold the procedure follows that one, and any other session runs the
   print option for its host and follows what is printed. A session carries the skill where
   the launcher activated it with the `builder-base` domain selected (the domain that also
   holds the review-request guide): its instructions list the skill among the requested
@@ -121,7 +122,7 @@ open items it closes.
 | `review_setup = "slash-review"` | Claude: "Use Claude Code's built-in /code-review when review gates fire."; Codex: the resolved `codex review` command with `--uncommitted`, `--base BRANCH` or `--commit SHA` |
 | `presets.balanced`, `presets.fast-batch` | `review_setup = "slash-review"`, `review_family = "same"` |
 | `--print-deep-review <session host>` (`print_deep_review_command`) | prints the procedure (`deep_review_procedure`) for the profile's tiers of that host with the other family asked for, without the sentence that says when, after the cause sentence where the reviewers run on the session's family. That is the procedure the shipped deep presets carry; a launch that asks for the same family or binds other tiers carries its own. Refuses an unknown host, tiers that are incomplete, a frontier model that does not accept `DEEP_REVIEW_EFFORT`, and a profile in which neither host's CLI resolves |
-| `claude/skills/deep-review/SKILL.md` | sends a session whose instructions already name the reviewer start to that procedure; any other session runs the print option for its host and follows what it prints; either way with the review-request guide where the session's instructions name its path |
+| `claude/skills/deep-review/SKILL.md` | sends a session whose instructions hold a passage that opens with `Deep review:` (the opening of `DEEP_REVIEW_LEAD`, which the contracts of the deep setup hold and no other contract does) to that procedure; any other session runs the print option for its host and follows what it prints; either way with the review-request guide where the session's instructions name its path |
 | `deep_seat_command` | whether a deep seat is available: the backend CLI of that host resolves, which is what the runner starts |
 | `PINNED_CONFIG` (`pin_config`) | the profile a run read, made absolute and otherwise as it was named (a `..` behind a linked folder stays); every rendered runner command names it with `--config`. `main` sets it, so it is the state of one launcher process |
 | `deep_reviewer_model` | the frontier model a deep reviewer runs on, for the seat and for the backup; refused where it does not accept `DEEP_REVIEW_EFFORT` |
@@ -203,10 +204,11 @@ sessions ran under a permission allow-list where the launch gives its own execut
 | Claude session started without the launcher, `/deep-review` | the same sequence and result: 7 minutes |
 
 A plain request, "review the change", was then given to sessions of the shipped presets.
-The first three rows ran under the launch's own execution policy and the rest under the
-tests' settings: a Claude session with a permission allow-list, a Codex session in the
-`workspace-write` sandbox, where a Claude reviewer cannot reach the API and a Codex one
-cannot start, so a Codex row shows reviewers started and no report. The small change is
+The first three rows ran under the launch's own execution policy, the row that names the
+user's installation ran there too, and the rest ran under the tests' settings: a Claude
+session with a permission allow-list, a Codex session in the `workspace-write` sandbox,
+where a Claude reviewer cannot reach the API and a Codex one cannot start, so a Codex row
+of the tests shows reviewers started and no report. The small change is
 one file of about 25 lines; the large one is four files with 132 added lines.
 
 | Session and contract | What ran |

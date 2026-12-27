@@ -1,6 +1,6 @@
 ---
 name: deep-review
-description: Review the material the user names from several perspectives, one frontier-tier reviewer per perspective, each a fresh process at xhigh effort, on the other model family where this installation can start one there. Use when the user asks for a deep review or a multi-perspective review, or names this skill.
+description: Review the material the user names from several perspectives, one frontier-tier reviewer per perspective, each a fresh process at xhigh effort. Use when the user asks for a deep review or a multi-perspective review, or names this skill.
 ---
 
 # Deep review
@@ -8,14 +8,12 @@ description: Review the material the user names from several perspectives, one f
 A deep review gives each perspective a reviewer of its own: one covers what the material
 states, and each further one derives a side the material leaves unstated. Every reviewer
 is a frontier-tier model at xhigh effort in a fresh process. The procedure names the
-family they run on: the other model family where this installation can start a reviewer
-there, and this session's own family otherwise.
+model family they run on.
 
 ## Get the procedure
 
-Where this session's instructions already name the command that starts one reviewer (it
-carries `--run-reviewer`), they hold the procedure of this session: follow it as it
-stands.
+Where this session's instructions hold a passage that opens with `Deep review:`, that
+passage is the procedure of this session: follow it as it stands.
 
 In any other session, run `agent-launch --print-deep-review claude` in a Claude Code
 session, or `agent-launch --print-deep-review codex` in a Codex session. The output is the
