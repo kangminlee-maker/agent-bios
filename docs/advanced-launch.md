@@ -135,6 +135,15 @@ Review runs cross-family by default (`review_family`, default `cross`; `same` se
 
 The first run prints the K answers with their evidence and the L questions. The session runs the command again with its answers (`--yes-to L2,L4`, or `--yes-to none`), and the output ends with the decision (`Review: deep — K1, L2`) and the steps of that review; for the deep review those are the procedure of this installation.
 
+The K questions are text matchers that choose how deep the review of cooperative work goes. A change spelled to pass them answers no, so they stand beside the session's own answers and the user's word, and guard nothing by themselves. What each one matches:
+
+- **K1** reads the changed lines of code files, added and removed, comments included, for these calls: `shutil.rmtree`, `.unlink(`, `os.remove(`, `os.removedirs(`, `os.rmdir(`, `os.replace(`, `os.rename(`, `shutil.move(`, `.truncate(`, `rm` with an argument, `git push --force` or `-f`, `reset --hard`, `git clean -f`, `Remove-Item`, Node's `fs.rm`, `fs.unlink`, `fs.rmdir` and `fs.rename` with their `Sync` forms, Go's `os.Remove`, `os.RemoveAll` and `os.Rename`, and Rust's `fs::remove_file`, `fs::remove_dir`, `fs::remove_dir_all` and `fs::rename`. A call that writes a file, such as `write_text` or `open(..., "w")`, is outside the list; a repository that wants one adds a pattern.
+- **K2** is a changed path under a folder named `golden`, `goldens`, `snapshot`, `snapshots` or `__snapshots__`, or one that ends in `.snap`, `.snapshot` or `.golden`.
+- **K3** is a quoted option (`"--name"`) or an environment name read through `os.environ`, `os.getenv` or `process.env` that a removed line of code held and no added line of code holds; a comment that still mentions the name does not keep it. In a file a repository declares, it is also the file's deletion or rename and every key or table name the change removes.
+- **K4** is a changed file named `AGENTS.md`, `CLAUDE.md` or `CLAUDE.local.md` in any folder, or any file under `.claude/rules/`.
+
+K1 and K3 leave out test files and documents, by the file's name in its repository: a path under `test/`, `tests/`, `__tests__/` or `spec/`, a file named `test_*`, `*_test.*`, `*.test.*`, `*_spec.*` or `*.spec.*`, and the suffixes `.md`, `.markdown`, `.rst`, `.txt`, `.adoc`, `.html`, `.htm`, `.svg`, `.jsonl`, `.csv`, `.tsv` and `.lock`. A path a repository declares is read whatever its name.
+
 A repository adds to what the K questions look for in `.agent-launch.toml` at its top level:
 
 ```toml
@@ -145,15 +154,32 @@ K3 = ["config/defaults.toml"]  # globs: files whose path and keys are public nam
 K4 = ["prompts/*"]             # globs: further always-read instruction files
 ```
 
-The file is part of what a change can alter, so the rules it held at the commit the target is compared with (at `HEAD` for named files) apply as well: a change adds rules for itself and removes none. Test files and documents are left out of K1 and K3 by their names; every other changed line is read, whatever git or a `.gitattributes` entry calls the file.
+The file is part of what a change can alter, so its rules add up over the places a target spans: a change adds rules for itself and removes none. For `uncommitted` those places are the working tree, the staged files and `HEAD`; for `base REF`, the same and the commit the branch left; for `commit SHA`, that commit and its parent; for `files PATH...`, the working tree and `HEAD` of the repository the files are in. The `Declaration:` line names the first place and says which other place added a rule. The declaration is a file of its own, and a link in its place is refused. Two commits in a row can still drop a rule, the first removing it and the second changing what it named.
+
+What the command reads of each target:
+
+- `uncommitted` and `base REF` read the files as the working tree holds them, and the staged files as well: a staged line the working tree has put back still answers, marked `staged:`.
+- `commit SHA` reads the commit against its parent, which has to be in the clone.
+- `files PATH...` reads each named file whole, in the repository the file is in; files of two repositories take two runs. A file whose name starts with a hyphen is written as `./NAME`.
+- A submodule is a changed path, whatever its repository tells git to pass over.
+
+Every changed line of a text file is read, whether git calls the file binary or a `.gitattributes` entry sets `-diff` on it, and text stored two or four bytes to a character is read with its padding bytes dropped, so the calls and names the questions look for still match. A code file that git stores through `working-tree-encoding`, a `filter` or `ident` answers K1 yes, because the lines git holds for it are not the lines that run. Where the platform has an alarm signal, the command ends with a refusal after 120 seconds without an answer.
 
 ### Running the deep review
 
-`agent-launch --review FOLDER [--backup NAME]... [HOST]` runs one reviewer per `NAME.md` in FOLDER and exits 0 when every packet has its report, 1 when one is without, and 2 when it starts nothing. Beside each packet it leaves `NAME.report.md` and `NAME.stderr`, and `status.json` records every attempt. HOST names the session's host where its shell carries no host sign.
+`agent-launch --review FOLDER [--backup NAME]... [HOST]` runs one reviewer per `NAME.md` in FOLDER and exits 0 when every packet has its report, 1 when one is without, and 2 when it starts nothing. Beside each packet it leaves `NAME.report.md` and `NAME.stderr`; `status.json` records every attempt, and `status.json.lock` is what a run holds while it works on the folder. HOST names the session's host where its shell carries no host sign.
 
-The entry takes the family and the frontier models from the first of three places that holds them for the session, and its first line says which: `AGENT_LAUNCH_REVIEW` in the session's environment, which every planned launch sets (`Settings: launch environment`); the launch record of the session its host sign names (`Settings: launch record of ...`); the installed profile with the other family asked for (`Settings: installed profile ...`).
+A reviewer is done when its last attempt ended with status 0 and the report beside its packet is the one that attempt wrote and says something, for the packet as it reads now. A report that was removed or replaced, a packet that was edited (edited during the run, its row reads `NAME: changed`) and a run that was cut off each leave their reviewer to start again on the next run. A rerun starts such a reviewer on the seat of its last attempt, `--backup NAME` starts it on the session's own family, and a reviewer that is done stays as it is, whatever names it. One run works on a folder at a time: a second one is refused while the first is at work.
 
-A reviewer writes inside its own folder and its CLI's temp area. The entry holds the review folder open, follows no link in it and writes only files it made new, so a reviewer that reaches the folder cannot direct the entry's writes elsewhere. It can still change another reviewer's report or the status file there, so a review folder outside the temporary folders keeps the reports out of every reviewer's reach.
+The entry takes the family and the frontier models from the first of three places that holds them for the session, and its first line says which: `AGENT_LAUNCH_REVIEW` in the session's environment, which every planned launch sets (`Settings: launch environment`); the launch record of the session its host sign names, which a launch that activates instructions writes (`Settings: launch record of ...`); the installed profile with the other family asked for (`Settings: installed profile ...`). A shell that carries both host signs settles nothing, and the command asks for HOST. The reviewers start through the profile the launch read, whatever `--config` names.
+
+The second line says where the reviewers ran. With every reviewer on one seat it names that seat alone; after a backup it names each seat with the reviewers whose last attempt ran there, as in `Reviewers: codex MODEL xhigh, the other family: a, b; claude MODEL xhigh, the family of this session, moved there with --backup: c`.
+
+The entry sets no time limit of its own. A reviewer often takes ten minutes or more, so the procedure has the session run the entry in the background or with a time limit of an hour. Stopped by a termination signal or an interrupt, the entry ends every reviewer it started, together with what that reviewer's CLI left running in its process group, and records each stopped reviewer as without a report; a process that started a group of its own stays. On native Windows the stop ends each reviewer's runner, and the reviewer's CLI and its folder stay as they were.
+
+A review folder that is moved or replaced while the reviewers run keeps its reports: the entry says so, exits 1, and finds the review complete once the folder is back at its path.
+
+A reviewer writes inside its own folder and its CLI's temp area. The entry holds the review folder open, follows no link in it and writes only files it made new, so a reviewer that reaches the folder cannot direct the entry's writes elsewhere. It can still change another reviewer's report or the status file there, so a review folder outside the temporary folders keeps the reports out of every reviewer's reach. The entry counts a report by its exit status and its bytes; whether it reads as a review is for the session, which reads each one.
 
 ## Internal adapters and permission boundaries
 

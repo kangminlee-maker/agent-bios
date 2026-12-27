@@ -200,8 +200,10 @@ claude-desktop`이 preview나 use 때 식별자를 만든다. Desktop 2.16120.0(
   출력한다. 로그인 누락처럼 사용자가 풀 수 있는 원인은 사용자에게 요청하고, 풀리면 같은
   명령을 다시 실행한다. 사용량 한도나 사용자가 할 수 없는 로그인처럼 남는 원인은
   `--backup NAME`을 붙여 다시 실행하고, 그 reviewer는 session 자신의 계열로 옮겨진다
-  (이미 그 계열이었다면 다루지 못한 관점으로 보고한다). 원인이 불분명한 실패는 한 번 더
-  실행한다. 다시 실행하면 보고서가 없는 reviewer만 시작한다. 반대 계열 CLI가 설치되어
+  (그 계열에서도 원인이 남으면 session이 다루지 못한 관점으로 보고한다). 원인이 불분명한
+  실패는 한 번 더 실행한다. 다시 실행하면 보고서가 없는 reviewer만 시작하고, 한 폴더에는
+  한 번에 한 실행만 돈다. Reviewer 하나가 10분 넘게 걸리는 일이 흔하므로 session은 이
+  명령을 백그라운드로 실행하거나 제한 시간을 한 시간으로 두고 실행한다. 반대 계열 CLI가 설치되어
   있지 않으면 contract가 그 사실을 밝히고, 실행 명령은 reviewer를 session 자신의 계열에서
   시작한다. `deep-review`와 `session-distill` preset은 이 절차를 contract에 담는다.
   `agent-launch --review-choice TARGET`은 deep review를 받는 변경에 이 절차를 출력하고,

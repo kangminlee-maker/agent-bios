@@ -243,9 +243,12 @@ Agent-bios does not install credentials or infer a model account from dependency
   clear, such as a missing sign-in, is put to the user and the same command runs again
   afterwards; a cause that stays, such as a usage limit or a sign-in the user is unable to
   complete, is run again with `--backup NAME`, which moves that reviewer to the session's
-  own family (a reviewer already on that family is reported as uncovered); a failure with
-  an unclear cause is run once more. A rerun starts only the reviewers that are without a
-  report. Where the other family's CLI is not installed, the contract says so and the
+  own family (where the cause stays on that family as well, the session reports the
+  reviewer as uncovered); a failure with an unclear cause is run once more. A rerun starts
+  only the reviewers that are without a report, one run works on a folder at a time, and
+  one reviewer often takes ten minutes or more, so the session runs the entry in the
+  background or with a time limit of an hour. Where the other family's CLI is not
+  installed, the contract says so and the
   entry starts the reviewers on the session's own family. The `deep-review` and
   `session-distill` presets carry the procedure in their contract;
   `agent-launch --review-choice TARGET` prints it for a change that gets the deep review,

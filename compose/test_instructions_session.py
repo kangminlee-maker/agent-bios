@@ -463,6 +463,29 @@ class PinTests(unittest.TestCase):
         self.assertEqual(session.recover_activations(self.root, env=env), {'pinned': [], 'pending': []})
         self.assertTrue(self.path.is_dir())
 
+    def test_a_new_session_pin_holds_the_launch_environment_it_was_started_with(self):
+        native = self.root / 'recorded-launch'
+        native.mkdir()
+        env = {'CLAUDE_CONFIG_DIR': str(native), 'PATH': os.environ.get('PATH', ''),
+               'TRACE_CWD': str(self.root)}
+        fake = self.root / 'fake-claude'
+        fake.write_text('#!/bin/sh\nmkdir -p "$CLAUDE_CONFIG_DIR/projects/project"\n'
+                        'printf \'{"sessionId":"%s","cwd":"%s"}\\n\' "$2" "$TRACE_CWD" '
+                        '> "$CLAUDE_CONFIG_DIR/projects/project/$2.jsonl"\n')
+        fake.chmod(0o755)
+        carried = {'AGENT_LAUNCH_REVIEW': '{"schema":1}'}
+        pins = self.root / 'sessions' / 'pins' / 'claude'
+        before = set(pins.glob('*.json'))
+        with mock.patch.object(session, 'compose_argv', return_value=[]), \
+                mock.patch.object(session, 'validate_claude_plugins'), \
+                contextlib.redirect_stderr(io.StringIO()):
+            status = session.launch(str(fake), [], self.root, 'claude', self.snapshot, self.root, env,
+                                    launch_environment=carried)
+        self.assertEqual(status, 0)
+        made = sorted(set(pins.glob('*.json')) - before)
+        self.assertEqual(1, len(made))
+        self.assertEqual(carried, session.pinned_launch_environment(self.root, 'claude', made[0].stem))
+
     def test_claude_exit_with_a_refused_transcript_retains_its_activation(self):
         fake = self.root / 'fake-claude'
         fake.write_text('#!/bin/sh\nmkdir -p "$CLAUDE_CONFIG_DIR/projects/project"\n'

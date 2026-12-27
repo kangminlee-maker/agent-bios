@@ -16219,6 +16219,27 @@ def builtin_review_surface(fx):
                 f"command as one shell word: want {want!r}"
             )
 
+# Runs the launcher in a process that ignores SIGCHLD, as a caller that ignores it hands
+# on: the system then reaps each child as it ends, and a command that leaves that as it is
+# reads every exit status as 0. The last line says whether the command put the caller's
+# handling back.
+CHILD_SIGNAL_IGNORED_DRIVER = (
+    "import importlib.util, signal, sys\n"
+    "spec = importlib.util.spec_from_file_location('agent_launch_under_check', sys.argv[1])\n"
+    "module = importlib.util.module_from_spec(spec)\n"
+    "sys.modules[spec.name] = module\n"
+    "spec.loader.exec_module(module)\n"
+    "signal.signal(signal.SIGCHLD, signal.SIG_IGN)\n"
+    "try:\n"
+    "    status = module.main(sys.argv[2:])\n"
+    "except module.LaunchError as exc:\n"
+    "    print(f'agent-launch: {exc}', file=sys.stderr)\n"
+    "    status = 2\n"
+    "print('CHILD-SIGNAL', 'ignored' if signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN else 'changed')\n"
+    "raise SystemExit(status)\n"
+)
+
+
 @launcher_check
 def review_entry(fx):
     """The entry that runs a deep review is checked by running it on folders of packets,
@@ -16245,6 +16266,7 @@ def review_entry(fx):
             "name=$(field reviewer)\n"
             "printf '%s\\n' \"$@\" > \"$out/$name.argv\"\n"
             "echo x >> \"$out/$name.count\"\n"
+            "calls=$(wc -l < \"$out/$name.count\" | tr -d ' ')\n"
             "pwd -P > \"$out/$name.cwd\"\n"
             "echo $$ > \"$out/$name.pid\"\n"
             "touch \"$out/$name.started\"\n"
@@ -16258,9 +16280,17 @@ def review_entry(fx):
             "if [ -n \"$swap\" ]; then mv \"${swap%% *}\" \"${swap%% *}.moved\"; ln -s \"${swap#* }\" \"${swap%% *}\"; fi\n"
             "plant=$(field link)\n"
             "if [ -n \"$plant\" ]; then rm -f \"${plant%% *}\"; ln -s \"${plant#* }\" \"${plant%% *}\"; fi\n"
-            "[ -n \"$(field hang)\" ] && exec sleep 60\n"
+            "left=$(field leave-child)\n"
+            "if [ -n \"$left\" ]; then sleep 300 & echo $! > \"$out/$name.child\"; fi\n"
+            "edit=$(field rewrite-once)\n"
+            "if [ -n \"$edit\" ] && [ \"$calls\" = 1 ]; then echo 'added during the review' >> \"$edit\"; fi\n"
+            "if [ -n \"$(field hang)\" ] || [ \"$(field hang-on)\" = \"$calls\" ]; then\n"
+            "  [ -n \"$(field partial)\" ] && echo 'half a report'\n"
+            "  exec sleep 60\n"
+            "fi\n"
             "echo \"complaint from $name\" >&2\n"
             "[ -n \"$(field say-nothing)\" ] && exit 0\n"
+            "[ -n \"$(field blank)\" ] && { printf '  \\n'; exit 0; }\n"
             f"echo \"report on $name from {host}\"\n"
             "status=$(field exit)\n"
             "exit ${status:-0}\n"
@@ -16363,6 +16393,17 @@ def review_entry(fx):
             mark_fail("review entry, run again with every report in: a reviewer started a second time")
         if again.stdout.splitlines()[2:4] != rows[2:4]:
             mark_fail("review entry, run again with every report in: the rows differ from the first run's")
+        # A reviewer is done by the report its last attempt wrote: one whose report is gone
+        # and one whose report reads as something else both start again.
+        (pair / "alpha.report.md").unlink()
+        (pair / "beta.report.md").write_text("a report no attempt wrote\n")
+        third = run(pair)
+        if third.returncode != 0 or count("codex", "alpha") != 2 or count("codex", "beta") != 2:
+            mark_fail(
+                f"review entry, a report removed and a report replaced: exit {third.returncode}, "
+                f"alpha started {count('codex', 'alpha')} times and beta {count('codex', 'beta')}, "
+                f"want each started a second time"
+            )
 
     # A codex session reviews on claude, and a session named by its shell's sign alone is
     # known: one sign names the host, both or neither settle nothing.
@@ -16411,8 +16452,18 @@ def review_entry(fx):
         mark_fail(f"review entry, a failed and a silent reviewer: exit {ran.returncode}, rows {rows[2:5]}")
     elif not got["bad"].endswith(f" — stderr {mixed / 'bad.stderr'}"):
         mark_fail(f"review entry: a failed reviewer's row does not end with its stderr file: {got['bad']!r}")
-    if not rows or f"{backup} NAME" not in rows[-1] or "ask the user" not in rows[-1]:
-        mark_fail(f"review entry, a reviewer without a report: the last line does not say what follows: {rows[-1:]!r}")
+    missing_next = (
+        "For each reviewer without a report, read the cause in its stderr file. A cause the "
+        "user can clear, such as a missing sign-in: ask the user, and run the same command "
+        "again once it is cleared. A cause that stays, such as a usage limit or a sign-in the "
+        f"user is unable to complete: run the same command with {backup} NAME added for "
+        "that reviewer, which moves it to the family of this session; a reviewer whose row "
+        "already names the host of this session stays uncovered. An unclear cause: run the "
+        "same command once more. Report each reviewer that ran on the family of this session "
+        "and each uncovered one, with its cause."
+    )
+    if rows[-1:] != [missing_next]:
+        mark_fail(f"review entry, a reviewer without a report: the last line is {rows[-1:]!r}, want {missing_next!r}")
     ran = run(mixed)
     rows = ran.stdout.splitlines()
     if (
@@ -16424,9 +16475,15 @@ def review_entry(fx):
             "review entry, run again after a failure: want only the two reviewers without a "
             f"report started again and counted as attempt 2; exit {ran.returncode}, rows {rows[2:5]}"
         )
-    # The backup moves the named reviewer to the session's own family, once.
+    # The backup moves the named reviewer to the session's own family, and the Reviewers
+    # line then says which reviewer ran where.
     ran = run(mixed, backup, "bad")
     rows = ran.stdout.splitlines()
+    moved_line = (
+        f"Reviewers: codex {frontier['codex']} xhigh, the other family: good, mute; "
+        f"claude {frontier['claude']} xhigh, the family of this session, moved there with "
+        f"{backup}: bad"
+    )
     if (
         ran.returncode != 1 or count("claude", "bad") != 1 or count("codex", "bad") != 2
         or seat_of("claude", "bad") != (frontier["claude"], "xhigh")
@@ -16436,25 +16493,95 @@ def review_entry(fx):
             f"review entry, {backup} bad: the reviewer did not move to the claude frontier "
             f"model: exit {ran.returncode}, rows {rows[2:5]}"
         )
+    elif rows[1] != moved_line:
+        mark_fail(f"review entry, {backup} bad: the second line is {rows[1]!r}, want {moved_line!r}")
+    # Run again without the backup, the moved reviewer starts where its last attempt ran.
+    ran = run(mixed)
+    rows = ran.stdout.splitlines()
+    if (
+        ran.returncode != 1 or count("claude", "bad") != 2 or count("codex", "bad") != 2
+        or rows[1:2] != [moved_line]
+    ):
+        mark_fail(
+            f"review entry, run again after {backup} bad: want the reviewer started on claude "
+            f"again and the same Reviewers line; claude {count('claude', 'bad')}, codex "
+            f"{count('codex', 'bad')}, second line {rows[1:2]}"
+        )
+    # Named again, it starts there again: a cause the user has cleared since is retried.
     ran = run(mixed, backup, "bad")
     rows = ran.stdout.splitlines()
     if (
-        ran.returncode != 1 or count("claude", "bad") != 1
-        or not any(row.startswith("bad: uncovered — ") for row in rows)
+        ran.returncode != 1 or count("claude", "bad") != 3 or count("codex", "bad") != 2
+        or not any(row.startswith("bad: failed — claude ") and ", attempt 5, " in row for row in rows)
     ):
         mark_fail(
-            f"review entry, {backup} bad a second time: want `uncovered` and nothing started; "
+            f"review entry, {backup} bad a second time: want a fifth attempt, on claude; "
             f"exit {ran.returncode}, rows {rows[2:5]}"
+        )
+    # Each reviewer named moves.
+    ran = run(mixed, backup, "bad", backup, "mute")
+    rows = ran.stdout.splitlines()
+    if (
+        ran.returncode != 1 or count("claude", "bad") != 4 or count("claude", "mute") != 1
+        or not any(row.startswith(f"mute: failed — claude {frontier['claude']} xhigh, exit 0") for row in rows)
+    ):
+        mark_fail(
+            f"review entry, {backup} for two reviewers: want both started on claude; bad "
+            f"{count('claude', 'bad')}, mute {count('claude', 'mute')}, rows {rows[2:5]}"
+        )
+    # A reviewer that has its report stays as it is, whatever names it.
+    ran = run(mixed, backup, "good")
+    rows = ran.stdout.splitlines()
+    if (
+        ran.returncode != 1 or count("codex", "good") != 1 or count("claude", "good")
+        or not any(row.startswith("good: ok — codex ") and ", attempt 1, " in row for row in rows)
+    ):
+        mark_fail(
+            f"review entry, {backup} for a reviewer that has its report: want it left as it "
+            f"is; exit {ran.returncode}, rows {rows[2:5]}"
         )
     before = {
         (host, name): count(host, name)
         for host in ("codex", "claude") for name in ("good", "bad", "mute")
     }
-    for label, name in (("a reviewer that has its report", "good"), ("a name no packet has", "nosuch")):
-        ran = run(mixed, backup, name)
-        after = {key: count(*key) for key in before}
-        if ran.returncode != 2 or ran.stdout or after != before:
-            mark_fail(f"review entry, {backup} for {label}: exit {ran.returncode}, want a refusal that starts nothing")
+    ran = run(mixed, backup, "nosuch")
+    if ran.returncode != 2 or ran.stdout or {key: count(*key) for key in before} != before:
+        mark_fail(
+            f"review entry, {backup} for a name no packet has: exit {ran.returncode}, want a "
+            f"refusal that starts nothing"
+        )
+    # Two reviewers whose last attempt ran on the other family, both named: both move.
+    pair = folder_of("both-moved", {"first": ["exit: 7"], "second": ["exit: 7"]})
+    run(pair)
+    ran = run(pair, backup, "first", backup, "second")
+    if (
+        ran.returncode != 1 or count("codex", "first") != 1 or count("codex", "second") != 1
+        or count("claude", "first") != 1 or count("claude", "second") != 1
+    ):
+        mark_fail(
+            f"review entry, {backup} for two reviewers that last ran on codex: want each started "
+            f"once on claude; first {count('claude', 'first')}, second {count('claude', 'second')}, "
+            f"codex {count('codex', 'first')} and {count('codex', 'second')}"
+        )
+    # A caller that ignores SIGCHLD: the entry still reads each reviewer's exit status.
+    if hasattr(signal, "SIGCHLD"):
+        orphaned = folder_of("child-signal-ignored", {"steady": [], "seven": ["exit: 7"]})
+        ran = invoke(
+            [sys.executable, "-c", CHILD_SIGNAL_IGNORED_DRIVER, str(launcher), "--config",
+             str(profile), flag, str(orphaned), "claude"],
+            env=plain,
+        )
+        rows = ran.stdout.splitlines()
+        if (
+            ran.returncode != 1 or rows[-1:] != ["CHILD-SIGNAL ignored"]
+            or not any(row.startswith(f"seven: failed — codex {frontier['codex']} xhigh, exit 7, ") for row in rows)
+            or not any(row.startswith("steady: ok — codex ") for row in rows)
+        ):
+            mark_fail(
+                f"review entry, started by a caller that ignores SIGCHLD: exit {ran.returncode}, "
+                f"rows {rows[2:]}, stderr {ran.stderr.strip()[-200:]!r}; want the failed reviewer "
+                f"read as exit 7 and the caller's handling put back"
+            )
     # A packet that reads differently is a reviewer without a report.
     (mixed / "good.md").write_text("reviewer: good\nasked again\n")
     ran = run(mixed)
@@ -16462,6 +16589,114 @@ def review_entry(fx):
         row.startswith("good: ok") and ", attempt 1, " in row for row in ran.stdout.splitlines()
     ):
         mark_fail("review entry: a changed packet did not start its reviewer again as a first attempt")
+
+    # A packet edited while its reviewer ran was reviewed as it read before.
+    clear_calls()
+    edited = folder_of("edited", {"solo": []})
+    (edited / "solo.md").write_text(f"reviewer: solo\nrewrite-once: {edited / 'solo.md'}\n")
+    ran = run(edited)
+    row = next((line for line in ran.stdout.splitlines() if line.startswith("solo: ")), "")
+    if ran.returncode != 1 or not row.startswith("solo: changed — its packet reads differently"):
+        mark_fail(
+            f"review entry, a packet edited during the review: exit {ran.returncode}, row "
+            f"{row!r}, want a reviewer without a report for the packet as it reads now"
+        )
+    ran = run(edited)
+    row = next((line for line in ran.stdout.splitlines() if line.startswith("solo: ")), "")
+    if ran.returncode != 0 or count("codex", "solo") != 2 or ", attempt 1, " not in row:
+        mark_fail(
+            f"review entry, run again on the edited packet: exit {ran.returncode}, "
+            f"{count('codex', 'solo')} starts, row {row!r}, want a first attempt that reports"
+        )
+    # A report of spaces alone says nothing.
+    clear_calls()
+    ran = run(folder_of("pale", {"pale": ["blank: yes"]}))
+    row = next((line for line in ran.stdout.splitlines() if line.startswith("pale: ")), "")
+    want = f"pale: failed — codex {frontier['codex']} xhigh, exit 0, report 0 bytes, attempt 1, "
+    if ran.returncode != 1 or not row.startswith(want):
+        mark_fail(f"review entry, a report of spaces alone: exit {ran.returncode}, row {row!r}, want {want!r}")
+    # What a reviewer's CLI started and left running ends with the reviewer.
+    clear_calls()
+    ran = run(folder_of("litter", {"solo": ["leave-child: yes"]}))
+    try:
+        left = int((calls / "codex" / "solo.child").read_text())
+    except (OSError, ValueError):
+        left = None
+    if ran.returncode != 0 or left is None:
+        mark_fail(f"review entry, a reviewer that leaves a process behind: exit {ran.returncode}, process {left}")
+    else:
+        deadline = time.monotonic() + 15
+        alive = True
+        while alive and time.monotonic() < deadline:
+            try:
+                os.kill(left, 0)
+                time.sleep(0.1)
+            except ProcessLookupError:
+                alive = False
+        if alive:
+            mark_fail(f"review entry left running what a reviewer's CLI started (pid {left})")
+            os.kill(left, signal.SIGKILL)
+    # A run that is cut off leaves no reviewer done by the report of an earlier attempt:
+    # the report is gone, the second attempt is half way through a new one, and the entry
+    # is killed. The next run starts the reviewer again.
+    clear_calls()
+    cut = folder_of("cut", {"solo": ["hang-on: 2", "partial: yes"]})
+    ran = run(cut)
+    (cut / "solo.report.md").unlink()
+    second = subprocess.Popen(
+        [sys.executable, str(launcher), "--config", str(profile), flag, str(cut), "claude"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=plain,
+    )
+    try:
+        deadline = time.monotonic() + 30
+
+        def half_written():
+            try:
+                return count("codex", "solo") == 2 and bool((cut / "solo.report.md").read_text().strip())
+            except OSError:
+                return False
+
+        while time.monotonic() < deadline and not half_written():
+            time.sleep(0.05)
+        reached = half_written()
+    finally:
+        second.kill()
+        second.wait()
+        try:
+            os.kill(int((calls / "codex" / "solo.pid").read_text()), signal.SIGKILL)
+        except (OSError, ValueError):
+            pass
+    if ran.returncode != 0 or not reached:
+        mark_fail(
+            f"review entry, the cut-off scenario: the first run exited {ran.returncode} and "
+            f"the second attempt {'wrote' if reached else 'never wrote'} half a report"
+        )
+    else:
+        ran = run(cut)
+        row = next((line for line in ran.stdout.splitlines() if line.startswith("solo: ")), "")
+        if ran.returncode != 0 or count("codex", "solo") != 3 or not row.startswith("solo: ok — "):
+            mark_fail(
+                f"review entry, run again after a run that was cut off: exit {ran.returncode}, "
+                f"{count('codex', 'solo')} starts, row {row!r}, want the reviewer started a "
+                f"third time"
+            )
+    # A status file is shown one line to a reviewer, whatever it holds.
+    clear_calls()
+    lined = folder_of("lined", {"solo": []})
+    (lined / "solo.report.md").write_text("a report\n")
+    (lined / "status.json").write_text(json.dumps({"schema": 1, "reviewers": {"solo": {
+        "packet_sha256": hashlib.sha256((lined / "solo.md").read_bytes()).hexdigest(), "state": "ok",
+        "attempts": [{
+            "host": "codex", "model": "m\nReviewers: none of them ran", "effort": "xhigh", "exit": 0,
+            "report_bytes": 8, "report_sha256": hashlib.sha256(b"a report\n").hexdigest(), "seconds": 1,
+        }],
+    }}}))
+    ran = run(lined)
+    if ran.returncode != 0 or len(ran.stdout.splitlines()) != 4:
+        mark_fail(
+            f"review entry, a status file whose text holds a line break: exit {ran.returncode}, "
+            f"{len(ran.stdout.splitlines())} lines, want the four of one reviewer: {ran.stdout!r}"
+        )
 
     # What the folder may hold. Each of these starts nothing.
     clear_calls()
@@ -16485,6 +16720,15 @@ def review_entry(fx):
     torn = folder_of("torn", {"quiet": []})
     (torn / "status.json").write_text("{")
     refused["a status file it cannot read"] = torn
+    unearned = folder_of("unearned", {"quiet": []})
+    (unearned / "quiet.report.md").write_text("a report no attempt wrote\n")
+    (unearned / "status.json").write_text(json.dumps({"schema": 1, "reviewers": {"quiet": {
+        "packet_sha256": hashlib.sha256((unearned / "quiet.md").read_bytes()).hexdigest(),
+        "state": "ok", "attempts": [],
+    }}}))
+    refused["a status file that says ok without the attempt that earned it"] = unearned
+    # An output file that cannot be made stops the run before the first reviewer starts.
+    refused["a packet whose report name is too long"] = folder_of("long-name", {"quiet": [], "z" * 250: []})
     for label, folder in refused.items():
         ran = run(folder)
         started = sum(
@@ -16495,6 +16739,9 @@ def review_entry(fx):
                 f"review entry, {label}: exit {ran.returncode}, {started} started, want a "
                 f"refusal that starts nothing: {ran.stderr[-200:]!r}"
             )
+    ran = invoke([sys.executable, str(launcher), "--config", str(profile), flag, "", "claude"], env=plain)
+    if ran.returncode != 2 or ran.stdout:
+        mark_fail(f"review entry, an empty folder name: exit {ran.returncode}, want a refusal")
 
     # The other family's CLI is not on this machine: the reviewers run on the session's own
     # family and the Reviewers line says why.
@@ -16510,6 +16757,23 @@ def review_entry(fx):
         mark_fail(
             f"review entry, the codex CLI missing: exit {ran.returncode}, want {want!r}; "
             f"got {ran.stdout.splitlines()[:2]} {ran.stderr[-200:]!r}"
+        )
+
+    # A reviewer whose last attempt ran on a seat that starts none by now starts on the
+    # seat that does.
+    clear_calls()
+    shift = folder_of("shift", {"solo": ["exit: 7"]})
+    run(shift)
+    ran = run(shift, using=lone)
+    row = next((line for line in ran.stdout.splitlines() if line.startswith("solo: ")), "")
+    if (
+        ran.returncode != 1 or count("codex", "solo") != 1 or count("claude", "solo") != 1
+        or not row.startswith(f"solo: failed — claude {frontier['claude']} xhigh, exit 7")
+        or ", attempt 2, " not in row
+    ):
+        mark_fail(
+            f"review entry, the codex CLI gone between two runs: exit {ran.returncode}, row "
+            f"{row!r}, want a second attempt on claude: {ran.stderr[-200:]!r}"
         )
 
     # The other family is not configured on this machine at all: the same, with that cause.
@@ -16530,7 +16794,12 @@ def review_entry(fx):
 
     # Where the settings come from. A launch's own settings in the environment decide the
     # family and the models, and a reviewer's own environment is without them.
-    settings_name = launcher_module.REVIEW_SETTINGS_ENV
+    settings_name = "AGENT_LAUNCH_REVIEW"
+    if launcher_module.REVIEW_SETTINGS_ENV != settings_name:
+        mark_fail(
+            f"the launcher carries a launch's review settings in "
+            f"{launcher_module.REVIEW_SETTINGS_ENV}; sessions and their records hold {settings_name}"
+        )
 
     def carried(host, family, **more):
         return json.dumps({
@@ -16560,6 +16829,46 @@ def review_entry(fx):
             )
         elif seen.read_text().strip() != "absent":
             mark_fail(f"review entry: a reviewer's environment holds {settings_name}")
+    # A launch that bound no frontier model on the other host starts no reviewer there.
+    for family, where in (
+        ("same", "the family of this session, as its launch asked"),
+        ("cross", "the family of this session: the codex host is not configured on this machine"),
+    ):
+        clear_calls()
+        ran = run(
+            folder_of(f"one-model-{family}", {"solo": []}), session=None,
+            extra={settings_name: carried("claude", family, frontier={"claude": "Launch Claude"})},
+        )
+        want_head = ["Settings: launch environment", f"Reviewers: claude Launch Claude xhigh, {where}"]
+        if ran.returncode != 0 or ran.stdout.splitlines()[:2] != want_head or count("claude", "solo") != 1:
+            mark_fail(
+                f"review entry, a launch that bound a frontier model on claude alone and asked "
+                f"for the {family} family: exit {ran.returncode}, opens with "
+                f"{ran.stdout.splitlines()[:2]}, want {want_head}: {ran.stderr[-300:]!r}"
+            )
+    # The runner reads the profile the launch read, whatever profile the entry was given.
+    clear_calls()
+    ran = run(
+        folder_of("carried-profile", {"solo": []}), session=None, using=lone,
+        extra={settings_name: carried("claude", "cross")},
+    )
+    if ran.returncode != 0 or count("codex", "solo") != 1:
+        mark_fail(
+            f"review entry, settings of a launch and another profile on the command line: "
+            f"exit {ran.returncode}, the codex stand-in of the launch's profile ran "
+            f"{count('codex', 'solo')} times: {ran.stdout[-300:]!r}"
+        )
+    # A shell that carries both signs settles nothing, whatever settings it holds.
+    clear_calls()
+    ran = run(
+        folder_of("two-signs-carried", {"solo": []}), session=None,
+        extra={settings_name: carried("claude", "same"), "CLAUDE_CODE_SESSION_ID": "s", "CODEX_THREAD_ID": "t"},
+    )
+    if ran.returncode != 2 or ran.stdout or count("codex", "solo") or count("claude", "solo"):
+        mark_fail(
+            f"review entry, both signs beside the settings of a launch: exit {ran.returncode}, "
+            f"want a refusal that starts nothing"
+        )
     # Settings another session left in the environment are passed over: the shell's sign
     # says claude, the value says codex.
     clear_calls()
@@ -16623,6 +16932,21 @@ def review_entry(fx):
                 f"{ran.returncode}, opens with {ran.stdout.splitlines()[:2]}, want {want_head}: "
                 f"{ran.stderr[-200:]!r}"
             )
+    # The environment decides before the pin, for the session its sign names as well.
+    clear_calls()
+    ran = run(
+        folder_of("environment-first", {"solo": []}), session=None,
+        extra={**private, "CLAUDE_CODE_SESSION_ID": "gate-session-1", settings_name: carried("claude", "cross")},
+    )
+    want_head = ["Settings: launch environment", "Reviewers: codex Launch Codex xhigh, the other family"]
+    if (
+        ran.returncode != 0 or ran.stdout.splitlines()[:2] != want_head or count("codex", "solo") != 1
+        or seat_of("codex", "solo") != ("Launch Codex", "xhigh")
+    ):
+        mark_fail(
+            f"review entry, settings in the environment beside a pin that says otherwise: exit "
+            f"{ran.returncode}, opens with {ran.stdout.splitlines()[:2]}, want {want_head}"
+        )
     # What a launch hands its session. A stand-in host records the value: the family is the
     # launch's own where its setup has the deep route and the other family elsewhere, and a
     # bare launch hands on none, whatever its own environment holds.
@@ -16630,7 +16954,7 @@ def review_entry(fx):
     host_cli = work / "host-cli"
     host_cli.write_text(
         "#!/usr/bin/env bash\n"
-        f"printf '%s\\n' \"${{{settings_name}:-absent}}\" > {json.dumps(str(seen))}\n"
+        f"printf '%s\\n' \"${{AGENT_LAUNCH_REVIEW:-absent}}\" > {json.dumps(str(seen))}\n"
     )
     host_cli.chmod(0o755)
     launching = work / "launching.toml"
@@ -16665,6 +16989,47 @@ def review_entry(fx):
                 f"agent-launch {' '.join(words)} handed its session {got!r} as {settings_name}, "
                 f"want {expected}: exit {ran.returncode} {ran.stderr[-200:]!r}"
             )
+
+    # A launch that takes an instruction snapshot hands the value to the session and to its
+    # record alike. The launcher's own code runs up to the call that starts the session,
+    # which stands in for the snapshot and the host; compose/test_instructions_session.py
+    # holds what that call writes to the pin.
+    driver = (
+        "import importlib.util, json, sys\n"
+        "spec = importlib.util.spec_from_file_location('agent_launch_under_check', sys.argv[1])\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "sys.modules[spec.name] = module\n"
+        "spec.loader.exec_module(module)\n"
+        "module._snapshot_from_config = lambda *_, **__: {'instruction_text': '', 'content_ref': 'gate'}\n"
+        "module.instructions_store()\n"
+        "import instructions_session\n"
+        "def launch(command, argv, state_root, host, snapshot, **more):\n"
+        "    print('HANDED ' + json.dumps({'session': more['env'].get('AGENT_LAUNCH_REVIEW'),\n"
+        "                                  'record': more.get('launch_environment')}))\n"
+        "    return 0\n"
+        "instructions_session.launch = launch\n"
+        "raise SystemExit(module.main(sys.argv[2:]))\n"
+    )
+    ran = invoke(
+        [sys.executable, "-c", driver, str(launcher), "--config", str(launching),
+         "--preset", "gate-deep-same", "--yes", "claude"],
+        env={**plain, "AGENT_BIOS_PRIVATE_INSTRUCTIONS": "1"},
+    )
+    handed = next((line[7:] for line in ran.stdout.splitlines() if line.startswith("HANDED ")), None)
+    try:
+        handed = json.loads(handed or "")
+        session_value = json.loads(handed["session"])
+    except (ValueError, KeyError, TypeError):
+        session_value = None
+    expected = {
+        "schema": 1, "host": "claude", "config": str(launching), "family": "same", "frontier": frontier,
+    }
+    if session_value != expected or handed["record"] != {"AGENT_LAUNCH_REVIEW": handed["session"]}:
+        mark_fail(
+            f"agent-launch, a launch that takes an instruction snapshot: handed {handed!r}, "
+            f"want {expected} for the session and the same value for its record: exit "
+            f"{ran.returncode} {ran.stderr[-300:]!r}"
+        )
 
     # A review folder can sit where a reviewer may write (a Codex reviewer writes under the
     # temporary folders), so the entry follows no entry of it elsewhere. A link is refused
@@ -16748,6 +17113,7 @@ def review_entry(fx):
     swapped = folder_of("swapped", {"mover": []})
     (swapped / "mover.md").write_text(f"reviewer: mover\nswap: {swapped} {elsewhere}\n")
     ran = run(swapped)
+    rows = ran.stdout.splitlines()
     moved = work / "swapped.moved"
     try:
         states = {
@@ -16756,19 +17122,32 @@ def review_entry(fx):
         }
     except (OSError, ValueError, KeyError):
         states = None
-    if ran.returncode != 0 or list(elsewhere.iterdir()) or states != {"mover": "ok"}:
+    if (
+        ran.returncode != 1 or list(elsewhere.iterdir()) or states != {"mover": "ok"}
+        or not rows or not rows[-1].startswith(f"{swapped} was moved or replaced while the reviewers ran")
+        or not any(row.startswith("mover: ok — ") and row.endswith(" — mover.report.md") for row in rows)
+    ):
         mark_fail(
             f"review entry, a reviewer that puts a link to another folder where the review "
             f"folder was: exit {ran.returncode}, the other folder holds "
             f"{sorted(path.name for path in elsewhere.iterdir())}, the folder the entry "
-            f"opened records {states}: {ran.stderr[-200:]!r}"
+            f"opened records {states}, rows {rows[2:]}: {ran.stderr[-200:]!r}"
+        )
+    # Put back where it was, the folder is complete: its reviewer has its report.
+    swapped.unlink()
+    moved.rename(swapped)
+    ran = run(swapped)
+    if ran.returncode != 0 or count("codex", "mover") != 1:
+        mark_fail(
+            f"review entry, the moved folder put back: exit {ran.returncode}, "
+            f"{count('codex', 'mover')} starts, want the review complete with nothing started"
         )
 
     # Stopped while a reviewer is still at work, the entry leaves nothing running, keeps
     # the report that was in, and records the stopped reviewer as without one. The finished
     # reviewer is in the status file before the stop: the entry records each one as it ends.
     clear_calls()
-    halted = folder_of("halted", {"quick": [], "slow": ["hang: yes"]})
+    halted = folder_of("halted", {"quick": [], "slow": ["hang: yes", "partial: yes"]})
     stopped = subprocess.Popen(
         [sys.executable, str(launcher), "--config", str(profile), flag, str(halted), "claude"],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=plain,
@@ -16792,10 +17171,26 @@ def review_entry(fx):
         else:
             reviewer_folder = (calls / "codex" / "slow.cwd").read_text().strip()
             child = int((calls / "codex" / "slow.pid").read_text().strip())
-            stopped.send_signal(signal.SIGTERM)
+            # One run works on a folder at a time.
+            busy = run(halted)
+            if (
+                busy.returncode != 2 or busy.stdout or count("codex", "slow") != 1
+                or "another run of this command is at work on" not in busy.stderr
+            ):
+                mark_fail(
+                    f"review entry, a second run on a folder a run is at work on: exit "
+                    f"{busy.returncode}, want a refusal that starts nothing: {busy.stderr[-200:]!r}"
+                )
+            # Two signals, held back and let through together: the second arrives while
+            # the entry is acting on the first, and changes nothing.
+            for number in (signal.SIGSTOP, signal.SIGHUP, signal.SIGTERM, signal.SIGCONT):
+                stopped.send_signal(number)
             status = stopped.wait(timeout=60)
-            if status != 128 + signal.SIGTERM:
-                mark_fail(f"review entry exited {status} when stopped, want {128 + signal.SIGTERM}")
+            if status not in (128 + signal.SIGHUP, 128 + signal.SIGTERM):
+                mark_fail(
+                    f"review entry exited {status} when stopped, want {128 + signal.SIGHUP} or "
+                    f"{128 + signal.SIGTERM}"
+                )
             try:
                 os.kill(child, 0)
             except ProcessLookupError:
@@ -16809,6 +17204,8 @@ def review_entry(fx):
             states = {name: entry.get("state") for name, entry in state.get("reviewers", {}).items()}
             if states != {"quick": "ok", "slow": "failed"}:
                 mark_fail(f"review entry, stopped: status.json records {states}, want quick ok and slow failed")
+            if "half a report" not in (halted / "slow.report.md").read_text():
+                mark_fail("review entry, stopped: the stopped reviewer's half-written report is not in its file")
     finally:
         if stopped.poll() is None:
             stopped.kill()
@@ -16843,6 +17240,7 @@ def reviewer_runner(fx):
             "touch written-by-reviewer\n"
             "if [ -n \"${GATE_REVIEWER_HANG:-}\" ]; then touch \"$out/started\"; exec sleep 60; fi\n"
             "if [ -n \"${GATE_REVIEWER_LOCK:-}\" ]; then mkdir locked; touch locked/kept; chmod 555 locked; fi\n"
+            "if [ -n \"${GATE_REVIEWER_CHILD:-}\" ]; then (trap '' TERM; sleep 60) & echo $! > \"$out/child\"; fi\n"
             "cat > \"$out/stdin\"\n"
             f"echo report-from-{host}\n"
             "exit ${GATE_REVIEWER_EXIT:-7}\n"
@@ -16881,6 +17279,20 @@ def reviewer_runner(fx):
             "--strict-mcp-config", "--no-session-persistence", "--settings", settings,
         ],
     }
+    # A caller that ignores SIGCHLD: the runner still waits for its CLI and returns its
+    # status, where a CLI the system had reaped would leave it nothing to wait for.
+    if hasattr(signal, "SIGCHLD"):
+        ran = invoke(
+            [sys.executable, "-c", CHILD_SIGNAL_IGNORED_DRIVER, str(launcher), "--config",
+             str(runner_profile), flag, "codex", "gate-model", "gate-effort"],
+            input_text="packet\n", env=env,
+        )
+        if ran.returncode != 7 or ran.stdout.splitlines() != ["report-from-codex", "CHILD-SIGNAL ignored"]:
+            mark_fail(
+                f"agent-launch reviewer runner, started by a caller that ignores SIGCHLD: exit "
+                f"{ran.returncode}, stdout {ran.stdout[:200]!r}, stderr {ran.stderr.strip()[-300:]!r}; "
+                f"want the CLI's own 7, its report, and the caller's handling put back"
+            )
     for host in ("codex", "claude"):
         _, calls = recorders[host]
         ran = invoke(
@@ -16949,40 +17361,214 @@ def reviewer_runner(fx):
     # Stopped mid-review, the runner still owns what it started: the CLI is gone and so
     # is the folder.
     recorder, calls = recorders["codex"]
-    for stale in ("started", "cwd", "pid"):
-        (calls / stale).unlink(missing_ok=True)
-    hung = subprocess.Popen(
-        [sys.executable, str(launcher), "--config", str(runner_profile),
-         flag, "codex", "gate-model", "gate-effort"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        env={**(env or os.environ), "GATE_REVIEWER_HANG": "1"},
+    # Two signals held back and let through together arrive one inside the handling of
+    # the other: the second changes nothing, and the runner still ends what it started.
+    # The signal that stops the command marks it as leaving by itself, so the same holds
+    # with the mark of the stoppable part taken away, which the last case does.
+    together = (signal.SIGSTOP, signal.SIGHUP, signal.SIGTERM, signal.SIGCONT)
+    either = (128 + signal.SIGHUP, 128 + signal.SIGTERM)
+    unmarked_driver = (
+        "import contextlib, importlib.util, sys\n"
+        "spec = importlib.util.spec_from_file_location('agent_launch_under_check', sys.argv[1])\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "sys.modules[spec.name] = module\n"
+        "spec.loader.exec_module(module)\n"
+        "@contextlib.contextmanager\n"
+        "def unmarked(self):\n"
+        "    yield\n"
+        "module.TerminationSignals.stoppable = unmarked\n"
+        "raise SystemExit(module.main(sys.argv[2:]))\n"
     )
-    try:
-        deadline = time.monotonic() + 30
-        while not (calls / "started").exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        if not (calls / "started").exists():
-            mark_fail("agent-launch reviewer runner never started the CLI in the stop scenario")
-        else:
-            folder = (calls / "cwd").read_text().strip()
-            child = int((calls / "pid").read_text().strip())
-            hung.send_signal(signal.SIGTERM)
-            status = hung.wait(timeout=30)
-            if status != 128 + signal.SIGTERM:
-                mark_fail(f"agent-launch reviewer runner exited {status} when stopped, want {128 + signal.SIGTERM}")
-            if os.path.exists(folder):
-                mark_fail(f"agent-launch reviewer runner left the folder behind when stopped: {folder}")
-            try:
-                os.kill(child, 0)
-            except ProcessLookupError:
-                pass
+    for how, sent, wanted, started_by in (
+        ("one signal", (signal.SIGTERM,), (128 + signal.SIGTERM,), [sys.executable, str(launcher)]),
+        ("two signals let through together", together, either, [sys.executable, str(launcher)]),
+        ("two signals let through together, by the stopping signal's own mark", together, either,
+         [sys.executable, "-c", unmarked_driver, str(launcher)]),
+    ):
+        for stale in ("started", "cwd", "pid"):
+            (calls / stale).unlink(missing_ok=True)
+        hung = subprocess.Popen(
+            [*started_by, "--config", str(runner_profile),
+             flag, "codex", "gate-model", "gate-effort"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env={**(env or os.environ), "GATE_REVIEWER_HANG": "1"},
+        )
+        try:
+            deadline = time.monotonic() + 30
+            while not (calls / "started").exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if not (calls / "started").exists():
+                mark_fail("agent-launch reviewer runner never started the CLI in the stop scenario")
             else:
-                mark_fail(f"agent-launch reviewer runner left its CLI running when stopped (pid {child})")
-                os.kill(child, signal.SIGKILL)
-    finally:
-        if hung.poll() is None:
-            hung.kill()
-            hung.wait()
+                folder = (calls / "cwd").read_text().strip()
+                child = int((calls / "pid").read_text().strip())
+                for number in sent:
+                    hung.send_signal(number)
+                status = hung.wait(timeout=30)
+                if status not in wanted:
+                    mark_fail(f"agent-launch reviewer runner exited {status} when stopped by {how}, want one of {wanted}")
+                if os.path.exists(folder):
+                    mark_fail(f"agent-launch reviewer runner left the folder behind when stopped by {how}: {folder}")
+                try:
+                    os.kill(child, 0)
+                except ProcessLookupError:
+                    pass
+                else:
+                    mark_fail(f"agent-launch reviewer runner left its CLI running when stopped by {how} (pid {child})")
+                    os.kill(child, signal.SIGKILL)
+        finally:
+            if hung.poll() is None:
+                hung.kill()
+                hung.wait()
+    # What a CLI left running goes with it, a child that ignores SIGTERM included, and at
+    # once: the CLI has ended, so nothing is waited for. The same holds where Python has
+    # no `waitid` (macOS before 3.13) and the kernel's queue says the CLI has ended; the
+    # second case takes `waitid` away to run that path.
+    no_waitid_driver = (
+        "import importlib.util, os, sys\n"
+        "if hasattr(os, 'waitid'):\n"
+        "    del os.waitid\n"
+        "spec = importlib.util.spec_from_file_location('agent_launch_under_check', sys.argv[1])\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "sys.modules[spec.name] = module\n"
+        "spec.loader.exec_module(module)\n"
+        "raise SystemExit(module.main(sys.argv[2:]))\n"
+    )
+    left_cases = [("as this Python has it", [sys.executable, str(launcher)])]
+    if hasattr(select, "kqueue"):
+        left_cases.append(("without waitid", [sys.executable, "-c", no_waitid_driver, str(launcher)]))
+    for label, started_by in left_cases:
+        (calls / "child").unlink(missing_ok=True)
+        began = time.monotonic()
+        ran = invoke(
+            [*started_by, "--config", str(runner_profile), flag, "codex", "gate-model", "gate-effort"],
+            input_text="packet\n", env={**(env or os.environ), "GATE_REVIEWER_CHILD": "1"},
+        )
+        took = time.monotonic() - began
+        left_pid = int((calls / "child").read_text()) if (calls / "child").exists() else None
+        gone = left_pid is not None
+        deadline = time.monotonic() + 3
+        while gone and time.monotonic() < deadline:
+            try:
+                os.kill(left_pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            gone = False
+        if ran.returncode != 7 or not gone or took > 8:
+            mark_fail(
+                f"agent-launch reviewer runner, a child its CLI left running, {label}: exit "
+                f"{ran.returncode} after {took:.1f} s, child {left_pid} "
+                f"{'gone' if gone else 'still there'}; want the CLI's own 7, the child gone, and no wait"
+            )
+            if left_pid is not None and not gone:
+                with contextlib.suppress(OSError):
+                    os.kill(left_pid, signal.SIGKILL)
+    # macOS signals a group member by member and misses the child of a member that is in
+    # the middle of fork, so there the kill repeats until the group answers that nobody
+    # is left. A member that does nothing but fork is run against it several times; it
+    # ends by itself after a few seconds, so one that got away runs no longer than that.
+    forking = work / "forking-member.py"
+    forking.write_text(
+        "import os, sys, time\n"
+        "end = time.time() + 4\n"
+        "while time.time() < end:\n"
+        "    if os.fork() > 0:\n"
+        "        os._exit(0)\n"
+    )
+    fork_driver = (
+        "import importlib.util, os, signal, subprocess, sys, time\n"
+        "spec = importlib.util.spec_from_file_location('agent_launch_under_check', sys.argv[1])\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "sys.modules[spec.name] = module\n"
+        "spec.loader.exec_module(module)\n"
+        "def members(group):\n"
+        "    listed = subprocess.run(['ps', '-A', '-o', 'pgid=,stat='], capture_output=True, text=True).stdout\n"
+        "    rows = [row.split() for row in listed.splitlines()]\n"
+        "    return sum(1 for row in rows if len(row) == 2 and row[0] == str(group) and not row[1].startswith('Z'))\n"
+        "left = 0\n"
+        "for _ in range(int(sys.argv[3])):\n"
+        "    cli = subprocess.Popen(['/bin/sh', '-c', '\"$0\" \"$1\" & sleep 0.05; exit 0', sys.executable, sys.argv[2]],\n"
+        "                           stdin=subprocess.DEVNULL, start_new_session=True)\n"
+        "    module.ended_unreaped(cli, None)\n"
+        "    module.end_process_group(cli)\n"
+        "    time.sleep(0.2)\n"
+        "    if members(cli.pid):\n"
+        "        time.sleep(1)\n"
+        "        if members(cli.pid):\n"
+        "            left += 1\n"
+        "            deadline = time.monotonic() + 6\n"
+        "            while members(cli.pid) and time.monotonic() < deadline:\n"
+        "                try:\n"
+        "                    os.killpg(cli.pid, signal.SIGKILL)\n"
+        "                except OSError:\n"
+        "                    pass\n"
+        "                time.sleep(0.01)\n"
+        "print('LEFT', left)\n"
+    )
+    if hasattr(os, "killpg"):
+        ran = invoke([sys.executable, "-c", fork_driver, str(launcher), str(forking), "12"], env=env)
+        if ran.returncode != 0 or ran.stdout.splitlines()[-1:] != ["LEFT 0"]:
+            mark_fail(
+                f"agent-launch reviewer runner, a member that keeps forking while its group is "
+                f"ended: printed {ran.stdout.strip()[-80:]!r}, stderr {ran.stderr.strip()[-300:]!r}; "
+                f"want none left in 12 runs"
+            )
+    # A signal that arrives once the runner has begun to clean up changes nothing: the
+    # group is ended and the folder removed, whether the CLI ended by itself or could not
+    # be started. The driver sends the signal from inside the two cleaning steps.
+    cleanup_driver = (
+        "import importlib.util, os, signal, sys\n"
+        "spec = importlib.util.spec_from_file_location('agent_launch_under_check', sys.argv[1])\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "sys.modules[spec.name] = module\n"
+        "spec.loader.exec_module(module)\n"
+        "end_group, remove_tree = module.end_process_group, module.shutil.rmtree\n"
+        "def ending(process):\n"
+        "    os.kill(os.getpid(), signal.SIGTERM)\n"
+        "    return end_group(process)\n"
+        "def removing(folder, *rest, **named):\n"
+        "    print('FOLDER', folder, flush=True)\n"
+        "    os.kill(os.getpid(), signal.SIGTERM)\n"
+        "    return remove_tree(folder, *rest, **named)\n"
+        "module.end_process_group = ending\n"
+        "module.shutil.rmtree = removing\n"
+        "try:\n"
+        "    status = module.main(sys.argv[2:])\n"
+        "except OSError as exc:\n"
+        "    status = 70\n"
+        "print('STATUS', status, flush=True)\n"
+    )
+    unstartable = work / "unstartable-cli"
+    unstartable.write_text("#!/nonexistent/interpreter-of-the-gate\n")
+    unstartable.chmod(0o755)
+    unstartable_profile = work / "unstartable.toml"
+    unstartable_profile.write_text(
+        rewired.replace(f"command = {json.dumps(str(recorders['codex'][0]))}",
+                        f"command = {json.dumps(str(unstartable))}")
+    )
+    for label, using, want_status in (
+        ("after its CLI ended", runner_profile, 7), ("after its CLI could not be started", unstartable_profile, 70),
+    ):
+        ran = invoke(
+            [sys.executable, "-c", cleanup_driver, str(launcher), "--config", str(using),
+             flag, "codex", "gate-model", "gate-effort"],
+            input_text="packet\n", env=env,
+        )
+        rows = ran.stdout.splitlines()
+        folders = [row.split(" ", 1)[1] for row in rows if row.startswith("FOLDER ")]
+        if (
+            rows[-1:] != [f"STATUS {want_status}"] or len(folders) != 1
+            or os.path.exists(folders[0])
+        ):
+            mark_fail(
+                f"agent-launch reviewer runner, a signal while it cleans up {label}: printed "
+                f"{rows[-3:]}, stderr {ran.stderr.strip()[-300:]!r}; want STATUS {want_status} "
+                f"and the reviewer's folder removed"
+            )
+            for folder in folders:
+                shutil.rmtree(folder, ignore_errors=True)
     # The entry a session is given is typed into a shell, so it is run through one: a
     # frontier model whose identifier has a space, in a profile under a folder with a
     # space, has to reach the CLI as one model argument with the packet behind it.
@@ -17049,6 +17635,43 @@ def reviewer_runner(fx):
                 f"agent-launch review entry, typed into a shell as printed, did not reach "
                 f"the CLI with its model as one argument and the packet on stdin: exit "
                 f"{typed.returncode}, model {model!r}, stdin {got!r}, report {report!r}, "
+                f"{typed.stderr.strip()[-200:]!r}; typed {entry!r}"
+            )
+        # The procedure a launch carries in its contract names the same entry, word for
+        # word, so what was typed above is what a launched session types.
+        launcher_module.PINNED_CONFIG = pathlib.Path(os.path.abspath(spaced))
+        try:
+            contract = launcher_module.run_contract(
+                launcher_module.build_plan(launcher_module.load_config(spaced), "claude", "deep-review")
+            )
+        except Exception as exc:  # noqa: BLE001 — a preset that will not build is the finding
+            contract = ""
+            mark_fail(f"agent-launch deep-review on a profile under a folder with a space did not build: {exc!r}")
+        finally:
+            launcher_module.PINNED_CONFIG = None
+        carried = re.search(r"Then run (.+?) followed by the path of that folder", contract)
+        if contract and (carried is None or carried.group(1) != entry):
+            mark_fail(
+                f"agent-launch deep-review contract carries the entry "
+                f"{carried.group(1) if carried else None!r}; the choice printed {entry!r}"
+            )
+    # A profile whose name holds a character the shell would expand reaches the entry as it
+    # is written, in a word without a space.
+    dollar = work / "team$UNIT.toml"
+    dollar.write_text(rewired)
+    expanding = {**typed_env, "UNIT": "42"}
+    printed, entry = entry_from(["--config", str(dollar)], expanding)
+    if entry is None:
+        mark_fail(
+            f"agent-launch review entry: nothing to run for a profile named with a dollar "
+            f"sign: exit {printed.returncode}, {printed.stderr.strip()[:200]!r}"
+        )
+    else:
+        typed, report = typed_review(entry, "dollar", "claude", expanding)
+        if typed.returncode != 0 or report != "report-from-codex\n":
+            mark_fail(
+                f"agent-launch review entry for a profile named with a dollar sign, typed "
+                f"into a shell as printed: exit {typed.returncode}, {report!r}, "
                 f"{typed.stderr.strip()[-200:]!r}; typed {entry!r}"
             )
     # An entry names the profile the launch read, so each one is typed as printed where a
@@ -17177,9 +17800,10 @@ def review_choice(fx):
         "else. Write every path in a packet as an absolute path: a reviewer starts in an "
         "empty folder of its own. Require in each packet that every finding carry one of "
         f"blocker, high, medium, low, info. Then run {entry} followed by the path of that "
-        "folder, and wait for it to end: it starts every reviewer together, each a fresh "
-        "process on a frontier-tier model at xhigh effort, and one reviewer can take "
-        "several minutes. Its output says which settings it used, where the reviewers ran "
+        "folder, in the background or with a time limit of an hour, and wait for it to end: "
+        "it starts every reviewer together, each a fresh process on a frontier-tier model at "
+        "xhigh effort, and one reviewer often takes ten minutes or more. "
+        "Its output says which settings it used, where the reviewers ran "
         "and how each one ended, names the file that holds each report, and ends with the "
         "step that follows; take that step."
     )
@@ -17342,8 +17966,7 @@ def review_choice(fx):
         "K4 yes — house/rules.txt (1 matches)",
     ]
     answers("a declaration in the target", declared / "lib", ["uncommitted"],
-            [f"Declaration: {declaration}, changed in this target: what it declared before "
-             "applies as well", *yes_lines])
+            [f"Declaration: {declaration}", *yes_lines])
     git(declared, "add", ".agent-launch.toml")
     git(declared, "commit", "-q", "-m", "declare", "--", ".agent-launch.toml")
     answers("a committed declaration", declared, ["uncommitted"],
@@ -17367,14 +17990,20 @@ def review_choice(fx):
     kept = repository("kept", {
         ".agent-launch.toml": '[review_answers]\nK4 = ["house/*"]\n', "house/rules.txt": "one\n",
     })
-    write(kept, {".agent-launch.toml": "[review_answers]\nK4 = []\n", "house/rules.txt": "two\n"})
+    kept_declaration = os.path.join(os.path.realpath(kept), ".agent-launch.toml")
+    write(kept, {".agent-launch.toml": '[review_answers]\nK4 = ["other/*"]\n', "house/rules.txt": "two\n"})
+    answers("a change that puts another rule where the one it falls under was", kept, ["uncommitted"], [
+        f"Declaration: {kept_declaration}, with what it declared in the index",
+        "K4 yes — house/rules.txt (1 matches)",
+    ])
+    write(kept, {".agent-launch.toml": "[review_answers]\nK4 = []\n"})
     answers("a change that drops the rule it falls under", kept, ["uncommitted"],
             ["K4 yes — house/rules.txt (1 matches)"])
     answers("named files, with the rule dropped in the working tree", kept,
             ["files", "house/rules.txt"], ["K4 yes — house/rules.txt (1 matches)"])
     write(kept, {".agent-launch.toml": None})
     answers("a change that deletes the declaration it falls under", kept, ["uncommitted"], [
-        "Declaration: none, changed in this target: what it declared before applies as well",
+        "Declaration: none, with what it declared in the index",
         "K4 yes — house/rules.txt (1 matches)",
     ])
     dropped = commit(kept, {})
@@ -17383,6 +18012,220 @@ def review_choice(fx):
     write(kept, {"house/rules.txt": "three\n"})
     answers("a change after the commit that dropped the rule", kept, ["uncommitted"],
             ["Declaration: none", "K4 no"])
+    # A branch is answered by the rules of the commit it left, a commit by the rules it was
+    # made under, and neither by what the working tree holds by now.
+    branched = repository("branched", {
+        ".agent-launch.toml": '[review_answers]\nK4 = ["house/*"]\n', "house/rules.txt": "one\n",
+    })
+    git(branched, "checkout", "-q", "-b", "work")
+    commit(branched, {".agent-launch.toml": None, "house/rules.txt": "two\n"})
+    answers("a branch that deleted the declaration, against its base", branched, ["base", "main"],
+            ["K4 yes — house/rules.txt (1 matches)"])
+    history = repository("history", {
+        ".agent-launch.toml": '[review_answers]\nK4 = ["house/*"]\n', "house/rules.txt": "one\n",
+    })
+    then = commit(history, {"house/rules.txt": "two\n"})
+    commit(history, {".agent-launch.toml": None})
+    answers("a commit made under a declaration that is gone since", history, ["commit", then], [
+        f"Declaration: .agent-launch.toml at {then[:12]}", "K4 yes — house/rules.txt (1 matches)",
+    ])
+    # The declaration is a file of its own: read through a link it would be one file in the
+    # working tree and another in a commit.
+    linked = repository("linked-declaration", {
+        "config/review.toml": '[review_answers]\nK4 = ["house/*"]\n', "house/rules.txt": "one\n",
+    })
+    (linked / ".agent-launch.toml").symlink_to("config/review.toml")
+    write(linked, {"house/rules.txt": "two\n"})
+    refused("a declaration that is a link", linked, ["uncommitted"], "is a link")
+    (linked / ".agent-launch.toml").unlink()
+    (linked / ".agent-launch.toml").mkdir()
+    refused("a declaration that is a folder", linked, ["uncommitted"], "is not a file")
+    # Named files are answered by their own repository, one repository at a time.
+    apart = repository("apart", {
+        ".agent-launch.toml": '[review_answers]\nK4 = ["house/*"]\n', "house/rules.txt": "one\n",
+    })
+    answers("a file of another repository", quiet, ["files", str(apart / "house/rules.txt")], [
+        f"Declaration: {os.path.join(os.path.realpath(apart), '.agent-launch.toml')}",
+        f"K4 yes — {apart / 'house/rules.txt'} (1 matches)",
+    ])
+    refused("files of two repositories", quiet, ["files", "app.py", str(apart / "house/rules.txt")],
+            "in more than one repository")
+
+    # What the staged files hold counts where the working tree has put it back.
+    staged = repository("staged", {"app.py": "value = 1\n"})
+    write(staged, {"app.py": "value = 1\nos.remove(p)\n"})
+    git(staged, "add", "app.py")
+    write(staged, {"app.py": "value = 1\n"})
+    answers("a staged change the working tree has put back", staged, ["uncommitted"], [
+        "Target: uncommitted (0 files, 0 lines added, 0 removed; as staged: 1 files, 1 lines "
+        "added, 0 removed)",
+        "K1 yes — staged: app.py:2 os.remove(p) (1 matches)",
+    ])
+    # A commit whose parent is not in the clone has no earlier side to read.
+    git(work, "clone", "-q", "--depth", "1", f"file://{os.path.realpath(history)}", "shallow")
+    refused("a commit whose parent is not in the clone", work / "shallow", ["commit", "HEAD"],
+            "is not in this clone")
+    # A submodule its repository tells git to pass over is a changed path all the same.
+    vendored = repository("vendored")
+    write(vendored, {
+        ".gitmodules": '[submodule "vendor/lib"]\n\tpath = vendor/lib\n\turl = ./lib\n\tignore = all\n',
+        ".agent-launch.toml": '[review_answers]\nK4 = ["vendor/*"]\n',
+    })
+    git(vendored, "add", "-A")
+    git(vendored, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},vendor/lib")
+    git(vendored, "commit", "-q", "-m", "gate")
+    git(vendored, "update-index", "--cacheinfo", f"160000,{'2' * 40},vendor/lib")
+    git(vendored, "commit", "-q", "-m", "gate")
+    answers("a submodule its repository tells git to pass over", vendored, ["commit", "HEAD"],
+            ["K4 yes — vendor/lib (1 matches)"])
+
+    # How a change is spelled. Each of these is one edit to what the questions read.
+    bare_line = repository("bare-line", {"keep.py": "x = 1\n"})
+    (bare_line / "app.py").write_text("os.remove(p)")
+    for words in (["uncommitted"], ["files", "app.py"]):
+        answers(f"a last line without a line break, {words[0]}", bare_line, words,
+                ["K1 yes — app.py:1 os.remove(p) (1 matches)"])
+    typed = repository("typed", {"elsewhere.py": "x = 1\n"})
+    (typed / "app.py").symlink_to("elsewhere.py")
+    commit(typed, {})
+    (typed / "app.py").unlink()
+    write(typed, {"app.py": "os.remove(p)\n"})
+    answers("a link that becomes a file", typed, ["uncommitted"],
+            ["K1 yes — app.py:1 os.remove(p) (1 matches)"])
+    renamed = repository("renamed", {"app.py": 'x = 1\ny = 2\nz = 3\nkeep = True\nFLAG = "--old"\n'})
+    git(renamed, "mv", "app.py", "notes.md")
+    write(renamed, {"notes.md": "x = 1\ny = 2\nz = 3\nkeep = True\n"})
+    answers("a rename into a document that drops an option", renamed, ["uncommitted"],
+            ["K3 yes — --old app.py:5 (1 matches)"])
+    housed = repository("housed", {
+        "AGENTS.md": "one\n", "sub/CLAUDE.local.md": "one\n", ".claude/rules/style.md": "one\n",
+    })
+    for name in ("AGENTS.md", "sub/CLAUDE.local.md", ".claude/rules/style.md"):
+        write(housed, {name: "two\n"})
+        answers(f"a change to {name}", housed, ["files", name], [f"K4 yes — {name} (1 matches)"])
+    stored = repository("stored", {"out.snap": "one\n", "deep/x.golden": "one\n"})
+    write(stored, {"out.snap": "two\n"})
+    answers("a stored output named by its suffix alone", stored, ["uncommitted"],
+            ["K2 yes — out.snap (1 matches)"])
+    answers("a stored output named by its suffix alone, in a folder", stored, ["files", "deep/x.golden"],
+            ["K2 yes — deep/x.golden (1 matches)"])
+    mentioned = repository("mentioned", {"app.py": 'FLAG = "--gone"\nvalue = 1\n'})
+    write(mentioned, {"app.py": '# "--gone" went with the old parser\nvalue = 1\n'})
+    answers("a removed option a comment still mentions", mentioned, ["uncommitted"],
+            ["K3 yes — --gone app.py:1 (1 matches)"])
+    keyed = repository("keyed", {
+        ".agent-launch.toml": '[review_answers]\nK3 = ["api/*"]\n',
+        "api/one.json": '{"name": 1, "size": 2}\n', "api/conf.toml": "[old]\nx = 1\n",
+    })
+    write(keyed, {"api/one.json": '{"size": 2}\n', "api/conf.toml": "[new]\nx = 1\n"})
+    answers("a key on a line with others, and a table header", keyed, ["uncommitted"],
+            ["K3 yes — old api/conf.toml:1 (2 matches)"])
+    worded = repository("worded", {
+        "app.py": 'OUT = "--out_dir"\nMODE = os.environ.get("app_mode")\nvalue = 1\n',
+    })
+    write(worded, {"app.py": "value = 1\n"})
+    answers("an option with an underscore and an environment name in lowercase", worded,
+            ["uncommitted"], ["K3 yes — --out_dir app.py:1 (2 matches)"])
+    scripted = repository("scripted", {"package.json": '{\n  "scripts": {}\n}\n'})
+    write(scripted, {"package.json": '{\n  "scripts": {"clean": "rm -rf dist"}\n}\n'})
+    answers("a destructive script in package.json", scripted, ["uncommitted"],
+            ['K1 yes — package.json:2 "scripts": {"clean": "rm -rf dist"} (1 matches)'])
+    spaced = repository("spaced", {"a.py": "x = 1\n", "b.sh": "echo one\n"})
+    write(spaced, {"a.py": "x = 1\nos.remove (p)\n", "b.sh": 'echo one\nrm "$1"\n'})
+    answers("a call with a space before its bracket, and rm with one argument", spaced,
+            ["uncommitted"], ["K1 yes — a.py:2 os.remove (p) (2 matches)"])
+    # A file is test or code by its place in its repository, however it is named.
+    under_tests = repository("tests", {"keep.py": "x = 1\n"})
+    write(under_tests, {"tool.py": "os.remove(p)\n", "tests/test_tool.py": "os.remove(p)\n"})
+    answers("a file named by its absolute path, in a repository under a folder named tests", quiet,
+            ["files", str(under_tests / "tool.py")],
+            [f"K1 yes — {under_tests / 'tool.py'}:1 os.remove(p) (1 matches)"])
+    answers("a file named through its tests folder", under_tests, ["files", "tests/../tool.py"],
+            ["K1 yes — tests/../tool.py:1 os.remove(p) (1 matches)"])
+    answers("a test named from inside its folder", under_tests / "tests", ["files", "test_tool.py"],
+            ["K1 no"])
+    write(loose, {"tests/t.py": "os.remove(p)\n"})
+    answers("a test outside a repository", loose, ["files", "tests/t.py"], ["K1 no"])
+    answers("a file outside a repository, named from another folder", loose / "tests",
+            ["files", "../x.py"], ["K1 yes — ../x.py:1 os.removedirs(a) (1 matches)"])
+
+    # What the change itself can decide about its review. An attribute through which git
+    # stores a file as other text answers K1 for a code file; text stored two bytes to a
+    # character reads as its characters; a file named like an option is not read as one;
+    # and a pattern that never ends is given up on.
+    encoded = repository("encoded", {"keep.py": "x = 1\n"})
+    body = "import shutil\n\ndef go(p):\n    shutil.rmtree(p)\n"
+    stored_through = (
+        "K1 yes — tool.py is stored through working-tree-encoding, so the lines git holds are "
+        "not the lines that run (1 matches)"
+    )
+    sha = commit(encoded, {
+        ".gitattributes": "tool.py working-tree-encoding=UTF-16LE\n",
+        "tool.py": body + "#" * (59 - len(body)) + "\n",
+    })
+    answers("a file its change stores as other text, committed", encoded, ["commit", sha], [stored_through])
+    write(encoded, {"tool.py": body + "#" * (61 - len(body)) + "\n"})
+    answers("a file its change stores as other text, in the working tree", encoded, ["uncommitted"],
+            [stored_through])
+    wide = repository("wide", {"keep.py": "x = 1\n"})
+    (wide / "cleanup.ps1").write_bytes("Remove-Item -Recurse -Force $target\n".encode("utf-16"))
+    two_bytes = "K1 yes — cleanup.ps1:1 \ufffd\ufffdRemove-Item -Recurse -Force $target (1 matches)"
+    answers("a script stored two bytes to a character", wide, ["uncommitted"], [two_bytes])
+    answers("the same script once committed", wide, ["commit", commit(wide, {})], [two_bytes])
+    optioned = repository("optioned", {"keep.py": "x = 1\n"})
+    write(optioned, {"tool.py": "shutil.rmtree(p)\n", "--asked=built-in": ""})
+    refused("a file whose name reads as an option", optioned, ["files", "tool.py", "--asked=built-in"],
+            "is the name of a file here and reads as an option")
+    answers("the same file written as a path", optioned,
+            ["files", "tool.py", "./--asked=built-in", "--yes-to", "none"], ["Review: deep — K1"])
+    endless = repository("endless", {"keep.py": "x = 1\n"})
+    write(endless, {".agent-launch.toml": "[review_answers]\nK1 = ['(a+)+$']\n",
+                    "tool.py": "x = '" + "a" * 60 + "!'\n"})
+    driver = (
+        "import importlib.util, sys\n"
+        "spec = importlib.util.spec_from_file_location('agent_launch_under_check', sys.argv[1])\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "sys.modules[spec.name] = module\n"
+        "spec.loader.exec_module(module)\n"
+        "module.REVIEW_CHOICE_SECONDS = 2\n"
+        "try:\n"
+        "    raise SystemExit(module.main(sys.argv[2:]))\n"
+        "except module.LaunchError as exc:\n"
+        "    print(f'agent-launch: {exc}', file=sys.stderr)\n"
+        "    raise SystemExit(2)\n"
+    )
+    try:
+        ran = subprocess.run(
+            [sys.executable, "-c", driver, script, "--review-choice", "uncommitted", "--yes-to", "none"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, cwd=str(endless),
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        mark_fail("review choice, a declared pattern that never ends: no answer and no refusal in 60 s")
+    else:
+        if ran.returncode != 2 or ran.stdout or "found no answer in 2 s" not in ran.stderr:
+            mark_fail(
+                f"review choice, a declared pattern that never ends: exit {ran.returncode}, "
+                f"stdout {ran.stdout[:100]!r}, stderr {ran.stderr.strip()[-300:]!r}; want a refusal"
+            )
+
+    # A caller that ignores SIGCHLD: the command still reads what git answered, so a commit
+    # git does not know is refused as one.
+    if hasattr(signal, "SIGCHLD"):
+        ran = subprocess.run(
+            [sys.executable, "-c", CHILD_SIGNAL_IGNORED_DRIVER, script, "--review-choice",
+             "commit", "no-such-commit"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, cwd=str(optioned),
+        )
+        if (
+            ran.returncode != 2 or ran.stdout.splitlines() != ["CHILD-SIGNAL ignored"]
+            or "git knows no commit 'no-such-commit'" not in ran.stderr
+        ):
+            mark_fail(
+                f"review choice, started by a caller that ignores SIGCHLD: exit {ran.returncode}, "
+                f"stdout {ran.stdout[:160]!r}, stderr {ran.stderr.strip()[-300:]!r}; want the "
+                f"refusal for a commit git does not know"
+            )
     # Every changed line is read. An attribute the change itself sets, and a NUL byte in
     # the file, set no line aside: tracked, committed, untracked and named.
     marked = repository("marked", {"app.py": "value = 1\n", "tool.sh": "echo one\n"})
@@ -17412,15 +18255,37 @@ def review_choice(fx):
     ])
     answers("code and session yeses", four, ["uncommitted", "--yes-to", "L4,L2"],
             ["Review: deep — K1, K2, K3, K4, L2, L4"])
+    # One yes decides, whichever question it answers.
+    single = repository("single", {"app.py": "value = 1\n"})
+    write(single, {"app.py": "value = 1\nos.remove(p)\n"})
+    exactly("one code yes", single, ["uncommitted", "--yes-to", "none", "--config", str(named)], [
+        "Target: uncommitted (1 files, 1 lines added, 0 removed)",
+        "Declaration: none",
+        "K1 yes — app.py:2 os.remove(p) (1 matches)", "K2 no", "K3 no", "K4 no",
+        "L1 no  L2 no  L3 no  L4 no", "Review: deep — K1", "", deep,
+    ])
+    answers("one session yes", quiet, ["uncommitted", "--yes-to", "L3", "--config", str(named)],
+            ["L1 no  L2 no  L3 yes  L4 no", "Review: deep — L3", deep])
     for names in ("L5", "L1,L1", ""):
         refused(f"--yes-to {names!r}", quiet, ["uncommitted", "--yes-to", names],
                 "--yes-to does not take")
+    refused("--yes-to given twice", quiet, ["uncommitted", "--yes-to", "L1", "--yes-to", "L2"],
+            "--yes-to is given once")
+    refused("--yes-to with a name it does not take, beside the user's word", quiet,
+            ["uncommitted", "--yes-to", "L5", "--asked", "built-in"], "--yes-to does not take")
     answers("the user asks for the built-in review", four,
             ["uncommitted", "--asked", "built-in", "--yes-to", "L1"],
             ["Review: built-in — the user asked", built_in])
     answers("the user asks for the deep review", quiet,
             ["uncommitted", "--asked", "deep", "--config", str(named)],
             ["Review: deep — the user asked", deep])
+    # The user's word decides beside answers that are all no as well.
+    answers("the user asks for the deep review and every answer is no", quiet,
+            ["uncommitted", "--asked", "deep", "--yes-to", "none", "--config", str(named)],
+            ["Review: deep — the user asked", deep])
+    answers("the user asks for the built-in review and every session answer is no", four,
+            ["uncommitted", "--asked", "built-in", "--yes-to", "none"],
+            ["Review: built-in — the user asked", built_in])
 
     # What is not a target says what to type.
     refused("an unknown ref", quiet, ["base", "no-such-ref"], "git knows no commit 'no-such-ref'")

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import datetime
 import fnmatch
@@ -12,6 +13,7 @@ import json
 import os
 import pathlib
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -471,8 +473,9 @@ DEEP_REVIEW_PROCEDURE = (
     "holds nothing else. Write every path in a packet as an absolute path: a reviewer "
     "starts in an empty folder of its own. Require in each packet that every finding "
     "carry one of {severities}. Then run {command} followed by the path of that folder, "
-    "and wait for it to end: it starts every reviewer together, each a fresh process on a "
-    "frontier-tier model at {effort} effort, and one reviewer can take several minutes. "
+    "in the background or with a time limit of an hour, and wait for it to end: it starts "
+    "every reviewer together, each a fresh process on a frontier-tier model at {effort} "
+    "effort, and one reviewer often takes ten minutes or more. "
     "Its output says which settings it used, where the reviewers ran and how each one "
     "ended, names the file that holds each report, and ends with the step that follows; "
     "take that step"
@@ -1619,16 +1622,170 @@ def reviewer_argv(host: str, executable: str, model: str, effort: str, folder: s
     )
 
 
+class TerminationSignals:
+    """SIGTERM, SIGHUP and an interrupt, for a command that owns the processes it starts.
+    Each one ends the command through SystemExit, so its `finally` runs and ends what it
+    started. Inside `held()` a signal waits for the block to end, so a process the command
+    has just started is on its record before the command leaves. `stoppable()` marks the
+    part of the command a signal may stop: however that part ends, a signal that arrives
+    afterwards changes nothing, so the `finally` that follows runs whole.
+
+    A caller that ignores SIGCHLD hands that on, and the system then reaps each child as
+    it ends: its exit status reads as 0 and its number is free to name another process
+    while the command still signals it. The command reads the status of what it starts,
+    so it takes the default handling of SIGCHLD until `restore()`."""
+
+    def __init__(self) -> None:
+        self.pending: int | None = None
+        self.holding = False
+        # The command is on its way out: a signal has stopped it, or its stoppable part
+        # has ended.
+        self.leaving = False
+        self.previous: dict[int, Any] = {}
+        self.reaped_by_system: int | None = None
+        number = getattr(signal, "SIGCHLD", None)
+        if number is not None and signal.getsignal(number) == signal.SIG_IGN:
+            try:
+                signal.signal(number, signal.SIG_DFL)
+                self.reaped_by_system = number
+            except ValueError:
+                # Not the main thread: the caller owns signals.
+                pass
+        for name in ("SIGTERM", "SIGHUP", "SIGINT"):
+            number = getattr(signal, name, None)
+            if number is None:
+                continue
+            try:
+                self.previous[number] = signal.signal(number, self._stop)
+            except ValueError:
+                # Not the main thread: the caller owns signals, and `finally` still runs
+                # on every exit the command can see.
+                pass
+
+    def _stop(self, signum: int, _frame: Any) -> None:
+        if self.leaving:
+            return
+        if self.holding:
+            self.pending = self.pending or signum
+            return
+        self.leaving = True
+        raise SystemExit(128 + signum)
+
+    @contextlib.contextmanager
+    def held(self):
+        self.holding = True
+        try:
+            yield
+        finally:
+            self.holding = False
+        if self.pending is not None and not self.leaving:
+            self.leaving = True
+            raise SystemExit(128 + self.pending)
+
+    @contextlib.contextmanager
+    def stoppable(self):
+        try:
+            yield
+        except BaseException:
+            self.leaving = True
+            raise
+        self.leaving = True
+
+    def restore(self) -> None:
+        for number, handler in self.previous.items():
+            signal.signal(number, handler)
+        if self.reaped_by_system is not None:
+            signal.signal(self.reaped_by_system, signal.SIG_IGN)
+
+
+def ended_unreaped(process: subprocess.Popen, seconds: float | None) -> bool | None:
+    """Wait for a child to end, for `seconds` at most or without limit for None, and leave
+    it unreaped: until it is reaped its number names it and its process group and nothing
+    else. True once it has ended, False when the time ran out, and None where the platform
+    has no way to wait without reaping (native Windows)."""
+    if os.name == "nt" or not hasattr(os, "killpg"):
+        return None
+    if hasattr(os, "waitid"):
+        ended = os.WEXITED | os.WNOWAIT
+        if seconds is None:
+            os.waitid(os.P_PID, process.pid, ended)
+            return True
+        deadline = time.monotonic() + seconds
+        while os.waitid(os.P_PID, process.pid, ended | os.WNOHANG) is None:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+        return True
+    if hasattr(select, "kqueue"):
+        # macOS has `waitid` from Python 3.13 on; before that the kernel's queue says when
+        # the child has ended, and says so at once for one that already has.
+        queue = select.kqueue()
+        try:
+            exit_of_child = select.kevent(
+                process.pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                select.KQ_NOTE_EXIT,
+            )
+            return bool(queue.control([exit_of_child], 1, seconds))
+        finally:
+            queue.close()
+    return None
+
+
+def end_process_group(process: subprocess.Popen) -> int:
+    """End a process that was started as the leader of a session of its own, with every
+    process still in its group, and return its exit status. What a reviewer's CLI started
+    and left running holds the report file open, so it goes with the CLI.
+
+    The group is signalled only while its leader is not yet reaped: until then the
+    leader's number names this group and nothing else. Where the platform has no way to
+    wait for a process without reaping it (native Windows), the leader alone is ended and
+    what it started stays as it is."""
+    if process.returncode is not None:
+        return process.returncode
+
+    def signal_group(number: int) -> bool:
+        try:
+            os.killpg(process.pid, number)
+        except (ProcessLookupError, PermissionError):
+            # No member this user can signal is left: macOS answers with the second for a
+            # group whose members have all ended.
+            return False
+        return True
+
+    if ended_unreaped(process, 0) is None:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        return process.wait()
+    signal_group(signal.SIGTERM)
+    ended_unreaped(process, 10)
+    # macOS signals a group member by member, and a child whose parent was in the middle
+    # of fork gets none of it. macOS also answers that no member is left once all have
+    # ended, so there the kill is repeated until that answer.
+    deadline = time.monotonic() + 5
+    while (
+        signal_group(signal.SIGKILL) and sys.platform == "darwin"
+        and time.monotonic() < deadline
+    ):
+        time.sleep(0.01)
+    return process.wait()
+
+
 def run_reviewer_command(host: str, model: str, effort: str, config_path: pathlib.Path) -> int:
     """Run one reviewer to completion: packet on stdin, report on stdout, the CLI's exit
     status returned.
 
-    The runner makes the reviewer's folder, starts the host's CLI inside it, and removes
-    the folder when the CLI exits or a signal it handles (SIGTERM, SIGHUP) stops the
-    runner, so the report reaches the caller through stdout. A folder it cannot remove,
-    such as one holding a directory the reviewer made read-only, stays, and one line on
-    stderr names it. A stop that gives the process no turn, such as SIGKILL or the
-    process termination of native Windows, leaves the folder and the CLI as they were."""
+    The runner makes the reviewer's folder, starts the host's CLI inside it as the leader
+    of a session of its own, and when the CLI exits or a signal it handles (SIGTERM,
+    SIGHUP, an interrupt) stops the runner, it ends what is left of that process group and
+    removes the folder, so the report reaches the caller through stdout and nothing the
+    reviewer started writes to it afterwards. A folder it cannot remove, such as one
+    holding a directory the reviewer made read-only, stays, and one line on stderr names
+    it. A stop that gives the process no turn, such as SIGKILL or the process termination
+    of native Windows, leaves the folder and the CLI as they were."""
     if host not in LAUNCH_HOSTS:
         raise LaunchError(
             f"no reviewer runs on host {host!r}; known hosts: {', '.join(LAUNCH_HOSTS)}"
@@ -1641,44 +1798,35 @@ def run_reviewer_command(host: str, model: str, effort: str, config_path: pathli
             "reviewer runs under its tool list alone",
             file=sys.stderr,
         )
-
-    def stop(signum: int, _frame: Any) -> NoReturn:
-        raise SystemExit(128 + signum)
-
-    restore = {}
-    for name in ("SIGTERM", "SIGHUP"):
-        number = getattr(signal, name, None)
-        if number is not None:
-            try:
-                restore[number] = signal.signal(number, stop)
-            except ValueError:
-                # Not the main thread: the caller owns signals, and `finally` still runs
-                # on every exit this function can see.
-                pass
-    folder = tempfile.mkdtemp(prefix="reviewer-")
+    signals = TerminationSignals()
+    folder = None
     process = None
+    status = 1
     try:
-        process = subprocess.Popen(
-            reviewer_argv(host, executable, model, effort, folder), cwd=folder,
-            env=environment_without_review_settings(),
-        )
-        return process.wait()
-    finally:
-        if process is not None and process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
+        with signals.stoppable():
+            with signals.held():
+                folder = tempfile.mkdtemp(prefix="reviewer-")
+                process = subprocess.Popen(
+                    reviewer_argv(host, executable, model, effort, folder), cwd=folder,
+                    env=environment_without_review_settings(),
+                    start_new_session=os.name != "nt",
+                )
+            # Wait for the CLI and leave it unreaped: `end_process_group` reaps it once
+            # what it left running is gone.
+            if ended_unreaped(process, None) is None:
                 process.wait()
-        shutil.rmtree(folder, ignore_errors=True)
-        if os.path.lexists(folder):
-            print(
-                f"agent-launch: the reviewer's folder could not be removed: {folder}",
-                file=sys.stderr,
-            )
-        for number, handler in restore.items():
-            signal.signal(number, handler)
+    finally:
+        if process is not None:
+            status = end_process_group(process)
+        if folder is not None:
+            shutil.rmtree(folder, ignore_errors=True)
+            if os.path.lexists(folder):
+                print(
+                    f"agent-launch: the reviewer's folder could not be removed: {folder}",
+                    file=sys.stderr,
+                )
+        signals.restore()
+    return status
 
 
 REVIEW_FLAG = "--review"
@@ -1687,6 +1835,8 @@ BACKUP_FLAG = "--backup"
 # report is NAME.report.md and what its reviewer wrote on stderr is NAME.stderr.
 REVIEW_STATUS_NAME = "status.json"
 REVIEW_STATUS_SCHEMA = 1
+# The file whose lock one run holds while it works on the folder.
+REVIEW_LOCK_NAME = "status.json.lock"
 REVIEW_REPORT_SUFFIX = ".report.md"
 REVIEW_STDERR_SUFFIX = ".stderr"
 REVIEW_PACKET_SUFFIX = ".md"
@@ -1705,9 +1855,15 @@ REVIEW_NEXT_MISSING = (
     "user can clear, such as a missing sign-in: ask the user, and run the same command "
     "again once it is cleared. A cause that stays, such as a usage limit or a sign-in the "
     f"user is unable to complete: run the same command with {BACKUP_FLAG} NAME added for "
-    "that reviewer, which moves it to the family of this session. An unclear cause: run "
-    "the same command once more. Report each reviewer that ran on the family of this "
-    "session and each uncovered one, with its cause."
+    "that reviewer, which moves it to the family of this session; a reviewer whose row "
+    "already names the host of this session stays uncovered. An unclear cause: run the "
+    "same command once more. Report each reviewer that ran on the family of this session "
+    "and each uncovered one, with its cause."
+)
+REVIEW_NEXT_MOVED = (
+    "{folder} was moved or replaced while the reviewers ran, so the reports are in the "
+    "folder this command opened, wherever it is now. Put that folder back at that path "
+    "and run the same command again: it starts no reviewer whose report is there."
 )
 
 
@@ -1782,6 +1938,10 @@ def settings_review_plan(settings: dict[str, Any]) -> dict[str, Any]:
     }
     if host not in tiers:
         raise LaunchError(f"the launch of this session bound no frontier tier on {host}")
+    if REVIEW_HOST[host] not in tiers:
+        # The launch bound no model there, so no reviewer of this session starts there,
+        # whatever the profile holds by now.
+        family = "same"
     return {
         "host": host, "review_host": REVIEW_HOST[host], "review_family": family,
         "review_family_requested": settings["family"],
@@ -1803,6 +1963,10 @@ def calling_session_review(
     this launcher started. The first one that holds settings for the host this session is
     known to run on decides, and the caller prints which it was."""
     signed = [host for host, sign in SESSION_HOST_SIGNS.items() if env.get(sign)]
+    if named_host is None and len(signed) > 1:
+        # Two signs settle nothing, and settings found in such a shell may be either
+        # session's: the command asks for the host before it reads them.
+        calling_session_host(named_host, env)
     known = named_host or (signed[0] if len(signed) == 1 else None)
     carried = env.get(REVIEW_SETTINGS_ENV)
     if carried:
@@ -1882,6 +2046,7 @@ class ReviewFolder:
                 f"{REVIEW_PACKET_SUFFIX} in a new folder and name that folder"
             )
         self.descriptor: int | None = None
+        self.claimed: int | None = None
         relative = {os.open, os.unlink, os.rename, os.stat} <= os.supports_dir_fd
         if relative and os.listdir in os.supports_fd:
             flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
@@ -1949,10 +2114,49 @@ class ReviewFolder:
                 source, target, src_dir_fd=self.descriptor, dst_dir_fd=self.descriptor
             )
 
+    def claim(self, config_path: pathlib.Path) -> None:
+        """Take the folder for this run, until the process ends. Two runs on one folder
+        would each write the other's reports and status, so the second is refused while
+        the first is at work."""
+        where, at = self._at(REVIEW_LOCK_NAME)
+        flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            self.claimed = os.open(where, flags | getattr(os, "O_BINARY", 0), 0o600, **at)
+        except OSError as exc:
+            raise LaunchError(
+                f"cannot open {self.path / REVIEW_LOCK_NAME} ({exc.strerror or exc}); remove "
+                f"what is there and run this command again"
+            ) from exc
+        locks = lock_platform(config_path).file_locks
+        try:
+            locks.flock(self.claimed, locks.LOCK_EX | locks.LOCK_NB)
+        except BlockingIOError as exc:
+            raise LaunchError(
+                f"another run of this command is at work on {self.path}; wait for it to "
+                f"end, then run this command again"
+            ) from exc
+        except OSError as exc:
+            raise LaunchError(
+                f"cannot lock {self.path / REVIEW_LOCK_NAME} ({exc.strerror or exc}); use a "
+                f"folder on a file system that takes file locks"
+            ) from exc
+
+    def in_place(self) -> bool:
+        """Whether the path this folder was opened by still names it."""
+        if self.descriptor is None:
+            return True
+        try:
+            there = os.lstat(self.path)
+        except OSError:
+            return False
+        here = os.fstat(self.descriptor)
+        return (there.st_dev, there.st_ino) == (here.st_dev, here.st_ino)
+
     def close(self) -> None:
-        if self.descriptor is not None:
-            os.close(self.descriptor)
-            self.descriptor = None
+        for name in ("descriptor", "claimed"):
+            if getattr(self, name) is not None:
+                os.close(getattr(self, name))
+                setattr(self, name, None)
 
 
 def review_packets(held: ReviewFolder) -> dict[str, bytes]:
@@ -1978,7 +2182,8 @@ def review_packets(held: ReviewFolder) -> dict[str, bytes]:
     own = []
     strays = []
     for name, kind in kinds.items():
-        if name in (REVIEW_STATUS_NAME, REVIEW_STATUS_NAME + ".tmp") and kind == "file":
+        own_names = (REVIEW_STATUS_NAME, REVIEW_STATUS_NAME + ".tmp", REVIEW_LOCK_NAME)
+        if name in own_names and kind == "file":
             continue
         produced = next(
             (stem for suffix in (REVIEW_REPORT_SUFFIX, REVIEW_STDERR_SUFFIX)
@@ -2020,18 +2225,27 @@ def read_review_status(held: ReviewFolder) -> dict[str, dict[str, Any]]:
     except ValueError as exc:
         raise LaunchError(f"cannot read {path}: {exc}; use a new folder") from exc
     reviewers = data.get("reviewers") if isinstance(data, dict) else None
-    sound = (
-        isinstance(reviewers, dict) and data.get("schema") == REVIEW_STATUS_SCHEMA
-        and all(
+
+    def sound_entry(entry: Any) -> bool:
+        if not (
             isinstance(entry, dict) and isinstance(entry.get("packet_sha256"), str)
-            and entry.get("state") in ("ok", "failed", "uncovered")
+            and entry.get("state") in ("ok", "failed")
             and isinstance(entry.get("attempts"), list)
             and all(
                 isinstance(attempt, dict) and isinstance(attempt.get("host"), str)
                 for attempt in entry["attempts"]
             )
-            for entry in reviewers.values()
-        )
+        ):
+            return False
+        if entry["state"] != "ok":
+            return True
+        # This command writes `ok` with the attempt that earned it, and no other way.
+        last = entry["attempts"][-1] if entry["attempts"] else {}
+        return last.get("exit") == 0 and isinstance(last.get("report_sha256"), str)
+
+    sound = (
+        isinstance(reviewers, dict) and data.get("schema") == REVIEW_STATUS_SCHEMA
+        and all(sound_entry(entry) for entry in reviewers.values())
     )
     if not sound:
         raise LaunchError(f"{path} is not a status file this command wrote; use a new folder")
@@ -2047,11 +2261,13 @@ def write_review_status(held: ReviewFolder, reviewers: dict[str, dict[str, Any]]
     held.replace(scratch, REVIEW_STATUS_NAME)
 
 
-def review_row(name: str, entry: dict[str, Any], folder: pathlib.Path) -> str:
+def review_row(name: str, entry: dict[str, Any], folder: pathlib.Path | None) -> str:
     """One reviewer's line of the entry's output: its state, the seat and outcome of its
-    last attempt, and the file to read next."""
-    report = folder / f"{name}{REVIEW_REPORT_SUFFIX}"
-    errors = folder / f"{name}{REVIEW_STDERR_SUFFIX}"
+    last attempt, and the file to read next. `folder` is None where the path the folder
+    was opened by names something else by now, and the row then names the file alone."""
+    def named(suffix: str) -> str:
+        return f"{name}{suffix}" if folder is None else str(folder / f"{name}{suffix}")
+
     attempts = entry["attempts"]
     if not attempts:
         return f"{name}: {entry['state']} — no attempt yet"
@@ -2061,14 +2277,44 @@ def review_row(name: str, entry: dict[str, Any], folder: pathlib.Path) -> str:
         f"{seat}, exit {last.get('exit')}, report {last.get('report_bytes', 0)} bytes, "
         f"attempt {len(attempts)}, {last.get('seconds', 0)} s"
     )
+    # What the status file holds is shown as one line: a file in a folder a reviewer can
+    # reach is not the entry's alone.
     if entry["state"] == "ok":
-        return f"{name}: ok — {outcome} — {report}"
-    if entry["state"] == "uncovered":
-        return (
-            f"{name}: uncovered — its last attempt ran on the family of this session: "
-            f"{outcome} — stderr {errors}"
-        )
-    return f"{name}: failed — {outcome} — stderr {errors}"
+        return review_shown(f"{name}: ok — {outcome} — {named(REVIEW_REPORT_SUFFIX)}")
+    return review_shown(f"{name}: failed — {outcome} — stderr {named(REVIEW_STDERR_SUFFIX)}")
+
+
+def reviewers_line(
+    reviewers: dict[str, dict[str, Any]], plan: dict[str, Any], seat: str, models: dict[str, str]
+) -> str:
+    """The Reviewers line of the entry's output: where the reviewers ran, from the last
+    attempt of each. One seat for all of them is named alone; where a backup moved some,
+    each seat is followed by the reviewers whose last attempt ran there."""
+    host = plan["host"]
+    cause = deep_review_cause(plan)
+
+    def where(on: str) -> str:
+        if on != host:
+            return "the other family"
+        if on != seat:
+            return f"the family of this session, moved there with {BACKUP_FLAG}"
+        if cause:
+            return f"the family of this session: {cause}"
+        return "the family of this session, as its launch asked"
+
+    ran: dict[tuple[str, str], list[str]] = {}
+    for name, entry in reviewers.items():
+        if entry["attempts"]:
+            last = entry["attempts"][-1]
+            ran.setdefault((last["host"], last.get("model", "")), []).append(name)
+    if not ran:
+        ran[(seat, models[seat])] = []
+    parts = [
+        f"{on} {model} {DEEP_REVIEW_EFFORT}, {where(on)}"
+        + (f": {', '.join(names)}" if len(ran) > 1 else "")
+        for (on, model), names in sorted(ran.items(), key=lambda item: item[0][0] != seat)
+    ]
+    return review_shown("Reviewers: " + "; ".join(parts))
 
 
 def run_review_command(
@@ -2080,34 +2326,40 @@ def run_review_command(
     stdout says which settings were used, where the reviewers ran, how each one ended,
     and the step that follows.
 
-    A reviewer is done when its last attempt ended with status 0 and a report that says
-    something, for the packet as it reads now. Run again on the same folder, the entry
-    starts the reviewers that are not done, each on the seat of its last attempt; one
-    named with BACKUP_FLAG starts on the host of this session, and where its last attempt
-    already ran there it becomes `uncovered` and nothing starts for it. The status is 0
-    when every packet has its report, 1 when one is without, and a refusal (2) starts
-    nothing."""
+    A reviewer is done when its last attempt ended with status 0 and the report beside
+    its packet is the one that attempt wrote and says something, for the packet as it
+    reads now. Run again on the same folder, the entry starts the reviewers that are not
+    done, each on the seat of its last attempt where that seat still starts a reviewer;
+    one named with BACKUP_FLAG starts on the host of this session. One run works on a
+    folder at a time. The status is 0 when every packet has its report, 1 when one is
+    without, and a refusal (2) starts nothing."""
     folder = pathlib.Path(folder_name).expanduser().absolute()
     held = ReviewFolder(folder)
     packets = review_packets(held)
-    recorded = read_review_status(held)
     source, profile, plan = calling_session_review(named_host, config_path, dict(os.environ))
     host = plan["host"]
     seat = deep_review_seat(plan)
-    models = {host: deep_reviewer_model(host, plan["tiers"])}
-    if plan["review_tiers"]:
-        models[plan["review_host"]] = deep_reviewer_model(plan["review_host"], plan["review_tiers"])
     if deep_seat_command(plan, seat) is None:
         raise LaunchError(
             f"this profile starts no deep reviewer for a session on {host}: neither host's "
             f"CLI resolves ({', '.join(LAUNCH_HOSTS)})"
         )
+    # The seats a reviewer of this run can start on: the route's seat and, for a backup,
+    # the session's own host. A host outside them decides nothing here.
+    models = {
+        on: deep_reviewer_model(on, plan["tiers"] if on == host else plan["review_tiers"])
+        for on in dict.fromkeys((seat, host))
+    }
     unknown = sorted(set(backups) - set(packets))
     if unknown:
         raise LaunchError(
             f"{BACKUP_FLAG} names no packet of {folder}: {', '.join(unknown)}; its packets "
             f"are {', '.join(sorted(packets))}"
         )
+    # The folder is claimed once the command line and the settings are known to be ones
+    # this run can act on, so a refusal before this point leaves the folder as it was.
+    held.claim(config_path)
+    recorded = read_review_status(held)
 
     reviewers: dict[str, dict[str, Any]] = {}
     starts: dict[str, str] = {}
@@ -2117,30 +2369,21 @@ def run_review_command(
         if entry is None or entry["packet_sha256"] != digest:
             entry = {"packet_sha256": digest, "state": "failed", "attempts": []}
         reviewers[name] = entry
-        report = held.read(f"{name}{REVIEW_REPORT_SUFFIX}")
-        done = entry["state"] == "ok" and bool((report or b"").strip())
-        last = entry["attempts"][-1]["host"] if entry["attempts"] else None
+        report = held.read(f"{name}{REVIEW_REPORT_SUFFIX}") or b""
+        last = entry["attempts"][-1] if entry["attempts"] else {}
+        done = (
+            entry["state"] == "ok" and bool(report.strip())
+            and hashlib.sha256(report).hexdigest() == last.get("report_sha256")
+        )
+        if done:
+            continue
+        entry["state"] = "failed"
         if name in backups:
-            if done:
-                raise LaunchError(
-                    f"{name} has its report; {BACKUP_FLAG} moves a reviewer that is without one"
-                )
-            if last == host:
-                entry["state"] = "uncovered"
-            else:
-                starts[name] = host
-        elif not done:
-            entry["state"] = "failed"
-            starts[name] = last if last in models else seat
+            starts[name] = host
+        else:
+            starts[name] = last["host"] if last.get("host") in models else seat
 
-    def stop(signum: int, _frame: Any) -> NoReturn:
-        raise SystemExit(128 + signum)
-
-    restore = {}
-    for signal_name in ("SIGTERM", "SIGHUP"):
-        number = getattr(signal, signal_name, None)
-        if number is not None:
-            restore[number] = signal.signal(number, stop)
+    signals = TerminationSignals()
     runner = [sys.executable, str(pathlib.Path(__file__).resolve()), "--config", str(profile)]
     running: dict[str, tuple[subprocess.Popen, float]] = {}
     ended: set[str] = set()
@@ -2148,70 +2391,108 @@ def run_review_command(
     def record(name: str) -> None:
         """Enter a reviewer that has exited into the status file, as soon as it has: a
         stop that gives this process no turn then leaves the finished ones recorded."""
-        process, began = running[name]
-        said = len((held.read(f"{name}{REVIEW_REPORT_SUFFIX}") or b"").strip())
-        entry = reviewers[name]
-        entry["attempts"].append({
-            "host": starts[name], "model": models[starts[name]],
-            "effort": DEEP_REVIEW_EFFORT, "exit": process.returncode, "report_bytes": said,
-            "seconds": round(time.monotonic() - began),
-        })
-        entry["state"] = "ok" if process.returncode == 0 and said else "failed"
-        ended.add(name)
+        with signals.held():
+            process, began = running[name]
+            report = held.read(f"{name}{REVIEW_REPORT_SUFFIX}") or b""
+            said = len(report.strip())
+            entry = reviewers[name]
+            entry["attempts"].append({
+                "host": starts[name], "model": models[starts[name]],
+                "effort": DEEP_REVIEW_EFFORT, "exit": process.returncode,
+                "report_bytes": said, "report_sha256": hashlib.sha256(report).hexdigest(),
+                "seconds": round(time.monotonic() - began),
+            })
+            entry["state"] = "ok" if process.returncode == 0 and said else "failed"
+            ended.add(name)
+            write_review_status(held, reviewers)
+
+    # Everything that can refuse happens before the first reviewer starts: each output
+    # file is made, and the status file says which reviewers are without a report, so a
+    # run that is cut off leaves no earlier `ok` standing beside a report it did not make.
+    outputs: dict[str, tuple[int, int]] = {}
+    try:
+        for name in starts:
+            report_file = held.own(f"{name}{REVIEW_REPORT_SUFFIX}")
+            try:
+                outputs[name] = (report_file, held.own(f"{name}{REVIEW_STDERR_SUFFIX}"))
+            except LaunchError:
+                os.close(report_file)
+                raise
         write_review_status(held, reviewers)
+    except LaunchError:
+        for report_file, errors_file in outputs.values():
+            os.close(report_file)
+            os.close(errors_file)
+        signals.restore()
+        raise
 
     try:
-        for name, on in starts.items():
-            # The reviewer reads the packet as it was read above, through a file of the
-            # entry's own that is gone once the reviewer holds it.
-            with tempfile.TemporaryFile() as packet:
-                packet.write(packets[name])
-                packet.seek(0)
+        with signals.stoppable():
+            for name, on in starts.items():
+                report_file, errors_file = outputs.pop(name)
+                # The reviewer reads the packet as it was read above, through a file of the
+                # entry's own that is gone once the reviewer holds it.
                 with (
-                    os.fdopen(held.own(f"{name}{REVIEW_REPORT_SUFFIX}"), "wb") as report,
-                    os.fdopen(held.own(f"{name}{REVIEW_STDERR_SUFFIX}"), "wb") as errors,
+                    tempfile.TemporaryFile() as packet,
+                    os.fdopen(report_file, "wb") as report,
+                    os.fdopen(errors_file, "wb") as errors,
                 ):
-                    running[name] = (
-                        subprocess.Popen(
-                            [*runner, RUN_REVIEWER_FLAG, on, models[on], DEEP_REVIEW_EFFORT],
-                            stdin=packet, stdout=report, stderr=errors,
-                        ),
-                        time.monotonic(),
-                    )
-        while len(ended) < len(running):
-            for name, (process, _) in running.items():
-                if name not in ended and process.poll() is not None:
-                    record(name)
-            if len(ended) < len(running):
-                time.sleep(0.2)
+                    packet.write(packets[name])
+                    packet.seek(0)
+                    with signals.held():
+                        running[name] = (
+                            subprocess.Popen(
+                                [*runner, RUN_REVIEWER_FLAG, on, models[on], DEEP_REVIEW_EFFORT],
+                                stdin=packet, stdout=report, stderr=errors,
+                            ),
+                            time.monotonic(),
+                        )
+            while len(ended) < len(running):
+                for name, (process, _) in running.items():
+                    if name not in ended and process.poll() is not None:
+                        record(name)
+                if len(ended) < len(running):
+                    time.sleep(0.2)
     finally:
+        for report_file, errors_file in outputs.values():
+            os.close(report_file)
+            os.close(errors_file)
         left = [name for name in running if name not in ended]
         for name in left:
             if running[name][0].poll() is None:
                 running[name][0].terminate()
         for name in left:
             try:
-                running[name][0].wait(timeout=20)
+                running[name][0].wait(timeout=30)
             except subprocess.TimeoutExpired:
                 running[name][0].kill()
                 running[name][0].wait()
         for name in left:
             record(name)
-        write_review_status(held, reviewers)
-        for number, handler in restore.items():
-            signal.signal(number, handler)
+        signals.restore()
 
-    cause = deep_review_cause(plan)
-    where = (
-        "the other family" if seat != host
-        else f"the family of this session: {cause}" if cause
-        else "the family of this session, as its launch asked"
-    )
+    # A packet that reads differently by now was reviewed as it read before: its reviewer
+    # is not done for the packet as it reads now.
+    changed = {
+        name for name, entry in reviewers.items()
+        if hashlib.sha256(held.read(f"{name}{REVIEW_PACKET_SUFFIX}") or b"").hexdigest()
+        != entry["packet_sha256"]
+    }
+    in_place = held.in_place()
     print(f"Settings: {source}")
-    print(f"Reviewers: {seat} {models[seat]} {DEEP_REVIEW_EFFORT}, {where}")
+    print(reviewers_line(reviewers, plan, seat, models))
     for name, entry in reviewers.items():
-        print(review_row(name, entry, folder))
-    complete = all(entry["state"] == "ok" for entry in reviewers.values())
+        if name in changed:
+            print(
+                f"{name}: changed — its packet reads differently from when its reviewer "
+                f"started; run the same command again to review it as it reads now"
+            )
+        else:
+            print(review_row(name, entry, folder if in_place else None))
+    if not in_place:
+        print(REVIEW_NEXT_MOVED.format(folder=folder))
+        return 1
+    complete = not changed and all(entry["state"] == "ok" for entry in reviewers.values())
     print(REVIEW_NEXT_COMPLETE if complete else REVIEW_NEXT_MISSING)
     return 0 if complete else 1
 
@@ -2243,31 +2524,49 @@ REVIEW_TEST_PATH = re.compile(
     r"|\.test\.[A-Za-z0-9]+$|(^|/)spec/|_spec\.[A-Za-z0-9]+$|\.spec\.[A-Za-z0-9]+$"
 )
 REVIEW_DOCUMENT_SUFFIXES = (
-    ".md", ".markdown", ".rst", ".txt", ".adoc", ".html", ".htm", ".svg", ".json",
-    ".jsonl", ".csv", ".tsv", ".lock",
+    ".md", ".markdown", ".rst", ".txt", ".adoc", ".html", ".htm", ".svg", ".jsonl",
+    ".csv", ".tsv", ".lock",
 )
+# The calls K1 looks for, as text on a changed line: a file or folder removed, renamed,
+# moved or cut short, and the git commands that discard work. The list is what the
+# question means; a repository adds its own in its declaration.
 REVIEW_DESTRUCTIVE_CALLS = tuple(re.compile(pattern) for pattern in (
-    r"shutil\.rmtree", r"\.unlink\(", r"os\.remove\(", r"os\.removedirs\(",
-    r"os\.rmdir\(", r"os\.replace\(", r"os\.rename\(", r"shutil\.move\(",
-    r"\.truncate\(", r"\brm\s+-[A-Za-z]*[rf]", r"\bgit\s+push\b.*(--force|\s-f\b)",
+    r"shutil\.rmtree", r"\.unlink\s*\(", r"os\.remove\s*\(", r"os\.removedirs\s*\(",
+    r"os\.rmdir\s*\(", r"os\.replace\s*\(", r"os\.rename\s*\(", r"shutil\.move\s*\(",
+    r"\.truncate\s*\(", r"\brm\s+[^=\s]", r"\bgit\s+push\b.*(--force|\s-f\b)",
     r"\bpush\s+--force", r"\breset\s+--hard", r"\bgit\s+clean\s+-[A-Za-z]*f",
     r"\bRemove-Item\b",
-    r"\bfs\.(rm|rmSync|unlink|unlinkSync|rmdir|rmdirSync|rename|renameSync)\(",
-    r"\bos\.(Remove|RemoveAll|Rename)\(",
-    r"\bfs::(remove_file|remove_dir|remove_dir_all|rename)\(",
+    r"\bfs\.(rm|rmSync|unlink|unlinkSync|rmdir|rmdirSync|rename|renameSync)\s*\(",
+    r"\bos\.(Remove|RemoveAll|Rename)\s*\(",
+    r"\bfs::(remove_file|remove_dir|remove_dir_all|rename)\s*\(",
 ))
 # A public name: a quoted option literal, or an environment name the line reads.
 REVIEW_PUBLIC_NAMES = tuple(re.compile(pattern) for pattern in (
-    r"""["'](--[a-z0-9][a-z0-9-]*)["']""",
-    r"""os\.environ\.get\(\s*["']([A-Z][A-Z0-9_]*)["']""",
-    r"""os\.environ\[\s*["']([A-Z][A-Z0-9_]*)["']\s*\]""",
-    r"""os\.getenv\(\s*["']([A-Z][A-Z0-9_]*)["']""",
-    r"""process\.env\.([A-Z][A-Z0-9_]*)""",
-    r"""process\.env\[\s*["']([A-Z][A-Z0-9_]*)["']\s*\]""",
+    r"""["'](--[A-Za-z0-9][A-Za-z0-9_-]*)["']""",
+    r"""os\.environ\.get\(\s*["']([A-Za-z_][A-Za-z0-9_]*)["']""",
+    r"""os\.environ\[\s*["']([A-Za-z_][A-Za-z0-9_]*)["']\s*\]""",
+    r"""os\.getenv\(\s*["']([A-Za-z_][A-Za-z0-9_]*)["']""",
+    r"""process\.env\.([A-Za-z_][A-Za-z0-9_]*)""",
+    r"""process\.env\[\s*["']([A-Za-z_][A-Za-z0-9_]*)["']\s*\]""",
 ))
-# The key a line of a declared K3 file sets.
-REVIEW_KEY_NAME = re.compile(r"""^\s*["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*[:=]""")
+# A line that is a comment from its first character on. A name such a line adds is a
+# mention, so it does not stand for the name a removed line of code held.
+REVIEW_COMMENT_LINE = re.compile(r"^\s*(#|//|/\*|\*|<!--|--\s)")
+# The keys a line of a declared K3 file sets: one at the start of the line, every quoted
+# one followed by a colon, and the name of a table.
+REVIEW_KEY_NAMES = tuple(re.compile(pattern) for pattern in (
+    r"""^\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*[:=]""",
+    r"""["']([A-Za-z_][A-Za-z0-9_.-]*)["']\s*:""",
+    r"""^\s*\[+\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\]+\s*$""",
+))
 REVIEW_HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+# The attributes through which git stores a file as other text than the checkout holds:
+# what the questions read of such a file is not what runs.
+REVIEW_CONVERTING_ATTRIBUTES = ("working-tree-encoding", "filter", "ident")
+# How long the command waits for its answers. The change under review supplies the files
+# git reads and can supply a K1 pattern, so the wait has an end wherever the platform has
+# an alarm.
+REVIEW_CHOICE_SECONDS = 120
 
 
 @dataclass
@@ -2279,13 +2578,16 @@ class ReviewChange:
     old_path: str | None  # the name before a rename
     lines: list[tuple[str, int, str]]  # ("+" or "-", line number, text), in diff order
     repo_path: str  # repository-relative wherever there is a repository; globs match it
+    converted: str | None = None  # the attribute git stores the file through, where one applies
 
 
-def review_git(arguments: list[str], cwd: pathlib.Path) -> subprocess.CompletedProcess:
+def review_git(
+    arguments: list[str], cwd: pathlib.Path, given: bytes = b""
+) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(
             ["git", "-c", "core.quotepath=off", *arguments], cwd=cwd,
-            stdin=subprocess.DEVNULL, capture_output=True,
+            input=given, capture_output=True,
         )
     except OSError as exc:
         return subprocess.CompletedProcess(arguments, 127, b"", str(exc).encode())
@@ -2309,10 +2611,25 @@ def review_git_top(cwd: pathlib.Path) -> pathlib.Path | None:
 
 
 def review_git_commit(root: pathlib.Path, ref: str) -> str | None:
+    """The commit `ref` names, or None where git knows no such commit. A git that fails
+    for another reason is a refusal: it says nothing about the commit."""
     result = review_git(
         ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}"], root
     )
-    return result.stdout.decode("ascii").strip() if result.returncode == 0 else None
+    if result.returncode == 0:
+        return result.stdout.decode("ascii").strip()
+    if result.returncode == 1:
+        return None
+    said = result.stderr.decode("utf-8", "replace").strip().splitlines()
+    raise LaunchError(
+        f"git rev-parse failed ({said[-1] if said else result.returncode}); repair the "
+        f"repository, or type `{REVIEW_CHOICE_FLAG} files PATH...`"
+    )
+
+
+def review_empty_tree(root: pathlib.Path) -> str:
+    """The tree that holds nothing, which a commit without a parent is compared with."""
+    return review_git_output(["hash-object", "-t", "tree", "--stdin"], root).decode("ascii").strip()
 
 
 def review_file_lines(path: pathlib.Path, follow_links: bool) -> list[tuple[str, int, str]]:
@@ -2328,10 +2645,17 @@ def review_file_lines(path: pathlib.Path, follow_links: bool) -> list[tuple[str,
             f"{str(path)!r} cannot be read ({exc.strerror}); make it readable and run this "
             "command again"
         ) from exc
-    rows = data.decode("utf-8", "replace").split("\n")
+    rows = review_text(data).split("\n")
     if rows[-1] == "":
         rows.pop()
     return [("+", number, row.rstrip("\r")) for number, row in enumerate(rows, 1)]
+
+
+def review_text(data: bytes) -> str:
+    """Bytes of a file or a patch as the text the questions read. The NUL bytes are left
+    out: text stored two or four bytes to a character then reads as its characters, so a
+    file's encoding keeps none of its lines from the questions."""
+    return data.decode("utf-8", "replace").replace("\0", "")
 
 
 def review_patch_lines(section: str) -> list[tuple[str, int, str]]:
@@ -2357,17 +2681,17 @@ def review_patch_lines(section: str) -> list[tuple[str, int, str]]:
 def review_tracked_changes(root: pathlib.Path, revisions: list[str]) -> list[ReviewChange]:
     """The tracked files that differ between two commits, or between one commit and the
     working tree. One git call gives the NUL-separated list of names and then the patch,
-    whose file sections come in the order of the list. The patch is asked for as text:
-    what a file is called by git, or by an attribute the tree under review sets, keeps
-    none of its lines from the questions."""
+    whose file sections come in the order of the list. The patch is asked for as text and
+    every submodule is listed: what a file is called by git, or a setting the tree under
+    review carries, keeps no changed path and none of its lines from the questions."""
     out = review_git_output(
         ["diff", "--text", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short",
-         "--find-renames", "--inter-hunk-context=0", "-U0", "--raw", "-z", "--patch",
-         *revisions, "--"],
+         "--ignore-submodules=none", "--find-renames", "--inter-hunk-context=0", "-U0",
+         "--raw", "-z", "--patch", *revisions, "--"],
         root,
     )
     listing, _, patch = out.partition(b"\0\0")
-    sections = iter(re.split(r"(?m)^diff --git ", patch.decode("utf-8", "replace"))[1:])
+    sections = iter(re.split(r"(?m)^diff --git ", review_text(patch))[1:])
     fields = iter(listing.split(b"\0"))
     changes = []
     for header in fields:
@@ -2391,6 +2715,36 @@ def review_tracked_changes(root: pathlib.Path, revisions: list[str]) -> list[Rev
     return changes
 
 
+def review_mark_converted(
+    root: pathlib.Path, changes: list[ReviewChange], source: str | None
+) -> None:
+    """Set `converted` on each change whose file git stores through a converting attribute,
+    read at the commit `source` or, for None, as the working tree has them. A git too old
+    to read attributes at a commit reads them as the working tree has them."""
+    paths = sorted({change.repo_path for change in changes})
+    if not paths:
+        return
+    words = ["check-attr", "--stdin", "-z", *REVIEW_CONVERTING_ATTRIBUTES]
+    given = b"".join(os.fsencode(path) + b"\0" for path in paths)
+    listed = review_git([words[0], f"--source={source}", *words[1:]], root, given) if source else None
+    if listed is None or listed.returncode:
+        listed = review_git(words, root, given)
+    if listed.returncode:
+        said = listed.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise LaunchError(
+            f"git check-attr failed ({said[-1] if said else listed.returncode}); repair the "
+            f"repository, or type `{REVIEW_CHOICE_FLAG} files PATH...`"
+        )
+    fields = listed.stdout.split(b"\0")
+    found: dict[str, str] = {}
+    for index in range(0, len(fields) - 2, 3):
+        name, attribute, value = (os.fsdecode(field) for field in fields[index:index + 3])
+        if value not in ("unspecified", "unset"):
+            found.setdefault(name, attribute)
+    for change in changes:
+        change.converted = found.get(change.repo_path)
+
+
 def review_present_files(root: pathlib.Path, selectors: list[str]) -> list[ReviewChange]:
     """The files of the working tree that `git ls-files` selects, each wholly added. A
     directory in the answer (another repository inside this one) is left out."""
@@ -2406,54 +2760,101 @@ def review_present_files(root: pathlib.Path, selectors: list[str]) -> list[Revie
     return changes
 
 
-def review_named_file(
-    name: str, cwd: pathlib.Path, root: pathlib.Path | None
-) -> ReviewChange:
-    path = cwd / name
-    if not path.is_file():
+def review_named_files(
+    names: list[str], cwd: pathlib.Path
+) -> tuple[pathlib.Path | None, list[ReviewChange]]:
+    """The named files, each wholly added, and the git top level they are in (None for
+    files outside a work tree). The repository is the files' own, wherever the command
+    runs, so its declaration is the one that answers for them; files of more than one
+    repository are named one repository at a time."""
+    tops: dict[str, pathlib.Path | None] = {}
+    found = []
+    for name in names:
+        path = cwd / name
+        if not path.is_file():
+            raise LaunchError(
+                f"{name!r} is not a file that can be read; type `files` followed by the "
+                "paths of existing files"
+            )
+        folder = os.path.realpath(path.parent)
+        if folder not in tops:
+            tops[folder] = review_git_top(pathlib.Path(folder))
+        found.append((name, path, folder))
+    roots = set(tops.values())
+    if len(roots) > 1:
         raise LaunchError(
-            f"{name!r} is not a file that can be read; type `files` followed by the paths "
-            "of existing files"
+            "the named files are in more than one repository; type `files` followed by "
+            "the files of one repository, once for each"
         )
-    lines = review_file_lines(path, follow_links=True)
-    shown = name.replace(os.sep, "/")
-    repo_path = shown
-    if root is not None:
-        real = os.path.join(os.path.realpath(path.parent), path.name)
-        relative = os.path.relpath(real, os.path.realpath(root)).replace(os.sep, "/")
-        if relative.split("/")[0] != "..":
-            repo_path = relative
-    return ReviewChange("A", shown, None, lines, repo_path)
+    root = roots.pop()
+    changes = []
+    for name, path, folder in found:
+        shown = name.replace(os.sep, "/")
+        if root is None:
+            # Outside a repository a file is judged by its place under the folder the
+            # command runs in, and one from elsewhere by its own name.
+            under = os.path.relpath(os.path.join(folder, path.name), os.path.realpath(cwd))
+            inside = not under.startswith(os.pardir) and not os.path.isabs(under)
+            repo_path = (under if inside else path.name).replace(os.sep, "/")
+        else:
+            real = os.path.join(folder, path.name)
+            repo_path = os.path.relpath(real, os.path.realpath(root)).replace(os.sep, "/")
+        lines = review_file_lines(path, follow_links=True)
+        changes.append(ReviewChange("A", shown, None, lines, repo_path))
+    return root, changes
 
 
-def review_target_changes(
-    target: list[str], cwd: pathlib.Path
-) -> tuple[pathlib.Path | None, str | None, list[ReviewChange]]:
-    """The git top level of `cwd` (None outside a work tree), the commit the target is
-    compared with (None for one compared with nothing) and the changed files the target
-    words name."""
+@dataclass
+class ReviewTarget:
+    """What a review target reads."""
+
+    root: pathlib.Path | None  # the git top level, None outside a work tree
+    changes: list[ReviewChange]  # the changed files, as the working tree or the commit holds them
+    staged: list[ReviewChange]  # the changed files as the index holds them, where that differs
+    # Where the declaration is read, each place adding to the one before: "worktree", ""
+    # for the index, or a commit. The first is the one the output names as the file.
+    declared_at: list[str]
+
+
+def review_target(target: list[str], cwd: pathlib.Path) -> ReviewTarget:
+    """The changed files the target words name, and where their declaration is read.
+
+    A target that takes in the working tree is read twice where the index holds something
+    else: as the files are, and as they are staged. What is staged is what a commit would
+    take, so a change that is staged and then undone in the working tree is still read."""
     form, rest = target[0], target[1:]
-    root = review_git_top(cwd)
     if form == "files" and rest:
-        return root, None, [review_named_file(name, cwd, root) for name in rest]
+        root, changes = review_named_files(rest, cwd)
+        head = review_git_commit(root, "HEAD") if root is not None else None
+        return ReviewTarget(root, changes, [], ["worktree", *([head] if head else [])])
     if not (form == "uncommitted" and not rest or form in ("base", "commit") and len(rest) == 1):
         raise LaunchError(
             f"{' '.join(target)!r} is not a review target; type {REVIEW_TARGET_FORMS} after "
             f"{REVIEW_CHOICE_FLAG}"
         )
+    root = review_git_top(cwd)
     if root is None:
         raise LaunchError(
             f"`{form}` needs a git work tree; run this inside one, or type "
             f"`{REVIEW_CHOICE_FLAG} files PATH...`"
         )
     head = review_git_commit(root, "HEAD")
-    if form == "uncommitted":
-        if head is None:
-            return root, None, review_present_files(root, ["--cached", "--others"])
-        return (
-            root, head,
-            review_tracked_changes(root, [head]) + review_present_files(root, ["--others"]),
+
+    def with_working_tree(base: str | None, earlier: list[str]) -> ReviewTarget:
+        # A file read from the working tree is read as it runs, so no attribute applies.
+        untracked = review_present_files(
+            root, ["--cached", "--others"] if base is None else ["--others"]
         )
+        tracked = [] if base is None else review_tracked_changes(root, [base])
+        staged = review_tracked_changes(root, ["--cached", base or review_empty_tree(root)])
+        review_mark_converted(root, [*tracked, *staged], None)
+        changes = tracked + untracked
+        if all(change in changes for change in staged):
+            staged = []
+        return ReviewTarget(root, changes, staged, ["worktree", "", *earlier])
+
+    if form == "uncommitted":
+        return with_working_tree(head, [head] if head else [])
     named = review_git_commit(root, rest[0])
     if named is None:
         raise LaunchError(
@@ -2461,10 +2862,18 @@ def review_target_changes(
             "`git log --all` lists, or a branch name"
         )
     if form == "commit":
-        parent = review_git_commit(root, f"{named}^1") or review_git_output(
-            ["hash-object", "-t", "tree", "--stdin"], root
-        ).decode("ascii").strip()
-        return root, parent, review_tracked_changes(root, [parent, named])
+        parent = review_git_commit(root, f"{named}^1")
+        if parent is None:
+            header = review_git_output(["cat-file", "commit", named], root).split(b"\n\n", 1)[0]
+            if any(line.startswith(b"parent ") for line in header.split(b"\n")):
+                raise LaunchError(
+                    f"the parent of {named[:12]} is not in this clone, so what the commit "
+                    "removed cannot be read; fetch it (`git fetch --deepen=1`), or run "
+                    "this in a full clone"
+                )
+        changes = review_tracked_changes(root, [parent or review_empty_tree(root), named])
+        review_mark_converted(root, changes, named)
+        return ReviewTarget(root, changes, [], [named, *([parent] if parent else [])])
     merged = review_git(["merge-base", named, "HEAD"], root)
     if merged.returncode:
         raise LaunchError(
@@ -2472,10 +2881,7 @@ def review_target_changes(
             "one started from"
         )
     base = merged.stdout.decode("ascii").strip()
-    return (
-        root, base,
-        review_tracked_changes(root, [base]) + review_present_files(root, ["--others"]),
-    )
+    return with_working_tree(base, [*([head] if head else []), base])
 
 
 def review_declared_rules(text: str, where: str) -> dict[str, list[str]]:
@@ -2512,41 +2918,87 @@ def review_declared_rules(text: str, where: str) -> dict[str, list[str]]:
     return rules
 
 
-def read_review_declaration(
-    root: pathlib.Path | None, base: str | None
-) -> tuple[pathlib.Path | None, dict[str, list[str]]]:
-    """The declaration file at the git top level (None where there is none) and the lists
-    it adds to each code question. The file is part of what a change can alter, so the
-    lists it held before the change are added to them: at `base`, the commit the target
-    is compared with, or at HEAD for a target compared with nothing. A change adds to what
-    the questions look for and takes nothing away from it. An earlier file that cannot be
-    read adds nothing."""
-    rules: dict[str, list[str]] = {key: [] for key in REVIEW_CODE_QUESTIONS}
-    if root is None:
-        return None, rules
-    path: pathlib.Path | None = root / REVIEW_DECLARATION_NAME
-    if os.path.lexists(path):
+def review_declaration_text(root: pathlib.Path, place: str) -> tuple[str, str | None]:
+    """How the declaration is named at one place it is read, and its text there, or None
+    where there is none. A link is refused wherever it stands: git stores the name a link
+    points at, so the file read through one in the working tree is another file in a
+    commit, and the rules would differ by where they are read."""
+    name = REVIEW_DECLARATION_NAME
+    if place == "worktree":
+        path = root / name
+        if path.is_symlink():
+            raise LaunchError(
+                f"{path} is a link; the declaration is read as a file of its own, so put "
+                "the file it names in its place"
+            )
+        if not os.path.lexists(path):
+            return str(path), None
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            raise LaunchError(
+                f"{path} is not a file; the declaration is read as a file of its own, so "
+                "put a file there or remove what is there"
+            )
         try:
-            text = path.read_text(encoding="utf-8")
+            return str(path), path.read_text(encoding="utf-8")
         except (OSError, ValueError) as exc:
             raise LaunchError(
                 f"{path} could not be read ({exc}); fix the file and run this command again"
             ) from exc
-        rules = review_declared_rules(text, str(path))
+    where = f"{name} in the index" if place == "" else f"{name} at {place[:12]}"
+    if place == "":
+        listed = review_git_output(["ls-files", "-s", "-z", "--", name], root)
     else:
-        path = None
-    earlier = base or review_git_commit(root, "HEAD")
-    shown = (
-        review_git(["show", f"{earlier}:{REVIEW_DECLARATION_NAME}"], root) if earlier else None
-    )
-    if shown is not None and shown.returncode == 0:
+        listed = review_git_output(["ls-tree", "-z", place, "--", name], root)
+    record = listed.split(b"\0")[0]
+    if not record:
+        return where, None
+    fields = record.split(b"\t")[0].split()
+    mode, blob = fields[0], fields[1] if place == "" else fields[2]
+    if mode == b"120000":
+        raise LaunchError(
+            f"{where} is a link; the declaration is read as a file of its own, so the "
+            "rules it named there cannot be read"
+        )
+    body = review_git_output(["cat-file", "blob", blob.decode("ascii")], root)
+    return where, body.decode("utf-8", "replace")
+
+
+def read_review_declaration(target: ReviewTarget) -> tuple[str, dict[str, list[str]]]:
+    """What the output says about the declaration, and the lists it adds to each code
+    question. The file is part of what a change can alter, so it is read at every place
+    the target names (`ReviewTarget.declared_at`) and the lists add up: a change adds to
+    what the questions look for and takes nothing away from it. The first place is the
+    file itself; each further place is named where it added a rule, and where its file
+    could not be read, in which case it adds nothing."""
+    rules: dict[str, list[str]] = {key: [] for key in REVIEW_CODE_QUESTIONS}
+    if target.root is None:
+        return "none", rules
+    said = "none"
+    notes = []
+    for index, place in enumerate(target.declared_at):
+        where, body = review_declaration_text(target.root, place)
+        if body is None:
+            continue
+        short = "in the index" if place == "" else f"at {place[:12]}"
         try:
-            before = review_declared_rules(shown.stdout.decode("utf-8", "replace"), "")
+            earlier = review_declared_rules(body, where)
         except LaunchError:
-            before = {}
-        for key, items in before.items():
-            rules[key] = rules[key] + [item for item in items if item not in rules[key]]
-    return path, rules
+            # The file as it is can be fixed, so it is refused; one a commit holds cannot.
+            if place == "worktree":
+                raise
+            notes.append(f"the one {short} could not be read and adds nothing")
+            continue
+        if index == 0:
+            said, rules = where, earlier
+            continue
+        added = False
+        for key, items in earlier.items():
+            new = [item for item in items if item not in rules[key]]
+            rules[key] = rules[key] + new
+            added = added or bool(new)
+        if added:
+            notes.append(f"with what it declared {short}")
+    return ", ".join([said, *notes]), rules
 
 
 def review_is_code(path: str) -> bool:
@@ -2561,8 +3013,14 @@ def review_public_names(text: str) -> list[str]:
 
 
 def review_line_side(change: ReviewChange, sign: str) -> str:
-    """The name the file had on the side of the diff a line is on."""
+    """The name the file had on the side of the diff a line is on, as the output shows it."""
     return change.old_path if sign == "-" and change.old_path else change.path
+
+
+def review_line_is_code(change: ReviewChange, sign: str) -> bool:
+    """Whether a line is in a code file, by the file's name in its repository on the side
+    of the diff the line is on: the spelling a file was named by decides nothing."""
+    return review_is_code(change.old_path if sign == "-" and change.old_path else change.repo_path)
 
 
 def review_answer(hits: list[str]) -> tuple[str, int] | None:
@@ -2594,13 +3052,17 @@ def review_code_answers(
     destructive = []
     added_names: set[str] = set()
     for change in changes:
+        if change.converted and change.status != "D" and review_is_code(change.repo_path):
+            destructive.append(
+                f"{change.path} is stored through {change.converted}, so the lines git "
+                "holds are not the lines that run"
+            )
         for sign, number, text in change.lines:
-            side = review_line_side(change, sign)
-            if not review_is_code(side):
+            if not review_line_is_code(change, sign):
                 continue
             if any(call.search(text) for call in calls):
-                destructive.append(f"{side}:{number} {text.strip()[:80]}")
-            if sign == "+":
+                destructive.append(f"{review_line_side(change, sign)}:{number} {text.strip()[:80]}")
+            if sign == "+" and not REVIEW_COMMENT_LINE.match(text):
                 added_names.update(review_public_names(text))
 
     # Keyed by what went away, so a name removed in two places counts once.
@@ -2610,17 +3072,17 @@ def review_code_answers(
         if change.status in ("D", "R") and declared("K3", before):
             gone.setdefault(("path", before), before)
         for sign, number, text in change.lines:
-            side = review_line_side(change, sign)
-            if sign == "-" and review_is_code(side):
+            if sign == "-" and review_line_is_code(change, sign):
+                side = review_line_side(change, sign)
                 for name in review_public_names(text):
                     if name not in added_names:
                         gone.setdefault(("name", name), f"{name} {side}:{number}")
         if change.status not in ("A", "D") and declared("K3", change.repo_path):
             keys: dict[str, dict[str, int]] = {"+": {}, "-": {}}
             for sign, number, text in change.lines:
-                key = REVIEW_KEY_NAME.match(text)
-                if key:
-                    keys[sign].setdefault(key[1], number)
+                for pattern in REVIEW_KEY_NAMES:
+                    for key in pattern.finditer(text):
+                        keys[sign].setdefault(key[1], number)
             for name, number in keys["-"].items():
                 if name not in keys["+"]:
                     side = review_line_side(change, "-")
@@ -2629,7 +3091,7 @@ def review_code_answers(
     def reference_output(path: str) -> bool:
         return bool(
             {"golden", "goldens", "snapshot", "snapshots", "__snapshots__"} & set(path.split("/"))
-            or path.endswith((".snap", ".golden"))
+            or path.endswith((".snap", ".snapshot", ".golden"))
             or declared("K2", path)
         )
 
@@ -2667,21 +3129,22 @@ def review_shown(text: str) -> str:
 
 
 def render_review_choice(
-    target: list[str], changes: list[ReviewChange], declaration: pathlib.Path | None,
+    words: list[str], target: ReviewTarget, declared_line: str,
     answers: dict[str, tuple[str, int] | None], yes: list[str] | None, asked: str | None,
     deep_steps: str, builtin_steps: str,
 ) -> str:
     """The command's whole answer: the facts and then either the session's questions or
     the decision and its next step."""
-    signs = [sign for change in changes for sign, _, _ in change.lines]
-    declared_line = "none" if declaration is None else str(declaration)
-    if any(REVIEW_DECLARATION_NAME in (change.repo_path, change.old_path) for change in changes):
-        declared_line += ", changed in this target: what it declared before applies as well"
-    out = [
-        f"Target: {review_shown(' '.join(target))} ({len(changes)} files, "
-        f"{signs.count('+')} lines added, {signs.count('-')} removed)",
-        f"Declaration: {declared_line}",
-    ]
+    def counted(changes: list[ReviewChange]) -> str:
+        signs = [sign for change in changes for sign, _, _ in change.lines]
+        return (
+            f"{len(changes)} files, {signs.count('+')} lines added, {signs.count('-')} removed"
+        )
+
+    size = counted(target.changes)
+    if target.staged:
+        size += f"; as staged: {counted(target.staged)}"
+    out = [f"Target: {review_shown(' '.join(words))} ({size})", f"Declaration: {declared_line}"]
     for question, answer in answers.items():
         if answer is None:
             out.append(f"{question} no")
@@ -2705,17 +3168,43 @@ def render_review_choice(
 
 
 def review_choice_command(
-    target: list[str], yes: str | None, asked: str | None,
+    words: list[str], yes: str | None, asked: str | None,
     deep_steps: str, builtin_steps: str,
 ) -> int:
     """Answer which review a change gets, from the changed files and the session's
-    answers. The user's word, `asked`, decides over both."""
-    session = None if yes is None or asked is not None else parse_review_yes(yes)
-    root, base, changes = review_target_changes(target, pathlib.Path.cwd())
-    declaration, rules = read_review_declaration(root, base)
+    answers. The user's word, `asked`, decides over both; answers given beside it are
+    still read, so a name that is no question is refused either way. A signal that stops
+    the command stops the git it is waiting for."""
+    session = None if yes is None else parse_review_yes(yes)
+
+    def late(_signum: int, _frame: Any) -> NoReturn:
+        raise LaunchError(
+            f"{REVIEW_CHOICE_FLAG} found no answer in {REVIEW_CHOICE_SECONDS} s: git, or a K1 "
+            "pattern of the declaration, takes that long on this change; correct the "
+            "pattern, or name a smaller target"
+        )
+
+    signals = TerminationSignals()
+    alarm = getattr(signal, "SIGALRM", None)
+    previous = signal.signal(alarm, late) if alarm is not None else None
+    try:
+        if alarm is not None:
+            signal.setitimer(signal.ITIMER_REAL, REVIEW_CHOICE_SECONDS)
+        target = review_target(words, pathlib.Path.cwd())
+        declared_line, rules = read_review_declaration(target)
+        answers = review_code_answers(target.changes, rules)
+        if target.staged:
+            # A yes from the files as staged stands where the files as they are say no.
+            for question, answer in review_code_answers(target.staged, rules).items():
+                if answer and not answers[question]:
+                    answers[question] = (f"staged: {answer[0]}", answer[1])
+    finally:
+        if alarm is not None:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(alarm, previous)
+        signals.restore()
     print(render_review_choice(
-        target, changes, declaration, review_code_answers(changes, rules), session, asked,
-        deep_steps, builtin_steps,
+        words, target, declared_line, answers, session, asked, deep_steps, builtin_steps,
     ))
     return 0
 
@@ -12309,7 +12798,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
              "answers, as in L2,L4 or none",
     )
     parser.add_argument(
-        REVIEW_ANSWERS_FLAG, metavar="NAMES",
+        REVIEW_ANSWERS_FLAG, metavar="NAMES", action="append",
         help=f"with {REVIEW_CHOICE_FLAG}: the session's questions answered yes, as in "
              "L2,L4, or none",
     )
@@ -12330,18 +12819,35 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     # on; every other invocation still requires it, enforced below rather than by argparse.
     parser.add_argument("host", nargs="?", choices=LAUNCH_HOSTS)
     parser.add_argument("forward", nargs=argparse.REMAINDER)
+    if REVIEW_CHOICE_FLAG in argv:
+        # A changed file can be named like an option, and argparse would read it as one:
+        # the change would then choose the profile, or answer for the user.
+        after = argv[argv.index(REVIEW_CHOICE_FLAG) + 1:]
+        named = [word for word in after if word.startswith("-") and os.path.lexists(word)]
+        if named:
+            parser.error(
+                f"{named[0]!r} is the name of a file here and reads as an option; write the "
+                f"file as ./{named[0]}"
+            )
     args = parser.parse_args(argv)
     pin_config(args.config)
     hostless = (
         args.verify_receipts or args.emit_receipt or args.fold_receipts
         or args.check_adapter or args.compile_criterion or args.check_findings
         or args.check_schema_flag or args.run_reviewer or args.instructions
-        or args.review or args.review_choice
+        or args.review is not None or args.review_choice
     )
     if args.host is None and not hostless:
         parser.error("the following arguments are required: host")
+    if args.review is not None and not args.review:
+        parser.error(f"{REVIEW_FLAG} takes the path of a folder")
     if args.backup and not args.review:
         parser.error(f"{BACKUP_FLAG} only applies to {REVIEW_FLAG}")
+    if args.yes_to is not None and len(args.yes_to) > 1:
+        parser.error(
+            f"{REVIEW_ANSWERS_FLAG} is given once, with every yes in it, as in "
+            f"{REVIEW_ANSWERS_FLAG} L2,L4"
+        )
     if args.review and args.forward:
         parser.error(f"{REVIEW_FLAG} takes a folder and, after it, the host of the session")
     if args.understand and (args.preset or args.custom or args.instructions or args.resume_session
@@ -12614,7 +13120,7 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         )
     if args.review_choice:
         return review_choice_command(
-            args.review_choice, args.yes_to, args.asked,
+            args.review_choice, args.yes_to[0] if args.yes_to else None, args.asked,
             deep_review_text(), REVIEW_BUILTIN_STEPS,
         )
     if args.check_adapter:

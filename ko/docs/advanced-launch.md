@@ -78,7 +78,9 @@ Reviewer가 보고서 없이 끝나면 명령이 CLI가 밝힌 원인에 따라 
 로그인처럼 사용자가 풀 수 있는 원인은 사용자에게 요청한 뒤 같은 명령을 다시 실행하고,
 사용량 한도처럼 남는 원인은 `--backup NAME`을 붙여 다시 실행해 그 reviewer를 세션 자신의
 계열로 옮기며, 원인이 불분명한 실패는 한 번 더 실행한다. 다시 실행하면 보고서가 없는
-reviewer만 시작한다. 같은 절차를 `deep-review` skill을 가진 세션에서 요청하면 그 skill로
+reviewer만 시작한다. 한 폴더에는 한 번에 한 실행만 돌고, reviewer 하나가 10분 넘게 걸리는
+일이 흔하므로 세션은 이 명령을 백그라운드로 실행하거나 제한 시간을 한 시간으로 두고
+실행한다. 같은 절차를 `deep-review` skill을 가진 세션에서 요청하면 그 skill로
 쓸 수 있고, skill은 그 절차를 `agent-launch --review-choice TARGET --asked deep`에서
 읽는다. 세션이 skill을 갖는 경우는 launcher가 `builder-base` domain을 선택해 활성화했을
 때다.
@@ -86,8 +88,10 @@ reviewer만 시작한다. 같은 절차를 `deep-review` skill을 가진 세션�
 어떤 변경이 deep review를 받는지는 `agent-launch --review-choice TARGET`이 정한다.
 변경 자체에서 답하는 질문 네 개(K1~K4)와 세션이 답하는 질문 네 개(L1~L4) 중 하나라도
 예이면 deep review, 모두 아니오이면 host의 내장 코드 리뷰이고, 사용자가 직접 정한
-경우(`--asked deep`, `--asked built-in`)가 모든 답에 우선한다. 질문 목록, 저장소 선언
-파일 `.agent-launch.toml`, 실행 명령이 설정을 읽는 순서는
+경우(`--asked deep`, `--asked built-in`)가 모든 답에 우선한다. K 질문은 함께 일하는
+변경의 리뷰 깊이를 고르는 텍스트 대조이며, 질문을 피하도록 쓴 변경은 아니오로 답하므로
+세션의 답과 사용자의 말이 함께 판정한다. 질문 목록, 각 K 질문이 대조하는 내용, 저장소 선언
+파일 `.agent-launch.toml`, target마다 읽는 범위, 실행 명령이 설정을 읽는 순서는
 [영문 리뷰 안내](../../docs/advanced-launch.md#which-review-a-change-gets)에 있다.
 가용성·receipt·내부 wrapper 권한은
 [영문 리뷰 안내](../../docs/advanced-launch.md#review-routing)에 있다.

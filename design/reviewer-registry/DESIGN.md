@@ -2482,9 +2482,19 @@ What changed:
   `agent-launch --review FOLDER`. The entry starts every reviewer through the runner, writes
   each report beside its packet with a status file, and prints the settings it used, where the
   reviewers ran, how each ended and the step that follows. Family and frontier models are the
-  ones the session's launch settled: every planned launch hands them on in `AGENT_LAUNCH_REVIEW`
-  and records them in the session's pin, and the entry reads the environment, then the pin,
-  then the installed profile.
+  ones the session's launch settled: every planned launch hands them on in `AGENT_LAUNCH_REVIEW`,
+  a launch that activates instructions records them in the session's pin as well, and the
+  entry reads the environment, then the pin, then the installed profile.
+- The entry owns a run from its first reviewer to its last. A reviewer is done by the report
+  its last attempt wrote, whose hash the status file holds, for the packet as it reads now;
+  everything that can refuse happens before the first reviewer starts; one run works on a
+  folder at a time; and a stop ends every reviewer together with what its CLI left running.
+  The review commands take the default handling of SIGCHLD while they run, so a caller that
+  ignores it costs them no exit status. A signal that arrives once a command has begun to
+  clean up changes nothing, the runner waits for its CLI without reaping it on every Python
+  the launcher supports, and on macOS the kill of a group repeats until no member is left.
+  The entry sets no time limit: the procedure has the session run it in the background or
+  with a time limit of an hour.
 - `DEEP_REVIEW_PROCEDURE` is one text for every session: how to write the packets, and the
   entry. It names no family, model or failure handling. The two shipped method descriptors keep
   their own start through the runner for a composable preset, and a gate holds them equal to
@@ -2492,9 +2502,12 @@ What changed:
 - `agent-launch --review-choice TARGET` says whether a change gets the deep review or the
   host's built-in one, from eight yes-or-no answers: four the command reads from the change
   (K1–K4), four the session gives (L1–L4). One yes means deep, and the user's word decides
-  over the answers. A repository adds to the K questions in `.agent-launch.toml`. Nothing the
-  target contains lowers an answer about it: every changed line of a code file is read, and
-  the rules the declaration held before the change still apply.
+  over the answers. A repository adds to the K questions in `.agent-launch.toml`. The K
+  questions are text matchers that choose a review depth for cooperative work: a call spelled
+  another way answers no, so they are no control against a change written to pass them.
+  Within that, a target lowers no answer about itself by how git stores or names its files:
+  every changed line of a text file is read, a code file git stores as other text answers K1
+  yes, and the rules of every place the target spans add up.
 - The `deep-review` skill reads the procedure from `--review-choice TARGET --asked deep` in
   every session. The option that printed the procedure for a host is gone, and with it the
   skill's branch for a session that already holds the procedure.
