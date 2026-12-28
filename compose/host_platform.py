@@ -18,8 +18,23 @@ LOCK_NOTICE_S = 2.0
 LOCK_RETRY_S = 0.05
 
 
+# Windows refuses to rename a folder while any program holds a file inside it open, whatever
+# sharing that program asked for, and a scanner opens each new file as its writer closes it. A
+# folder renamed right after its files were written is refused with PermissionError until the
+# scanner is done with them (a launch folder on a Windows PC, 2026-12-28, WinError 5; the snapshot
+# and the release of the same installation, renamed after a pass over their files, went through).
+# rename_folder asks again every RENAME_RETRY_S for at most RENAME_WAIT_S, and after
+# LOCK_NOTICE_S says what it waits for.
+RENAME_WAIT_S = 10.0
+RENAME_RETRY_S = 0.02
+
+
 class LockWaitExpired(TimeoutError):
     """An exclusive lock another process still held when the wait bound ran out."""
+
+
+class RenameWaitExpired(PermissionError):
+    """The rename of a new folder that Windows still refused when RENAME_WAIT_S ran out."""
 
 
 def emulated_flock(fd, operation, locking, unlock_mode, try_mode) -> None:
@@ -86,6 +101,32 @@ def lock_within(file, name, holder=None, stream=None) -> None:
                   file=stream or sys.stderr, flush=True)
             noticed = True
         time.sleep(LOCK_RETRY_S)
+
+
+def rename_folder(source, target, replace=False, stream=None) -> None:
+    """Give a folder that was just written its name, by os.rename or with `replace` by os.replace,
+    asked again on Windows while it is refused with PermissionError and nothing stands under the
+    target's name.
+    Any other refusal, a refusal on another system and a name that is taken are raised as they
+    came; the refusal still standing after RENAME_WAIT_S is raised as RenameWaitExpired."""
+    began = time.monotonic()
+    noticed = False
+    while True:
+        try:
+            (os.replace if replace else os.rename)(source, target)
+            return
+        except PermissionError as refused:
+            waited = time.monotonic() - began
+            if not WINDOWS or os.path.lexists(target):
+                raise
+            if waited >= RENAME_WAIT_S:
+                raise RenameWaitExpired(refused.errno, refused.strerror, refused.filename,
+                                     getattr(refused, 'winerror', None), refused.filename2) from refused
+            if not noticed and waited >= LOCK_NOTICE_S:
+                print(f"agent-bios: waiting for another program to close the files of {source}; "
+                      f"giving up after {RENAME_WAIT_S:g} s", file=stream or sys.stderr, flush=True)
+                noticed = True
+            time.sleep(RENAME_RETRY_S)
 
 
 def _holder_text(holder):

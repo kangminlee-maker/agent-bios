@@ -63,9 +63,9 @@ def _installer_build() -> str | None:
 _CODE_AT_START = _installer_code()
 
 try:
-    from host_platform import WINDOWS, jsonl_lines_for, runtime_environment
+    from host_platform import WINDOWS, jsonl_lines_for, rename_folder, runtime_environment
 except ImportError:
-    from .host_platform import WINDOWS, jsonl_lines_for, runtime_environment
+    from .host_platform import WINDOWS, jsonl_lines_for, rename_folder, runtime_environment
 
 import argparse
 import base64
@@ -439,7 +439,7 @@ class InstructionsInstaller:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target)
             self._verify_release(staging, entries)
-            os.replace(staging, release)
+            rename_folder(staging, release, replace=True)
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise

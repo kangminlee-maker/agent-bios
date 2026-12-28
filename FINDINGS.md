@@ -944,3 +944,36 @@ Alternatives:
 - A relative `AGENT_BIOS_STATE_DIR` is refused, with the absolute path it stands for.
 - It stays.
 
+
+## F-78 — a folder Windows refuses to rename is waited for, for ten seconds
+
+Windows refuses to rename a folder while any program has a file inside it open, and a scanner opens a new
+file as its writer closes it. A launch of 0.21.6 on a Windows PC ended there: `the launch files could not be
+written at …: [WinError 5]`, at the rename that publishes its folder, while the snapshot and the release of
+the same installation, renamed after a pass over their files, went through. The four places that publish a
+folder by renaming it — the launch folder, the snapshot, the release, the Windows release — ask again for
+`RENAME_WAIT_S`, ten seconds, while nothing stands under the folder's name (`compose/host_platform.py`
+`rename_folder`), say what they wait for after two, and a launch still refused then names the rule in its
+message.
+
+Measured on a `windows-2022` runner, 2026-12-28: a rename with a file of the folder held open was refused
+with `PermissionError`, `winerror` 5, and went through once the file was closed; of 400 folders written as
+a launch writes them and renamed at once or 50 ms later, none was refused, with Microsoft Defender's
+real-time scanning off as the runner comes and with it turned on and its exclusions removed. So which
+program held the file on that PC is not known, nor for how long such a program holds one; the Windows
+qualification gives the refusal with a reader of its own.
+
+Not covered:
+
+- A program that keeps a file of the new folder open for longer than the wait. The launch stops and nothing
+  is left under the folder's name.
+- The places that replace one file by renaming another over it. A scanner opens a file with sharing that
+  lets its own rename through, and none of them was reported.
+
+Alternatives:
+
+- Where the wait runs out, the files are written under the folder's name in place, and a launch that finds
+  a folder another one is still writing waits for it.
+- The launch folder is read back before it is renamed, as the snapshot and the release are, so that a
+  scanner is done with its files by then.
+- It stays.

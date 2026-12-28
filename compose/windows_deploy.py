@@ -21,10 +21,10 @@ import tempfile
 from typing import Any
 
 try:
-    from .host_platform import redirected
+    from .host_platform import redirected, rename_folder
     from .instructions_transaction import transaction_lock, reject_symlink_ancestors
 except ImportError:
-    from host_platform import redirected
+    from host_platform import redirected, rename_folder
     from instructions_transaction import transaction_lock, reject_symlink_ancestors
 
 OWNER = "agent-bios-windows-script"
@@ -654,7 +654,7 @@ class Deployment:
             # Claim exactly these files before publication for resumable cleanup.
             claims[relative] = inventory
             _atomic(self.root / "owner.json", _canonical(owner))
-            os.replace(temporary, target)
+            rename_folder(temporary, target, replace=True)
         finally:
             if temporary.exists():
                 shutil.rmtree(temporary)
