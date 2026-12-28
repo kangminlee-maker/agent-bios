@@ -134,11 +134,11 @@ review를 시작하지 않는다.
 ## Review 시작 전에
 
 1. 한 문장을 쓴다: 시스템 유형과 이번 작업의 목표. ("API 표면 — 오늘 클라이언트가 받는 응답을 계약에 맞춘다." / "하네스 — 이번 실행의 PASS 신호를 신뢰 가능하게 한다.")
-2. 카탈로그에서 criterion을 고르거나 스키마를 새로 채운다. 못 채우는 칸이 있으면 review를 시작하지 않는다. 작업의 성공 기준으로 고른다: stop-relevant class는 성공 기준 하나를 거짓으로 만들거나 실행되는 것을 깨뜨리는 finding을 담고, 그 밖의 finding은 모두 배출구 class로 간다. 카탈로그 항목이 그보다 많은 것을 종료에 세는 곳에서는 — 이 작업이 키우고 있는 표면 위의 라이브러리 항목이 그렇다 — dispatch 전에 그 종료 조건을 성공 기준이 적은 것으로 좁힌다.
+2. 카탈로그에서 criterion을 고르거나 스키마를 새로 채운다. 못 채우는 칸이 있으면 review를 시작하지 않는다. 작업의 성공 기준으로 고른다: stop-relevant class는 `${CODEX_HOME:-$HOME/.codex}/guides/coding-staged-workflow.md`의 materiality 질문이 이 작업에서 예라고 답하는 finding을 담는다. 카탈로그 항목이 그보다 많은 것을 종료에 세는 곳에서는 — 이 작업이 키우고 있는 표면 위의 라이브러리 항목이 그렇다 — dispatch 전에 그 종료 조건을 성공 기준이 적은 것으로 좁힌다.
 3. golden을 packet에 그대로 붙인다. 정의만 넣지 않는다.
 4. 종료 조건과 그것이 도달 가능한 이유 — 또는 스코프를 어떻게 고정해 도달 가능하게 만들었는지 — 를 선언한다.
 5. 분류를 수용 채널에 둔다(다음 절).
-6. 라운드마다 감사한다: 보고된 class vs 실측 후 확정 class. 반복되는 불일치가 다음 golden이다. 읽은 것에만 근거한 stop-class finding은 세기 전에 실측한다 — 재현하거나, 반증하거나, 미확인 위험으로 사용자에게 보고한다 — `${CODEX_HOME:-$HOME/.codex}/guides/coding-staged-workflow.md`의 Review Loop이 정한 대로다.
+6. 라운드마다 감사한다: 보고된 class vs 실측 후 확정 class. 반복되는 불일치가 다음 golden이다. 읽은 것에만 근거한 stop-class finding은 세기 전에 실측한다 — 재현하거나, 반증하거나, 미확인 위험으로 사용자에게 보고한다 — `${CODEX_HOME:-$HOME/.codex}/guides/coding-staged-workflow.md`의 Review Loop이 정한 대로다. 그 가이드의 materiality 질문이 예라고 답하는 finding은 어떤 class로 보고됐든 stop-relevant class로 확정한다.
 
 ## Enum 강제 — 채널별
 

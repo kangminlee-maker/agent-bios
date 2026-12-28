@@ -135,10 +135,10 @@ evidence로 분류를 정할 수 없으면, 그것을 정할 가장 작은 조�
 - high는 지원되는 사용자·환경·데이터·실행 경로 실패로 다룬다.
 - medium은 신뢰·auditability·재현성·완전성·결정 품질의 의미 있는 약화로 다룬다.
 - low·info는 요청되거나 새 evidence로 승격되지 않는 한 non-blocking으로 다룬다.
-- finding이 사다리의 material 쪽인지는 예/아니오로 답하는 질문 하나가 정한다: 작업이 지원하는 환경에서 그 일이 일어나면 결과가 틀리는가, 명령이 끝나지 못하는가, 복구할 수 없게 무언가를 잃는가, authority 경계를 넘는가, 성공 기준 하나가 거짓이 되는가? 예이면 material이고 등급은 사다리가 정한다. 아니오이면 low 또는 info다. 코드와 어긋난 문서, 어떤 check도 지키지 않는 문장, 결과를 바꾸지 않는 남은 파일이나 프로세스는 성공 기준이 그것을 작업이 내야 할 결과로 적은 곳에서 material이고, 그 밖의 모든 곳에서 low다.
-- 실행에서 관찰된 material finding은 고친다. 읽어서만 알게 된 material finding은 그 라운드를 닫기 전에 세 가지 중 하나로 정리한다: 재현해서 — 실행하거나, 필요한 조건을 만들어서 — 고친다; evidence로 반증해서 버린다; 필요한 환경을 여기서 돌릴 수 없으면 판정할 check와 함께 미확인 위험으로 사용자에게 보고하고, 그 check를 돌릴지·명시된 한계로 받아들일지·읽은 것을 근거로 고칠지는 사용자가 고른다. finding 하나는 check 하나로 정리한다.
+- finding이 사다리의 material 쪽인지는 예/아니오로 답하는 질문 하나가 정한다: 작업이 지원하는 환경에서 그 일이 일어나면 결과가 틀리는가, 명령이 끝나지 못하는가, 복구할 수 없게 무언가를 잃는가, authority 경계를 넘는가, 성공 기준 하나가 거짓이 되는가? 예이면 material이고 등급은 사다리가 정한다. 아니오이면 low 또는 info다. 코드와 어긋난 문서, 어떤 check도 지키지 않는 문장, 결과를 바꾸지 않는 남은 파일이나 프로세스는 성공 기준이 그것을 작업이 내야 할 결과로 적은 곳에서 material이고, 그 밖의 모든 곳에서 low다. 이 답은 finding이 어떤 class로 보고됐든 그대로다: 예이면 stop-relevant class에 세고, stop class가 그런 finding을 빠뜨리는 criterion은 다음 dispatch 전에 바로잡는다.
+- 실행에서 관찰된 material finding은 고친다. 읽어서만 알게 된 material finding은 그 라운드를 닫기 전에 세 가지 중 하나로 정리한다: 재현해서 — 실행하거나, 필요한 조건을 만들어서 — 고친다; evidence로 반증해서 버린다; 필요한 환경을 여기서 돌릴 수 없으면 판정할 check와 함께 미확인 위험으로 사용자에게 보고한다. 그 보고로 loop 안에서는 그 finding이 정리된다; 그다음 사용자가 그 check를 돌릴지, 명시된 한계로 받아들일지, 읽은 것을 근거로 고칠지 고르고, 읽은 것을 근거로 한 수정은 그 check가 돌 때까지 미확인으로 표시해 둔다. finding 하나는 check 하나로 정리한다.
 - 수정은 수정 전에는 실패하고 수정 후에는 통과하는 check로 닫고, 뒤따르는 라운드는 수정이 바꾼 곳을 review한다; 작업의 나머지는 앞 라운드가 남긴 그대로 둔다.
-- 고칠 material finding이 없고 정리되지 않은 것도 없는 첫 라운드에서 loop이 끝난다. low·info finding은 그때 한 번에 다룬다: 한 번의 pass로 바로잡거나 명시된 한계로 기록하고, 그 pass 뒤에 레포의 gate를 돌린다.
+- 고칠 material finding이 없고 정리되지 않은 것도 없는 첫 라운드에서 loop이 끝난다. low·info finding은 그때 한 번에 다룬다: 동작을 그대로 두는 바로잡기 — 문서, 주석, 추가하는 check — 는 한 번의 pass로 하고, 그 밖의 것은 명시된 한계로 기록하고, 그 pass 뒤에 레포의 gate를 돌린다.
 - 문서가 어떤 규칙에 대해 여러 섹션을 co-authoritative로 선언하면(fixture block, conformance appendix), 모든 occurrence를 하나의 replicated value로 취급한다: 같은 pass에서 선언된 모든 위치에 편집을 전파하고, review에서 전파 완전성을 명시적으로 확인한다.
 
 ## Verification
