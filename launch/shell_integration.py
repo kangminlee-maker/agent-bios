@@ -39,31 +39,46 @@ TIME_LIMIT = 60
 ASK = ("'" + ANSWER + "profile=' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$PROFILE)); "
        "foreach ($row in Get-ExecutionPolicy -List) "
        "{ '" + ANSWER + "' + [string]$row.Scope + '=' + [string]$row.ExecutionPolicy }")
-RESOLVE = ("foreach ($name in '" + "','".join(HOSTS) + "') { "
-           "$found = Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1; $text = ''; "
-           "if ($found -and $found.CommandType -eq 'Function') { $text = [string]$found.Definition }; "
-           "'" + ANSWER + "' + $name + '=' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text)) }")
-# One function per host, the same text in every profile: it holds no path. At call time it finds the
-# launcher through PATH and the CLI as the file PowerShell runs for the name when no function has it.
-POWERSHELL_FUNCTION = (
-    "function {host} {{",
-    "    $launcher = $null",
-    "    if ($args.Count -eq 0 -and -not $MyInvocation.ExpectingInput -and",
-    "            $MyInvocation.PipelinePosition -eq $MyInvocation.PipelineLength -and",
-    "            -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected -and",
-    "            $env:AGENT_LAUNCH_TUI -ne '0') {{",
-    "        $launcher = Get-Command agent-launch.cmd -CommandType Application -ErrorAction SilentlyContinue |",
-    "            Select-Object -First 1",
-    "    }}",
-    "    if ($launcher) {{ & $launcher {host}; return }}",
-    "    $real = Get-Command {host} -CommandType Application,ExternalScript | Select-Object -First 1",
-    "    if (-not $real) {{ return }}",
-    "    if ($MyInvocation.ExpectingInput) {{ $input | & $real @args }} else {{ & $real @args }}",
-    "}}",
-)
-POWERSHELL_NOTE = (
-    "# Typing claude or codex alone opens agent-launch. A call with arguments, a pipe or a redirected",
-    "# console runs the CLI itself. agent-bios manages this block: agent-bios shell remove takes it out.",
+# What the block binds the Enter key to, by the name PSReadLine lists a key's handler under.
+ENTER = "AgentBiosConnection"
+ANSWER_FILE = "AGENT_BIOS_CONNECTION_ANSWER"
+BOUND = ("$found = ''; try { $found = [string](Get-PSReadLineKeyHandler -Bound | "
+         "Where-Object { $_.Key -eq 'Enter' } | Select-Object -First 1).Function } catch { }; "
+         "try { [IO.File]::WriteAllText($env:" + ANSWER_FILE + ", "
+         "[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($found))) } catch { }; exit")
+# The same text in every profile: it holds no path. It leaves `claude` and `codex` the commands they
+# are and acts on the Enter key of PSReadLine, the line editor of an interactive PowerShell session:
+# a line that is one of the two names alone becomes `agent-launch <name>` before it runs, and every
+# other line runs as typed. It acts only where Enter still accepts the line the standard way and the
+# session may call the line editor, and whatever goes wrong inside it, Enter accepts the line.
+POWERSHELL_BLOCK = (
+    "# Typing claude or codex alone and pressing Enter runs agent-launch claude or agent-launch codex,",
+    "# and the line shows it. Every other line runs as typed. agent-bios manages this block:",
+    "# agent-bios shell remove takes it out.",
+    "& {",
+    "    try {",
+    "        if (-not (Get-Module PSReadLine)) { return }",
+    "        if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { return }",
+    "        $enter = @(Get-PSReadLineKeyHandler -Bound |",
+    "            Where-Object { $_.Key -eq 'Enter' -and $_.Function -eq 'AcceptLine' })",
+    "        if ($enter.Count -eq 0) { return }",
+    "        Set-PSReadLineKeyHandler -Chord Enter -BriefDescription " + ENTER
+    + " -Description 'claude or codex typed alone runs agent-launch' -ScriptBlock {",
+    "            try {",
+    "                $line = $null; $cursor = $null",
+    "                [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)",
+    "                $name = ([string]$line).Trim().ToLowerInvariant()",
+    "                if (@('" + "', '".join(HOSTS) + "') -contains $name -and $env:AGENT_LAUNCH_TUI -ne '0' -and",
+    "                        (Get-Command agent-launch.cmd, agent-launch.exe -CommandType Application"
+    + " -ErrorAction SilentlyContinue)) {",
+    "                    [Microsoft.PowerShell.PSConsoleReadLine]::Replace(0, $line.Length, 'agent-launch ' + $name)",
+    "                }",
+    "            } catch { }",
+    "            try { [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine() }",
+    "            catch { Set-PSReadLineKeyHandler -Chord Enter -Function AcceptLine }",
+    "        }",
+    "    } catch { }",
+    "}",
 )
 
 
@@ -215,13 +230,18 @@ class ShellIntegration:
             return self._plan_powershell(action, installing)
         before = {path: self._read(path) for path in (self.startup, self.script, self.receipt)}
         record = self._record(before[self.receipt])
-        if record == OFF:
+        off = record == OFF
+        if off:
             record = None
         remaining, connected = self._strip(before[self.startup])
         expected = self._script_body()
         current = before[self.script]
-        if current is not None and current != expected and (
-                record is None or hashlib.sha256(current).hexdigest() != record["sha256"]):
+        unowned = current is not None and current != expected and (
+            record is None or hashlib.sha256(current).hexdigest() != record["sha256"])
+        # With the off record nothing at the script's place is the connection's, so a removal leaves
+        # such a file where it is; every other action refuses to replace it.
+        leaves = unowned and off and action in {"remove", "forget"}
+        if unowned and not leaves:
             raise ShellIntegrationError(f"shell connection will not replace an unowned or edited file: {self.script}")
         launcher, launcher_ready = self._launcher()
         active = connected and current is not None and record is not None and launcher_ready
@@ -244,7 +264,8 @@ class ShellIntegration:
                           self.receipt: receipt_body})
         elif action in {"remove", "forget"}:
             after = {self.startup: remaining if before[self.startup] is not None else None,
-                     self.script: None, self.receipt: self._off_body() if action == "remove" else None}
+                     **({} if leaves else {self.script: None}),
+                     self.receipt: self._off_body() if action == "remove" else None}
             if record and not record["startup_existed"] and not remaining:
                 after[self.startup] = None
         else:
@@ -319,24 +340,39 @@ class ShellIntegration:
         return {"profile": self._decoded(answers.get("profile")),
                 "policy": {scope: answers.get(scope, "Undefined") for scope in POLICY_SCOPES}}
 
-    def _resolved(self, program):
-        """What `claude` and `codex` are in a session of the edition that loaded its profile: each
-        function's body, or an empty text where the name is no function."""
-        answers = self._powershell(program, [], RESOLVE)
-        return {host: self._decoded(answers.get(host)) for host in HOSTS}
+    def _bound(self, program):
+        """What the Enter key runs in a session of the edition that a person types into, by the name
+        PSReadLine lists for it, once the edition has loaded its line editor and then its profile.
+
+        An edition loads the line editor only into a session that has a console and stays open, so
+        the session gets a console of its own that is not shown, writes its answer to a file and
+        ends itself. One that does not end, as where a profile waits for an answer, is ended at the
+        time limit.
+        """
+        env = {key: value for key, value in self.env.items()
+               if key.upper() not in {"PSEXECUTIONPOLICYPREFERENCE", "PSMODULEPATH"}}
+        hidden = None
+        if os.name == "nt":
+            hidden = subprocess.STARTUPINFO()
+            hidden.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            hidden.wShowWindow = 0
+        with tempfile.TemporaryDirectory(prefix="agent-bios-connection-", ignore_cleanup_errors=True) as folder:
+            answer = Path(folder) / "answer"
+            env[ANSWER_FILE] = str(answer)
+            try:
+                subprocess.run([program, "-NoLogo", "-NoExit", "-Command", BOUND], env=env, timeout=TIME_LIMIT,
+                               startupinfo=hidden, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+            except subprocess.TimeoutExpired as exc:
+                raise ShellIntegrationError(f"{program} did not answer within {TIME_LIMIT} seconds") from exc
+            except OSError as exc:
+                raise ShellIntegrationError(f"{program} did not start: {exc}") from exc
+            if not answer.is_file():
+                raise ShellIntegrationError(f"{program} gave no answer")
+            return self._decoded(answer.read_text(encoding="ascii", errors="replace").strip())
 
     @staticmethod
     def _powershell_block():
-        marks = [START.decode().rstrip("\n"), END.decode().rstrip("\n")]
-        lines = [marks[0], *POWERSHELL_NOTE]
-        for host in HOSTS:
-            lines.extend(line.format(host=host) for line in POWERSHELL_FUNCTION)
-        return "\n".join([*lines, marks[1]])
-
-    @staticmethod
-    def _same_function(host, definition):
-        expected = " ".join(line.format(host=host) for line in POWERSHELL_FUNCTION[1:-1])
-        return definition.split() == expected.split()
+        return "\n".join([START.decode().rstrip("\n"), *POWERSHELL_BLOCK, END.decode().rstrip("\n")])
 
     @staticmethod
     def _profile_text(raw, path):
@@ -461,10 +497,10 @@ class ShellIntegration:
                         ending = "\r\n" if "\r\n" in text or "\n" not in text else "\n"
                         written = block.replace("\n", ending)
                         # A block the profile already holds is rewritten where it stands. A new one
-                        # goes last, so it defines the two names after everything else in the profile.
+                        # goes last, so it finds the Enter key as everything else in the profile left it.
                         joined = (text[:span[0]] + written + text[span[1]:] if span
                                   else written + ending if not text
-                                  else text + written + ending if text.endswith("\n")
+                                  else text + written + ending if text.endswith(("\n", "\r"))
                                   else text + ending + written)
                         body = self._profile_bytes(mark, codec, joined)
                         row = row or {"path": str(path), "existed": True, "created": []}
@@ -496,27 +532,33 @@ class ShellIntegration:
         return (json.dumps(receipt, sort_keys=True) + "\n").encode()
 
     def _settle_powershell(self, changes, checks):
-        """Keep each written profile only if a new session of its edition resolves both names to the
-        block's functions. A profile that fails gets back exactly what it held, and the receipt keeps
-        the rows of the profiles that stand. Returns the rows of what was put back and why."""
+        """Keep each written profile only if a new session of its edition has the connection on its
+        Enter key. A profile that fails gets back exactly what it held, and the receipt keeps the
+        rows of the profiles that stand. Returns the rows of what was put back and why."""
         written = {row["path"]: row for row in changes}
         failed, gone = [], set()
         for check in checks:
-            path, reason = check["path"], None
+            path, reason, joined = check["path"], None, ", so "
             try:
-                found = self._resolved(check["program"])
-                if not all(self._same_function(host, found.get(host, "")) for host in HOSTS):
-                    reason = (f"a new {check['shell']} session does not resolve claude and codex to the "
-                              f"connection, so {path} was put back as it was")
+                found = self._bound(check["program"])
+                if found != ENTER:
+                    reason = (f"the Enter key of a new {check['shell']} session runs "
+                              f"{found or 'nothing PSReadLine lists'}, not the connection")
             except ShellIntegrationError as exc:
-                reason = f"{exc}; {path} was put back as it was"
+                reason, joined = str(exc), "; "
             if reason is None:
                 continue
             row = written[path]
             if self._read(path) == row["after"]:
                 self._put(row, row["before"])
-            failed.append({"shell": check["shell"], "why": "failed", "detail": reason})
-            gone.add(str(path))
+                gone.add(str(path))
+                outcome = f"{path} was put back as it was"
+            else:
+                # Someone wrote the profile while its edition was started on it. Their bytes stand,
+                # and the row stays in the receipt so that a removal still finds the block.
+                outcome = (f"{path} changed meanwhile and still holds the block, "
+                           f"which agent-bios shell remove takes out")
+            failed.append({"shell": check["shell"], "why": "failed", "detail": reason + joined + outcome})
         if failed and self.receipt in written:
             receipt = written[self.receipt]
             earlier = self._record(receipt["before"])

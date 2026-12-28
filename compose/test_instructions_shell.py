@@ -630,6 +630,34 @@ class DefaultConnectionTests(ShellFixture, unittest.TestCase):
                     self.assertFalse(self.manager.script.exists())
                     self.assertEqual(self.original, self.manager.startup.read_bytes())
 
+    def test_with_the_off_record_a_file_at_the_scripts_place_is_left_where_it_is(self):
+        installer = InstructionsInstaller(SOURCE, self.zsh)
+        theirs = b"# a file of the person's own\n"
+        for leave in ("remove", "reset", "uninstall"):
+            with self.subTest(leave=leave):
+                installer.install()
+                self.manager.apply("remove")
+                self.manager.script.parent.mkdir(parents=True, exist_ok=True)
+                self.manager.script.write_bytes(theirs)
+                self.assertEqual("off", installer.install()["shell_connection"]["state"])
+                if leave == "remove":
+                    self.manager.apply("remove")
+                    self.assertEqual("off", self.manager.choice())
+                elif leave == "reset":
+                    preview = installer.reset()
+                    installer.reset(apply=True, yes=True, expected_revision=preview["expected_revision"])
+                else:
+                    installer.uninstall()
+                if leave != "remove":
+                    self.assertFalse(self.manager.receipt.exists())
+                self.assertEqual(theirs, self.manager.script.read_bytes())
+                self.assertEqual(self.original, self.manager.startup.read_bytes())
+                # Turning the connection on is the one action that refuses the file.
+                with self.assertRaisesRegex(ShellIntegrationError, "unowned or edited"):
+                    self.manager.plan("restore", installing=True)
+                self.manager.script.unlink()
+                self.manager.apply("forget")
+
     def test_a_startup_file_the_connection_cannot_take_leaves_the_install_a_success(self):
         foreign = self.root / "foreign-zshrc"
         cases = {"symlink": "symlink", "edited": "block was edited"}
@@ -677,8 +705,8 @@ POWERSHELL_5, POWERSHELL_7 = "Windows PowerShell 5.1", "PowerShell 7"
 
 class PowerShellFixture:
     """A temporary home with a private installation and two PowerShell editions behind the seams:
-    which editions exist, what each answers for its profile path and policy, and what a new session
-    of each resolves the two names to."""
+    which editions exist, what each answers for its profile path and policy, and what the Enter key
+    runs in a new session of each."""
 
     launcher_name = "agent-launch.cmd"
 
@@ -715,7 +743,7 @@ class PowerShellFixture:
         manager._ask = lambda program: {
             "profile": str(self.profiles[program]),
             "policy": {scope: self.policies[program].get(scope, "Undefined") for scope in shell_integration.POLICY_SCOPES}}
-        manager._resolved = self.session
+        manager._bound = self.session
         return manager
 
     @staticmethod
@@ -726,17 +754,16 @@ class PowerShellFixture:
         return raw.decode("utf-8", "replace")
 
     def session(self, program):
-        """A new session of the edition: it has the functions its profile's bytes define."""
+        """A new session of the edition: Enter runs the connection where the profile's bytes hold the
+        block, unless something of the person's holds the key."""
         self.started.append(program)
         if program in self.silent:
             raise ShellIntegrationError(f"{program} did not answer within 60 seconds")
+        if program in self.shadowed:
+            return "Mine"
         path = self.profiles[program]
         text = self.text(path.read_bytes()).replace("\r\n", "\n") if path.exists() else ""
-        found = {}
-        for host in shell_integration.HOSTS:
-            head, opened, rest = text.partition(f"function {host} {{\n")
-            found[host] = "" if not opened or program in self.shadowed else rest.partition("\n}")[0]
-        return found
+        return shell_integration.ENTER if ShellIntegration._powershell_block() in text else "AcceptLine"
 
     def block(self, ending="\r\n"):
         return ShellIntegration._powershell_block().replace("\n", ending)
@@ -770,17 +797,24 @@ class PowerShellConnectionTests(PowerShellFixture, unittest.TestCase):
         block = ShellIntegration._powershell_block()
         block.encode("ascii")
         self.assertTrue(block.startswith(START.decode().rstrip("\n")) and block.endswith(END.decode().rstrip("\n")))
-        for host in shell_integration.HOSTS:
-            self.assertIn(f"function {host} {{", block)
-            self.assertIn(f"Get-Command {host} -CommandType Application,ExternalScript", block)
-            self.assertIn(f"& $launcher {host}", block)
+        # It names the two hosts and the launcher, binds the Enter key under the name the check
+        # looks for, and defines no command: claude and codex stay what they are.
+        self.assertIn("@('" + "', '".join(shell_integration.HOSTS) + "') -contains $name", block)
+        self.assertIn(f"Set-PSReadLineKeyHandler -Chord Enter -BriefDescription {shell_integration.ENTER} ", block)
+        self.assertIn("Replace(0, $line.Length, 'agent-launch ' + $name)", block)
+        self.assertNotIn("function ", block)
+        self.assertNotIn("Set-Alias", block)
         for held in (str(self.home), str(self.state), "\\", "/", ":\\"):
             self.assertNotIn(held, block)
-        for needed in ("$args.Count -eq 0", "$MyInvocation.ExpectingInput", "[Console]::IsInputRedirected",
-                       "$MyInvocation.PipelinePosition -eq $MyInvocation.PipelineLength",
-                       "[Console]::IsOutputRedirected", "$env:AGENT_LAUNCH_TUI -ne '0'",
-                       "Get-Command agent-launch.cmd -CommandType Application", "$input | & $real @args",
-                       "& $real @args"):
+        # It acts only where the line editor is loaded, the session may call it and Enter still
+        # accepts the line the standard way; it finds the launcher under either of its two names;
+        # and Enter accepts the line whatever happens inside it.
+        for needed in ("if (-not (Get-Module PSReadLine)) { return }",
+                       "$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'",
+                       "$_.Key -eq 'Enter' -and $_.Function -eq 'AcceptLine'", "$env:AGENT_LAUNCH_TUI -ne '0'",
+                       "Get-Command agent-launch.cmd, agent-launch.exe -CommandType Application",
+                       "} catch { }\n            try { [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine() }\n"
+                       "            catch { Set-PSReadLineKeyHandler -Chord Enter -Function AcceptLine }"):
             self.assertIn(needed, block)
 
     def test_the_policy_a_new_session_will_have_decides_each_edition(self):
@@ -869,6 +903,7 @@ class PowerShellConnectionTests(PowerShellFixture, unittest.TestCase):
             "utf-16 little endian, CRLF": (b"\xff\xfe" + (text.replace("\n", "\r\n") + "\r\n").encode("utf-16-le"), "utf-16-le", "\r\n"),
             "utf-16 big endian, LF": (b"\xfe\xff" + (text + "\n").encode("utf-16-be"), "utf-16-be", "\n"),
             "a code page, one line": ("# caf\xe9".encode("cp1252"), "cp1252", "\r\n"),
+            "LF lines, a lone carriage return last": (b"# first\n# last\r", "utf-8", "\n"),
             "an empty file": (b"", "ascii", "\r\n"),
             "a mark alone": (b"\xef\xbb\xbf", "utf-8", "\r\n"),
         }
@@ -887,10 +922,9 @@ class PowerShellConnectionTests(PowerShellFixture, unittest.TestCase):
                 # One line ending joins the block to the profile: after the block where the profile
                 # ended a line or was empty, before it otherwise, so the file ends as it did.
                 self.assertEqual(ending.encode(codec), written[len(original):].replace(block, b""))
-                ended = lambda data: data.endswith("\n".encode(codec))
+                ended = lambda data: data.endswith(("\n".encode(codec), "\r".encode(codec)))
                 self.assertEqual(ended(original) or not original, ended(written))
-                found = self.session(POWERSHELL_5)
-                self.assertTrue(all(ShellIntegration._same_function(host, found[host]) for host in found))
+                self.assertEqual(shell_integration.ENTER, self.session(POWERSHELL_5))
                 self.assertTrue(self.receipt()["profiles"][0]["existed"])
                 # A second restore finds the block and changes nothing.
                 self.assertEqual([], self.connection().apply("restore")["changed_paths"])
@@ -932,7 +966,7 @@ class PowerShellConnectionTests(PowerShellFixture, unittest.TestCase):
         existing.parent.mkdir(parents=True)
         original = b"\xef\xbb\xbfSet-Alias claude my-claude\r\n"
         existing.write_bytes(original)
-        for fault in ("another command holds the names", "the edition does not answer"):
+        for fault in ("another handler holds the Enter key", "the edition does not answer"):
             with self.subTest(fault=fault):
                 self.started.clear()
                 self.shadowed = {POWERSHELL_5, POWERSHELL_7} if fault.startswith("another") else set()
@@ -955,6 +989,30 @@ class PowerShellConnectionTests(PowerShellFixture, unittest.TestCase):
                 saved = json.loads((backups[-1] / "paths.json").read_text())
                 kept = next(row for row in saved if row["path"] == str(existing))
                 self.assertEqual(original, (backups[-1] / kept["file"]).read_bytes())
+
+    def test_a_profile_that_changed_during_a_failed_verification_keeps_its_row(self):
+        self.present = [POWERSHELL_5]
+        self.shadowed = {POWERSHELL_5}
+        path = self.profiles[POWERSHELL_5]
+        manager = self.connection()
+        asked = manager._bound
+
+        def session(program):
+            found = asked(program)
+            path.write_bytes(path.read_bytes() + b"# added meanwhile\r\n")
+            return found
+
+        manager._bound = session
+        result = manager.apply("restore")
+        self.assertEqual(["failed"], [row["why"] for row in result["unconnected"]])
+        self.assertIn("changed meanwhile and still holds the block", result["unconnected"][0]["detail"])
+        # The line the person added stands with the block, and the receipt still names the profile,
+        self.assertEqual(self.block().encode("ascii") + b"\r\n# added meanwhile\r\n", path.read_bytes())
+        self.assertEqual([str(path)], [row["path"] for row in self.receipt()["profiles"]])
+        # so shell remove takes the block out and leaves the line.
+        self.manager.apply("remove")
+        self.assertEqual(b"# added meanwhile\r\n", path.read_bytes())
+        self.assertEqual(OFF, self.receipt())
 
     def test_one_edition_failing_verification_leaves_the_other_connected(self):
         self.shadowed = {POWERSHELL_7}
@@ -1117,7 +1175,6 @@ class PowerShellConnectionTests(PowerShellFixture, unittest.TestCase):
         program = self.program(
             'echo "a line a profile printed"\n'
             'echo "agent-bios-connection:profile=$(printf %s "$*" | base64 | tr -d \'\\n\')"\n'
-            'echo "agent-bios-connection:claude=$(printf %s "$*" | base64 | tr -d \'\\n\')"\n'
             'echo "agent-bios-connection:CurrentUser=${PSExecutionPolicyPreference-unset}"\n'
             'echo "agent-bios-connection:LocalMachine=${PSModulePath-unset}"\n')
         manager = ShellIntegration({**self.env, "PSExecutionPolicyPreference": "Bypass", "PSModulePath": "/seven"},
@@ -1126,9 +1183,24 @@ class PowerShellConnectionTests(PowerShellFixture, unittest.TestCase):
         self.assertEqual(f"-NoLogo -NoProfile -NonInteractive -Command {shell_integration.ASK}", asked["profile"])
         self.assertEqual({"MachinePolicy": "Undefined", "UserPolicy": "Undefined", "CurrentUser": "unset",
                           "LocalMachine": "unset"}, asked["policy"])
-        # The session that verifies the block loads the profile.
-        self.assertEqual(f"-NoLogo -NonInteractive -Command {shell_integration.RESOLVE}", manager._resolved(program)["claude"])
-        self.assertEqual("", manager._resolved(program)["codex"])
+
+    def test_the_verifying_session_loads_the_profile_and_answers_through_a_file(self):
+        # It is started to stay open, which is what makes an edition load its line editor, and it
+        # gets the caller's environment without the two values that would change its answer.
+        program = self.program(
+            'printf %s "$*|${PSExecutionPolicyPreference-unset}|${PSModulePath-unset}" | base64 | tr -d \'\\n\' '
+            '> "$AGENT_BIOS_CONNECTION_ANSWER"\n')
+        manager = ShellIntegration({**self.env, "PSExecutionPolicyPreference": "Bypass", "PSModulePath": "/seven"},
+                                   SOURCE, windows=True)
+        self.assertEqual(f"-NoLogo -NoExit -Command {shell_integration.BOUND}|unset|unset", manager._bound(program))
+        self.assertIn("exit", shell_integration.BOUND.rsplit(";", 1)[-1])
+        with self.assertRaisesRegex(ShellIntegrationError, "gave no answer"):
+            manager._bound(self.program("exit 0\n"))
+        with self.assertRaisesRegex(ShellIntegrationError, "did not start"):
+            manager._bound(str(self.root / "absent.exe"))
+        with patch.object(shell_integration, "TIME_LIMIT", 1):
+            with self.assertRaisesRegex(ShellIntegrationError, "did not answer within 1 seconds"):
+                manager._bound(self.program("exec sleep 20\n"))
 
     def test_an_edition_that_gives_no_answer_or_takes_too_long_is_an_error(self):
         with self.assertRaisesRegex(ShellIntegrationError, r"gave no answer \(exit 3\): scripts are disabled"):
@@ -1139,16 +1211,18 @@ class PowerShellConnectionTests(PowerShellFixture, unittest.TestCase):
             with self.assertRaisesRegex(ShellIntegrationError, "did not answer within 1 seconds"):
                 self.manager._powershell(self.program("exec sleep 20\n"), [], "x")
 
-    def test_a_function_is_the_blocks_own_only_with_its_whole_body(self):
-        own = self.session
-        self.manager.apply("restore")
-        found = own(POWERSHELL_5)
-        for host in shell_integration.HOSTS:
-            self.assertTrue(ShellIntegration._same_function(host, found[host]))
-            self.assertTrue(ShellIntegration._same_function(host, found[host].replace("\n", "\r\n  ")))
-            self.assertFalse(ShellIntegration._same_function(host, found[host].replace("@args", "")))
-            self.assertFalse(ShellIntegration._same_function(host, ""))
-        self.assertFalse(ShellIntegration._same_function("claude", found["codex"]))
+    def test_only_the_connections_own_name_on_the_enter_key_counts(self):
+        for found, said in (("AcceptLine", "runs AcceptLine, not the connection"),
+                            ("", "runs nothing PSReadLine lists, not the connection"),
+                            (shell_integration.ENTER.lower(), f"runs {shell_integration.ENTER.lower()}, not the connection")):
+            with self.subTest(found=found):
+                manager = self.connection()
+                manager._bound = lambda program, found=found: found
+                result = manager.apply("restore")
+                self.assertFalse(result["enabled"])
+                self.assertEqual(["failed", "failed"], [row["why"] for row in result["unconnected"]])
+                self.assertIn(said, result["unconnected"][0]["detail"])
+                self.assertFalse(any(path.exists() for path in self.profiles.values()))
 
 
 class PowerShellInstallTests(PowerShellFixture, unittest.TestCase):

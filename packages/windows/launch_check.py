@@ -15,12 +15,12 @@ A launch writes its files into a new folder and renames it. Windows refuses to r
 a program holds a file inside it open, and a scanner opens each new file as it is closed: one launch
 is started with a reader that does the same, and it starts its host once the reader is done.
 
-The shell connection puts a block into each PowerShell edition's profile, which makes `claude` a
-function there. The script distribution's qualification types `claude` in a new session of each
-edition with the block and without it, and what reaches the stub host is to be the same both times:
-its arguments, its input and its exit status, and the same file where a folder holds the CLI as a
-script and as a command file. A profile is the person's file, so the qualification reads each one
-as it finds it and puts it back.
+The shell connection puts a block into each PowerShell edition's profile, which acts on the Enter
+key of a session a person types into. The script distribution's qualification opens such a session
+of each edition in a console of its own and types into it, with the block and without it: `claude`
+or `codex` alone starts the launcher where the block is, and every other line reaches the stub host
+as it was typed, with its arguments, its input and its exit status. A profile is the person's file,
+so the qualification reads each one as it finds it and puts it back.
 """
 from __future__ import annotations
 
@@ -344,54 +344,195 @@ def put_back(found: list[dict[str, object]]) -> None:
                 folder.rmdir()
 
 
-def typed(shell: Path, env: dict[str, str], commands: Path, hosts: Path, logs: Path) -> dict[str, object]:
-    """Type `claude` in new sessions of the edition and return what reached the CLI.
+# In a list of typed lines: the up arrow, which recalls the line before.
+UP = "\x00up"
+# What a person types at the prompt of a session that holds the connection, and what starts.
+TYPED = (
+    "claude", "Claude", "  codex  ",
+    "claude 'two words' '100% sure' 'a&b' --flag",
+    "claude mcp add x -- npx -y pkg",
+    "codex --tools Bash,Read -name:value",
+    "$env:STUB_HOST_STDIN = '1'", "'first line', 'second line' | claude --print", "Remove-Item Env:STUB_HOST_STDIN",
+    "$env:STUB_HOST_EXIT = '7'", "$kept = claude --resume",
+    "Set-Content -LiteralPath $env:TYPED_NOTES -Value ([string]$LASTEXITCODE + ' ' + $? + ' ' + (Get-Command claude).CommandType)",
+    "Remove-Item Env:STUB_HOST_EXIT",
+    "$env:AGENT_LAUNCH_TUI = '0'", "claude", "Remove-Item Env:AGENT_LAUNCH_TUI",
+    UP, UP, "",
+)
+STARTED = {
+    "launcher": ["claude", "claude", "codex", "claude"],
+    "hosts": [["two words", "100% sure", "a&b", "--flag"], ["mcp", "add", "x", "--", "npx", "-y", "pkg"],
+              ["--tools", "Bash,Read", "-name:value"], ["--print"], ["--resume"], []],
+    "notes": "7 False Application",
+}
+# The same lines where no profile holds the connection: every one of them starts the CLI.
+STARTED_WITHOUT = {"launcher": [], "hosts": [[], [], [], *STARTED["hosts"], []], "notes": STARTED["notes"]}
 
-    Against the stub host as a program: with arguments that hold a space, a percent sign, an
-    ampersand and a double quote; with two lines piped in; and alone, which runs the CLI here
-    because the session's console is redirected. Then with arguments where one folder holds the
-    three files npm writes for a CLI: `claude.ps1` and `claude.cmd`, each of which says which file
-    it is, and `claude` without an extension, which Windows cannot start. `commands` is the folder
-    of the installed commands, so the launcher is there to be found and is not what starts.
 
-    `noted` holds what PowerShell does differently for a function than for a program, which
-    docs/windows.md lists: `$?` after a call that ended with a status, and an unquoted list, a
-    single-dash argument with a colon and a standalone `--`."""
-    program = host_forms(hosts, "claude")["program"]
-    both = hosts / "as a script and a command file"
-    if not both.is_dir():
-        both.mkdir()
-        (both / "claude.cmd").write_text("@echo off\r\necho command file\r\n", encoding="ascii")
-        (both / "claude.ps1").write_text("'script'\r\n", encoding="ascii")
-        (both / "claude").write_text("#!/bin/sh\necho shell script\n", encoding="ascii")
+def typed(shell: Path, env: dict[str, str], hosts: Path, logs: Path) -> dict[str, object]:
+    """Type TYPED at the prompt of a new session of the edition and return what started.
+
+    The session is one a person opens: it has a console of its own, loads its profiles and the line
+    editor, and takes each line from the keys written to its console. First on its PATH are a
+    launcher that writes its arguments down where the real one would open a menu, and the stub
+    host as `claude` and as `codex`. Another process types, so this one keeps its own console.
+
+    Returns the launcher's starts, each start of a host with its arguments, what was piped to the
+    one start that read its input, the exit status with `$?` and what kind of command `claude` is,
+    what PSReadLine lists for the Enter key, and the screen."""
+    programs = [host_forms(hosts / host, host)["program"] for host in ("claude", "codex")]
+    stubs = hosts / "launcher"
+    if not stubs.is_dir():
+        stubs.mkdir()
+        (stubs / "agent-launch.cmd").write_text('@echo off\r\necho %*>>"%TYPED_LAUNCHER_LOG%"\r\n', encoding="ascii")
     logs.mkdir(parents=True)
+    scoped = {name: value for name, value in env.items()
+              if name.upper() not in {"PSEXECUTIONPOLICYPREFERENCE", "PSMODULEPATH"}}
+    scoped.update(PATH=os.pathsep.join([str(stubs), *map(str, programs), env["PATH"]]),
+                  STUB_HOST_LOG=str(logs / "hosts.jsonl"), TYPED_LAUNCHER_LOG=str(logs / "launcher.txt"),
+                  TYPED_NOTES=str(logs / "notes.txt"), TYPED_ENTER=str(logs / "enter.txt"))
+    lines = [*TYPED, "Set-Content -LiteralPath $env:TYPED_ENTER -Value ([string](Get-PSReadLineKeyHandler -Bound | "
+                     "Where-Object { $_.Key -eq 'Enter' } | Select-Object -First 1).Function)"]
+    spec = logs / "typing.json"
+    spec.write_text(json.dumps({"shell": str(shell), "env": scoped, "lines": lines,
+                                "cwd": os.environ.get("SystemDrive", "C:") + "\\"}), encoding="utf-8")
+    done = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--type", str(spec)], capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", timeout=900,
+                          creationflags=subprocess.CREATE_NO_WINDOW)
+    try:
+        result = json.loads(done.stdout)
+    except ValueError:
+        result = {"error": "the typing process gave no result"}
+    if done.returncode != 0 or result.get("error") or result.get("exit") != 0:
+        raise AssertionError({"session": str(shell), "typing": result, "returncode": done.returncode,
+                              "stderr": done.stderr[-2000:]})
 
-    def quoted(value: object) -> str:
-        return "'" + str(value).replace("'", "''") + "'"
+    def text(name: str) -> list[str]:
+        path = logs / name
+        return [line.strip() for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+                if line.strip()] if path.is_file() else []
 
-    def scoped(first: Path) -> dict[str, str]:
-        return dict(env, PATH=os.pathsep.join([str(first), str(commands), env["PATH"]]))
+    rows = [json.loads(line) for line in text("hosts.jsonl")]
+    return {"launcher": text("launcher.txt"), "hosts": [row["args"] for row in rows],
+            "piped": [row["stdin"] for row in rows if "stdin" in row], "notes": " ".join(text("notes.txt")),
+            "enter": " ".join(text("enter.txt")), "screen": result["screen"]}
 
-    source = ("$status = @{}; $env:STUB_HOST_EXIT = '7'; "
-              f"$env:STUB_HOST_LOG = {quoted(logs / 'arguments.jsonl')}; "
-              "$said = 'say ' + [char]34 + 'quoted' + [char]34 + ' now'; "
-              "claude 'two words' '100% sure' 'a&b' $said --flag; $succeeded = $?; "
-              "$status.arguments = $LASTEXITCODE; "
-              f"$env:STUB_HOST_LOG = {quoted(logs / 'piped.jsonl')}; $env:STUB_HOST_STDIN = '1'; "
-              "'first line', 'second line' | claude --print; $status.piped = $LASTEXITCODE; "
-              "Remove-Item Env:STUB_HOST_STDIN; "
-              f"$env:STUB_HOST_LOG = {quoted(logs / 'alone.jsonl')}; "
-              "claude; $status.alone = $LASTEXITCODE; "
-              f"$env:STUB_HOST_LOG = {quoted(logs / 'reshaped.jsonl')}; "
-              "claude --tools Bash,Read -name:value -- last; "
-              "$answer = @{ status = $status; succeeded = $succeeded; "
-              "kind = [string](Get-Command claude | Select-Object -First 1).CommandType }")
-    result = dict(new_session(shell, scoped(program), source))
-    for name in ("arguments", "piped", "alone", "reshaped"):
-        log = logs / f"{name}.jsonl"
-        rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.is_file() else []
-        result[name] = [{key: row[key] for key in ("args", "stdin") if key in row} for row in rows]
-    result["noted"] = {"$? after exit status 7": result.pop("succeeded"),
-                       "--tools Bash,Read -name:value -- last": [row["args"] for row in result.pop("reshaped")]}
-    result["file"] = new_session(shell, scoped(both), "$answer = @{ ran = [string](claude --which | Select-Object -First 1) }")["ran"]
-    return result
+
+def _type(spec: dict[str, object]) -> dict[str, object]:
+    """Start the edition in a console of its own, type each line once the prompt before it stands
+    alone on the last line, then `exit`. Returns the session's exit status and the screen, or what
+    went wrong with the screen as it stood."""
+    import ctypes
+    import ctypes.wintypes as w
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    u32 = ctypes.WinDLL("user32", use_last_error=True)
+
+    class Key(ctypes.Structure):
+        _fields_ = [("down", w.BOOL), ("repeat", w.WORD), ("key", w.WORD), ("scan", w.WORD),
+                    ("char", w.WCHAR), ("state", w.DWORD)]
+
+    class Event(ctypes.Union):
+        _fields_ = [("key", Key), ("pad", ctypes.c_byte * 16)]
+
+    class Input(ctypes.Structure):
+        _fields_ = [("type", w.WORD), ("event", Event)]
+
+    class Coord(ctypes.Structure):
+        _fields_ = [("x", w.SHORT), ("y", w.SHORT)]
+
+    class Rect(ctypes.Structure):
+        _fields_ = [("left", w.SHORT), ("top", w.SHORT), ("right", w.SHORT), ("bottom", w.SHORT)]
+
+    class Info(ctypes.Structure):
+        _fields_ = [("size", Coord), ("cursor", Coord), ("attributes", w.WORD), ("window", Rect), ("largest", Coord)]
+
+    u32.VkKeyScanW.argtypes, u32.VkKeyScanW.restype = [w.WCHAR], ctypes.c_short
+    u32.MapVirtualKeyW.argtypes, u32.MapVirtualKeyW.restype = [w.UINT, w.UINT], w.UINT
+    k32.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, ctypes.c_void_p, w.DWORD, w.DWORD, w.HANDLE]
+    k32.CreateFileW.restype = w.HANDLE
+    k32.AttachConsole.argtypes = [w.DWORD]
+    k32.WriteConsoleInputW.argtypes = [w.HANDLE, ctypes.POINTER(Input), w.DWORD, ctypes.POINTER(w.DWORD)]
+    k32.GetConsoleScreenBufferInfo.argtypes = [w.HANDLE, ctypes.POINTER(Info)]
+    k32.ReadConsoleOutputCharacterW.argtypes = [w.HANDLE, w.LPWSTR, w.DWORD, Coord, ctypes.POINTER(w.DWORD)]
+
+    def press(handle, items: list[str]) -> bool:
+        strokes = []
+        for item in items:
+            if item == UP:
+                strokes.append((0x26, "\x00", 0x100))
+                continue
+            for char in item + "\r":
+                scan = 0x0D if char == "\r" else u32.VkKeyScanW(char)
+                strokes.append((0, char, 0) if scan == -1 else (scan & 0xFF, char, 0x10 if scan & 0x100 else 0))
+        records = []
+        for key, char, state in strokes:
+            for down in (1, 0):
+                record = Input()
+                record.type = 1
+                record.event.key = Key(down, 1, key, u32.MapVirtualKeyW(key, 0), char, state)
+                records.append(record)
+        batch, count = (Input * len(records))(*records), w.DWORD()
+        return bool(k32.WriteConsoleInputW(handle, batch, len(records), ctypes.byref(count))) and count.value == len(records)
+
+    def screen(handle) -> list[str]:
+        info = Info()
+        if not k32.GetConsoleScreenBufferInfo(handle, ctypes.byref(info)):
+            return []
+        lines = []
+        for row in range(min(400, info.cursor.y + 1)):
+            text, count = ctypes.create_unicode_buffer(info.size.x + 1), w.DWORD()
+            k32.ReadConsoleOutputCharacterW(handle, text, info.size.x, Coord(0, row), ctypes.byref(count))
+            lines.append(text.value.rstrip())
+        return [line for line in lines if line]
+
+    proc = subprocess.Popen([spec["shell"], "-NoLogo"], env=spec["env"], cwd=spec["cwd"],
+                            creationflags=subprocess.CREATE_NEW_CONSOLE)
+    shown: list[str] = []
+    try:
+        k32.FreeConsole()
+        until = time.monotonic() + 60
+        while not k32.AttachConsole(proc.pid):
+            if time.monotonic() > until or proc.poll() is not None:
+                return {"error": "the session's console could not be reached", "exit": proc.poll()}
+            time.sleep(0.2)
+        keys = k32.CreateFileW("CONIN$", 0xC0000000, 3, None, 3, 0, None)
+        display = k32.CreateFileW("CONOUT$", 0xC0000000, 3, None, 3, 0, None)
+
+        def waits(prompts: int, limit: float) -> bool:
+            """Whether the screen came to hold that many prompts, the last of them alone on its line."""
+            nonlocal shown
+            until = time.monotonic() + limit
+            while time.monotonic() < until and proc.poll() is None:
+                shown = screen(display)
+                if (shown and sum(line.startswith("PS ") for line in shown) == prompts
+                        and shown[-1].startswith("PS ") and shown[-1].endswith(">")):
+                    return True
+                time.sleep(0.2)
+            return False
+
+        if not waits(1, 120):
+            return {"error": "the session showed no prompt", "screen": shown}
+        lines, prompts, at = list(spec["lines"]), 1, 0
+        while at < len(lines):
+            stop = at + 1
+            while lines[stop - 1] == UP:
+                stop += 1
+            prompts += 1
+            if not press(keys, lines[at:stop]) or not waits(prompts, 90):
+                return {"error": f"no prompt came back after line {at + 1}", "line": lines[stop - 1], "screen": shown}
+            at = stop
+        press(keys, ["exit"])
+        try:
+            return {"exit": proc.wait(timeout=60), "screen": shown}
+        except subprocess.TimeoutExpired:
+            return {"error": "the session did not end at exit", "screen": screen(display)}
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        k32.FreeConsole()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--type":
+        print(json.dumps(_type(json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")))))

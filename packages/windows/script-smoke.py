@@ -323,7 +323,7 @@ class Driver:
             protected[str(path)] = digest(path)
         installed = self.cli(shell, root, env, "install", "--non-interactive")
         assert installed["stored"]
-        # The commands' PATH holds Windows PowerShell 5.1 alone, and this runner runs local scripts.
+        # This runner runs local scripts, so the install connects every edition its PATH holds.
         assert installed["shell_connection"]["state"] == "connected", installed["shell_connection"]
         assert self.cli(shell, root, env, "verify")["stored"]
         assert self.cli(shell, root, env, "--version", as_json=False).strip() == self.release["version"]
@@ -401,10 +401,11 @@ class Driver:
         """The shell connection in both editions' profiles, after the private install made it.
 
         The first lifecycle gives each edition a profile a person wrote; the second takes the
-        profiles as they are, which on a new account is none. With the block and without it, in
-        new sessions of both editions, `claude` reaches the same CLI with the same arguments,
-        input and exit status. `agent-bios shell remove` gives every profile back byte for byte
-        and leaves the off record, and an install after it writes nothing. Returns what
+        profiles as they are, which on a new account is none. Lines are typed at the prompt of a
+        new session of each edition, in a console of its own: with the block, `claude` or `codex`
+        alone starts the launcher and every other line reaches the CLI as it was typed; without
+        it, every line reaches the CLI. `agent-bios shell remove` gives every profile back byte
+        for byte and leaves the off record, and an install after it writes nothing. Returns what
         `disconnected` holds the profiles to once the application is uninstalled.
         """
         product = launch_check.connection()
@@ -421,9 +422,20 @@ class Driver:
             body = row["path"].read_bytes() if row["path"].is_file() else b""
             return product.START.strip() in body and product.END.strip() in body
 
-        # The install saw Windows PowerShell 5.1 alone and wrote that edition's profile alone.
+        def commands(row: dict[str, object], profile: bool) -> dict[str, object]:
+            """What a session that nobody types into finds for the two names and the person's own mark."""
+            return launch_check.new_session(row["shell"], person, (
+                "$answer = @{ claude = [string](Get-Command claude -ErrorAction SilentlyContinue | "
+                "Select-Object -First 1).CommandType; "
+                "codex = [string](Get-Command codex -ErrorAction SilentlyContinue | Select-Object -First 1).CommandType; "
+                "own = [string]$(if (Get-Command Get-OwnProfileMark -ErrorAction SilentlyContinue) "
+                "{ Get-OwnProfileMark }) }"), profile=profile)
+
+        # The install wrote the profile of each edition on its PATH: Windows PowerShell 5.1 always,
+        # and PowerShell 7 where PowerShell 7 ran the install, since it puts its own folder there.
         installed = launch_check.profiles(self.shells, person)
-        assert marked(installed[0]) and not marked(installed[1]), [str(row["path"]) for row in installed]
+        assert [marked(row) for row in installed] == [True, shell == self.shells[1]], [
+            (str(row["path"]), marked(row)) for row in installed]
         self.cli(shell, root, person, "shell", "remove")
         theirs = launch_check.profiles(self.shells, person)
         assert turned_off() and not any(marked(row) for row in theirs)
@@ -443,46 +455,39 @@ class Driver:
                 # The person's bytes stand as they were and the block follows them; a profile that
                 # did not exist holds the block alone, in ASCII with CRLF lines.
                 assert row["path"].read_bytes() == (row["bytes"] or b"") + block, str(row["path"])
-            session = launch_check.new_session(row["shell"], person, (
-                "$answer = @{ claude = [string](Get-Command claude | Select-Object -First 1).CommandType; "
-                "codex = [string](Get-Command codex | Select-Object -First 1).CommandType; "
-                "own = [string]$(if (Get-Command Get-OwnProfileMark -ErrorAction SilentlyContinue) "
-                "{ Get-OwnProfileMark }) }"))
-            assert session["claude"] == "Function" and session["codex"] == "Function", session
+            # The block defines no command: the two names are what they are without the profile.
+            session, plain = commands(row, True), commands(row, False)
+            assert (session["claude"], session["codex"]) == (plain["claude"], plain["codex"]), (session, plain)
             assert session["own"] == ("kept" if index == 0 else ""), session
-        self.checked("each edition's profile holds the block after the person's own bytes and a new session "
-                     "resolves claude and codex to its functions", shell=shell.name,
+        self.checked("each edition's profile holds the block after the person's own bytes, and it defines no "
+                     "command", shell=shell.name,
                      profiles=["written beside a profile the person wrote" if row["bytes"] is not None
                                else "created with its folders" for row in before])
 
         hosts = home / "connection hosts"
-        connected = [launch_check.typed(row["shell"], person, root / "bin", hosts,
-                                        home / "connection calls" / f"connected {number}")
-                     for number, row in enumerate(before)]
+        for number, row in enumerate(before):
+            connected = launch_check.typed(row["shell"], person, hosts, home / "connection calls" / f"connected {number}")
+            found = {name: connected[name] for name in launch_check.STARTED}
+            assert found == launch_check.STARTED and connected["enter"] == product.ENTER, connected
+            assert len(connected["piped"]) == 1 and "first line" in connected["piped"][0] \
+                and "second line" in connected["piped"][0], connected
+            self.checked("typed at the prompt of a new session: claude or codex alone starts agent-launch, also "
+                         "when recalled from the history, and every other line reaches the CLI as typed, with "
+                         "its arguments, piped input and exit status", edition=row["shell"].name,
+                         launcher=connected["launcher"], hosts=connected["hosts"], status=connected["notes"],
+                         not_run=["the real launcher's menu, which a recording launcher stands in for"])
+
         self.cli(shell, root, person, "shell", "remove")
         assert turned_off() and all(launch_check.as_found(row) for row in before), [
             (str(row["path"]), launch_check.as_found(row)) for row in before]
         self.checked("agent-bios shell remove gives each profile back byte for byte and leaves the off record",
                      shell=shell.name)
         for number, row in enumerate(before):
-            plain = launch_check.typed(row["shell"], person, root / "bin", hosts,
-                                       home / "connection calls" / f"removed {number}")
-            with_block = connected[number]
-            assert (with_block["kind"], plain["kind"]) == ("Function", "Application"), (with_block, plain)
-            for name in ("arguments", "piped", "alone", "status", "file"):
-                assert with_block[name] == plain[name], {"edition": row["shell"].name, "differs": name,
-                                                         "with the block": with_block, "without": plain}
-            # Both sessions could fail alike: the CLI is to have started, once each time.
-            received = [len(plain[name]) for name in ("arguments", "piped", "alone")]
-            assert received == [1, 1, 1] and plain["status"] == {"arguments": 7, "piped": 7, "alone": 7}, plain
-            assert {"two words", "100% sure", "a&b", "--flag"} <= set(plain["arguments"][0]["args"]), plain
-            assert "first line" in plain["piped"][0]["stdin"] and "second line" in plain["piped"][0]["stdin"], plain
-            assert plain["alone"][0]["args"] == [] and plain["file"] in ("script", "command file"), plain
-            self.checked("claude typed with the block reaches the CLI as it does without it: arguments, piped "
-                         "input, exit status, and the same file where a folder holds a script and a command file",
-                         edition=row["shell"].name, arguments=plain["arguments"][0]["args"], file=plain["file"],
-                         differs_as_documented={"with the block": with_block["noted"], "without": plain["noted"]},
-                         not_run=["claude typed alone at an interactive prompt, which opens agent-launch"])
+            removed = launch_check.typed(row["shell"], person, hosts, home / "connection calls" / f"removed {number}")
+            found = {name: removed[name] for name in launch_check.STARTED_WITHOUT}
+            assert found == launch_check.STARTED_WITHOUT and removed["enter"] == "AcceptLine", removed
+            self.checked("typed without the block, the same lines all reach the CLI and Enter is the edition's own",
+                         edition=row["shell"].name)
 
         again = self.cli(shell, root, person, "install", "--non-interactive")
         assert again["shell_connection"]["state"] == "off", again["shell_connection"]
@@ -490,7 +495,8 @@ class Driver:
         self.checked("an install after agent-bios shell remove writes no profile and keeps the off record",
                      shell=shell.name)
         # Connected again, so that uninstalling has both blocks to take out through the receipt.
-        assert self.cli(shell, root, person, "shell", "restore")["enabled"]
+        again = self.cli(shell, root, person, "shell", "restore")
+        assert again["enabled"] and not again["unconnected"] and all(marked(row) for row in before), again
         return {"record": record, "before": before, "theirs": theirs}
 
     def disconnected(self, connection: dict[str, object]) -> None:

@@ -36,7 +36,7 @@
 "shell.scope" = "シェル起動ファイルの管理ブロックと接続専用ファイルのみ変更します。グローバルAGENTS.md/CLAUDE.md、プロジェクト、instructionsは変更しません。"
 "shell.preview" = "プレビューのみです。シェルファイルは変更していません。"
 "shell.restored" = "接続を復元しました。新しい端末を開くか、シェルの起動ファイルを再読み込みしてください。"
-"shell.removed" = "接続を削除しました。新しい端末は未接続で開始します。開いているzshは次のコマンドで管理ラッパーを解除し、開いているPowerShellウィンドウは閉じるまで保持します。"
+"shell.removed" = "接続を削除しました。新しい端末は未接続で開始します。開いているzshは次のコマンドで管理ラッパーを解除し、開いているPowerShellウィンドウは閉じるまで接続されたままです。"
 "shell.unmade" = "接続されたシェルはありません。agent-launch claudeまたはagent-launch codexでランチャーを開いてください。"
 "shell.unconnected.policy" = "{shell}は接続されていません。このPCのPowerShellはスクリプトファイルを実行しません(実行ポリシー: {detail})。ローカルスクリプトの実行をご自身で許可した後、接続をもう一度復元してください。"
 "shell.unconnected.signed" = "{shell}は接続されていません。プロファイル{detail}に署名があるため、そのままにしました。"

@@ -110,9 +110,10 @@ installs global instructions nor enables native instructions hooks or agents.
   the record holds no choice, and restores/removes it from the CLI and root TUI: a
   bare interactive `claude` or `codex` opens the launcher, and every other call
   reaches the CLI with native argument passthrough and no added permission flags.
-  zsh reuses `launch/agent-launch.zsh`; PowerShell gets two functions in the
-  profile. It owns only its marked block in `.zshrc` or a PowerShell profile and
-  its managed zsh script; global instruction files are outside its write set.
+  zsh reuses `launch/agent-launch.zsh`; PowerShell gets a block in the profile
+  that acts on the Enter key of its line editor and defines no command. It owns
+  only its marked block in `.zshrc` or a PowerShell profile and its managed zsh
+  script; global instruction files are outside its write set.
   `SetupController` in `compose/instructions_setup.py` owns the reviewed setup plan and
   `compose/instructions_setup_ui.py` renders it; neither classifies imported content or
   activates a model session.

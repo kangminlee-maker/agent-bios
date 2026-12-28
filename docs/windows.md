@@ -81,29 +81,22 @@ to one process is not counted. Where every scope is undefined, which is how Wind
 PowerShell 5.1 comes on a Windows client, PowerShell refuses scripts and nothing is
 written.
 
-The block makes `claude` and `codex` functions. A function opens the launcher only
-when it is called with no arguments, takes no pipeline input, is the last command of
-its pipeline, the console's input and output are not redirected, `AGENT_LAUNCH_TUI`
-is not `0`, and `agent-launch.cmd` is found through `PATH`. Every other call runs the
-CLI: the file PowerShell runs for that name when no function has it, with the same
-arguments and the piped input, and `$LASTEXITCODE` is the CLI's exit status.
+The block leaves `claude` and `codex` the commands they are. It acts on the Enter key
+of PSReadLine, the line editor of a PowerShell window you type into. When the line is
+`claude` or `codex` alone, `AGENT_LAUNCH_TUI` is not `0` and `agent-launch` is found
+through `PATH`, the line becomes `agent-launch claude` or `agent-launch codex` before
+it runs: you see the changed line, and the history holds it. Every other line runs as
+typed, so a call with arguments, a pipe, a redirection or an assignment reaches the
+CLI exactly as it does without the block, and so does every call from a script.
 
-PowerShell treats a call of a function differently from a call of a program in a few
-places, and a call that goes through the block differs there from the CLI typed
-without it:
-
-- `$?` is true after the function whatever the CLI returned, so in PowerShell 7
-  `claude -p "..." && next` runs `next` after a failure. `$LASTEXITCODE` holds the
-  CLI's status.
-- A standalone `--` is taken out of the arguments. An unquoted list such as
-  `Bash,Read` reaches the CLI as two arguments, and a single-dash argument with a
-  colon, such as `-name:value`, as `-name:` and `value`. Quote such an argument to
-  pass it as it is typed.
-- Piped input reaches the CLI once the command before the pipe has ended, and as
-  text, in the encoding `$OutputEncoding` names.
-- `$x = claude` and `claude > file`, typed with no arguments at an interactive
-  prompt, open the launcher with its output captured, because a function cannot see
-  that PowerShell itself collects its output. `claude | Out-File file` runs the CLI.
+The block acts only where Enter still accepts the line the standard way. A profile
+that gives Enter a handler of its own keeps it, and install reports that edition as
+not connected. A profile line that sets the edit mode after the block takes the
+connection off the Enter key again, and in the vi edit mode the connection is on the
+Enter key of insert mode. A window without PSReadLine has no connection: the
+PowerShell ISE, a session PowerShell starts for a screen reader, and a session that
+application control holds to the constrained language mode. In those places type
+`agent-launch claude`.
 
 ## Script distribution with an approved Python
 

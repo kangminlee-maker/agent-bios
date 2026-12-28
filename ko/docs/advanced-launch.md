@@ -73,14 +73,15 @@ zsh에서는 `${ZDOTDIR:-$HOME}/.zshrc`의 관리 블록 하나와 관리 스크
 
 PowerShell에서는 Windows PowerShell 5.1과, `pwsh.exe`가 PATH에 있을 때 PowerShell 7의
 프로필(`$PROFILE`)에 넣는 관리 블록 하나가 연결이며 두 에디션을 따로 처리한다. 블록은
+명령을 정의하지 않고 줄 편집기(PSReadLine)의 Enter 키에서 동작한다. 블록은
 새 세션의 실행 정책이 로컬 스크립트를 실행하는 경우(`RemoteSigned`, `Unrestricted`,
 `Bypass`)에만 쓴다. 설치는 실행 정책을 바꾸지 않는다. 정책이 스크립트를 막으면 그
 에디션에는 아무것도 쓰지 않고 그 사실을 알리며, 사용자가 직접 로컬 스크립트를 허용한
 뒤 `agent-bios shell restore`를 실행하면 연결된다. 서명이 있는 프로필은 그대로 두고
 알린다. 기존 프로필은 블록 밖의 바이트, 인코딩, 줄바꿈을 그대로 유지한다. 쓴 뒤에는
-그 에디션의 새 세션을 한 번 시작해 `claude`와 `codex`가 블록의 함수로 풀리는지 확인하고,
+그 에디션의 새 세션을 한 번 시작해 Enter 키에 연결이 걸렸는지 확인하고,
 아니면 프로필을 원래대로 되돌린다. 새 PowerShell 창을 열면 적용된다.
-직접 CLI를 입력할 때와 다른 점은 [Windows 안내](../../docs/windows.md#shell-connection-in-powershell)에 있다.
+Enter 키가 하는 일과 연결이 적용되지 않는 곳은 [Windows 안내](../../docs/windows.md#shell-connection-in-powershell)에 있다.
 
 연결이 쓴 것은 모두 `runtime/shell-connection.json`에 기록하고, 사용자 파일은 바꾸기
 전에 `runtime/shell-backups/`에 백업한다. 제거는 시작 파일의 다른 내용을 그대로 둔다.

@@ -39,7 +39,7 @@
 "shell.scope" = "Changes only the managed block in your shell startup file and the connection's own files. Does not edit global AGENTS.md/CLAUDE.md, project files, or instructions content."
 "shell.preview" = "Preview only: no shell files changed."
 "shell.restored" = "Connection restored. Open a new terminal, or reload your shell startup file, to load it."
-"shell.removed" = "Connection removed. A new terminal starts disconnected. An open zsh withdraws its wrappers at the next command; an open PowerShell window keeps them until it is closed."
+"shell.removed" = "Connection removed. A new terminal starts disconnected. An open zsh withdraws its wrappers at the next command; an open PowerShell window stays connected until it is closed."
 "shell.unmade" = "No shell was connected. Open the launcher with agent-launch claude or agent-launch codex."
 "shell.unconnected.policy" = "{shell} is not connected: PowerShell on this PC does not run script files (execution policy: {detail}). Once you have allowed local scripts yourself, restore the connection again."
 "shell.unconnected.signed" = "{shell} is not connected: its profile {detail} carries a signature and is left as it is."
