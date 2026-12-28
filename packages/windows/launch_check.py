@@ -57,27 +57,43 @@ def session_start(log: Path) -> dict[str, object]:
     return {"args": args, "command_line_length": sessions[0]["command_line_length"]}
 
 
+def launch(start, env: dict[str, str], folder: Path, host: str, form: str, directory: Path,
+           preset: str) -> dict[str, object]:
+    """Start one preset on one form of the stub host; the host's arguments are what the dry run composed."""
+    log = folder / f"{form} {preset}.jsonl"
+    scoped = dict(env, PATH=str(directory) + os.pathsep + env["PATH"], STUB_HOST_LOG=str(log))
+    command = ["--no-tui", "--preset", preset, "--yes"]
+    planned = start([*command, "--dry-run", host], scoped)
+    if planned.returncode:
+        raise AssertionError({"dry run": [form, preset], "returncode": planned.returncode,
+                              "stdout": planned.stdout[-600:], "stderr": planned.stderr[-1200:]})
+    composed = composed_argv(planned.stdout)
+    done = start([*command, host], scoped)
+    if done.returncode:
+        raise AssertionError({"launch": [form, preset], "returncode": done.returncode,
+                              "composed_length": len(subprocess.list2cmdline(composed)),
+                              "stdout": done.stdout[-600:], "stderr": done.stderr[-1200:]})
+    started = session_start(log)
+    if started["args"] != composed[1:]:
+        differing = [index for index, pair in enumerate(zip(started["args"], composed[1:])) if pair[0] != pair[1]]
+        raise AssertionError({"launch": [form, preset], "arguments the host was started with": len(started["args"]),
+                              "arguments the launch composed": len(composed) - 1,
+                              "first differing argument": [
+                                  (started["args"][index][:300], composed[1:][index][:300]) for index in differing[:1]]})
+    return {"form": form, "preset": preset, "command_line_length": started["command_line_length"]}
+
+
 def launches(start, env: dict[str, str], folder: Path, host: str = "claude") -> list[dict[str, object]]:
     """Start each shipped preset on each form of the stub host. `start(arguments, env)` runs the
-    installed agent-launch and returns its CompletedProcess."""
-    results = []
+    installed agent-launch and returns its CompletedProcess. Every form and preset is tried, so one
+    run says which of them fail."""
+    passed, failed = [], []
     for form, directory in host_forms(folder, host).items():
         for preset in PRESETS:
-            log = folder / f"{form} {preset}.jsonl"
-            scoped = dict(env, PATH=str(directory) + os.pathsep + env["PATH"], STUB_HOST_LOG=str(log))
-            command = ["--no-tui", "--preset", preset, "--yes"]
-            planned = start([*command, "--dry-run", host], scoped)
-            if planned.returncode:
-                raise AssertionError({"dry run": [form, preset], "returncode": planned.returncode,
-                                      "stdout": planned.stdout[-3000:], "stderr": planned.stderr[-3000:]})
-            composed = composed_argv(planned.stdout)
-            done = start([*command, host], scoped)
-            if done.returncode:
-                raise AssertionError({"launch": [form, preset], "returncode": done.returncode,
-                                      "stdout": done.stdout[-3000:], "stderr": done.stderr[-3000:]})
-            started = session_start(log)
-            if started["args"] != composed[1:]:
-                raise AssertionError({"launch": [form, preset], "the host was started with": started["args"],
-                                      "the launch composed": composed[1:]})
-            results.append({"form": form, "preset": preset, "command_line_length": started["command_line_length"]})
-    return results
+            try:
+                passed.append(launch(start, env, folder, host, form, directory, preset))
+            except AssertionError as failure:
+                failed.append(failure.args[0])
+    if failed:
+        raise AssertionError({"launches that failed": failed, "launches that passed": passed})
+    return passed
