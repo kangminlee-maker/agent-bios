@@ -428,8 +428,8 @@ class Driver:
                 "$answer = @{ claude = [string](Get-Command claude -ErrorAction SilentlyContinue | "
                 "Select-Object -First 1).CommandType; "
                 "codex = [string](Get-Command codex -ErrorAction SilentlyContinue | Select-Object -First 1).CommandType; "
-                "own = [string]$(if (Get-Command Get-OwnProfileMark -ErrorAction SilentlyContinue) "
-                "{ Get-OwnProfileMark }) }"), profile=profile)
+                "own = $(if (Get-Command Get-OwnProfileMark -ErrorAction SilentlyContinue) "
+                "{ [string](Get-OwnProfileMark) } else { '' }) }"), profile=profile)
 
         # The install wrote the profile of each edition on its PATH: Windows PowerShell 5.1 always,
         # and PowerShell 7 where PowerShell 7 ran the install, since it puts its own folder there.
@@ -455,7 +455,8 @@ class Driver:
                 # The person's bytes stand as they were and the block follows them; a profile that
                 # did not exist holds the block alone, in ASCII with CRLF lines.
                 assert row["path"].read_bytes() == (row["bytes"] or b"") + block, str(row["path"])
-            # The block defines no command: the two names are what they are without the profile.
+            # The block defines no command: the two names are what they are without the profile,
+            # also in a session that nobody types into, where the block does nothing.
             session, plain = commands(row, True), commands(row, False)
             assert (session["claude"], session["codex"]) == (plain["claude"], plain["codex"]), (session, plain)
             assert session["own"] == ("kept" if index == 0 else ""), session
@@ -465,16 +466,21 @@ class Driver:
                                else "created with its folders" for row in before])
 
         hosts = home / "connection hosts"
+        # The first lifecycle's profiles are the person's, which give Enter a handler of their own.
+        theirs_enter = launch_check.OWN_ENTER if index == 0 else "AcceptLine"
         for number, row in enumerate(before):
             connected = launch_check.typed(row["shell"], person, hosts, home / "connection calls" / f"connected {number}")
             found = {name: connected[name] for name in launch_check.STARTED}
-            assert found == launch_check.STARTED and connected["enter"] == product.ENTER, connected
+            assert found == launch_check.STARTED and connected["reader"] == "True", connected
+            assert connected["enter"] == theirs_enter, connected
             assert len(connected["piped"]) == 1 and "first line" in connected["piped"][0] \
                 and "second line" in connected["piped"][0], connected
             self.checked("typed at the prompt of a new session: claude or codex alone starts agent-launch, also "
-                         "when recalled from the history, and every other line reaches the CLI as typed, with "
-                         "its arguments, piped input and exit status", edition=row["shell"].name,
-                         launcher=connected["launcher"], hosts=connected["hosts"], status=connected["notes"],
+                         "when recalled from the history; every other line reaches the CLI as typed, with its "
+                         "arguments, piped input and exit status; a function the person names claude is "
+                         "theirs; and the Enter key is as the person's profile left it",
+                         edition=row["shell"].name, launcher=connected["launcher"], hosts=connected["hosts"],
+                         notes=connected["notes"], enter=connected["enter"],
                          not_run=["the real launcher's menu, which a recording launcher stands in for"])
 
         self.cli(shell, root, person, "shell", "remove")
@@ -485,9 +491,10 @@ class Driver:
         for number, row in enumerate(before):
             removed = launch_check.typed(row["shell"], person, hosts, home / "connection calls" / f"removed {number}")
             found = {name: removed[name] for name in launch_check.STARTED_WITHOUT}
-            assert found == launch_check.STARTED_WITHOUT and removed["enter"] == "AcceptLine", removed
-            self.checked("typed without the block, the same lines all reach the CLI and Enter is the edition's own",
-                         edition=row["shell"].name)
+            assert found == launch_check.STARTED_WITHOUT and removed["reader"] == "False", removed
+            assert removed["enter"] == theirs_enter, removed
+            self.checked("typed without the block, the same lines all reach the CLI and the line reader is "
+                         "the edition's own", edition=row["shell"].name)
 
         again = self.cli(shell, root, person, "install", "--non-interactive")
         assert again["shell_connection"]["state"] == "off", again["shell_connection"]

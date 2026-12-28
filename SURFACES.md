@@ -111,7 +111,7 @@ installs global instructions nor enables native instructions hooks or agents.
   bare interactive `claude` or `codex` opens the launcher, and every other call
   reaches the CLI with native argument passthrough and no added permission flags.
   zsh reuses `launch/agent-launch.zsh`; PowerShell gets a block in the profile
-  that acts on the Enter key of its line editor and defines no command. It owns
+  that wraps the function reading each typed line and defines no command. It owns
   only its marked block in `.zshrc` or a PowerShell profile and its managed zsh
   script; global instruction files are outside its write set.
   `SetupController` in `compose/instructions_setup.py` owns the reviewed setup plan and

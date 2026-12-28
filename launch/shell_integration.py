@@ -39,44 +39,51 @@ TIME_LIMIT = 60
 ASK = ("'" + ANSWER + "profile=' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$PROFILE)); "
        "foreach ($row in Get-ExecutionPolicy -List) "
        "{ '" + ANSWER + "' + [string]$row.Scope + '=' + [string]$row.ExecutionPolicy }")
-# What the block binds the Enter key to, by the name PSReadLine lists a key's handler under.
-ENTER = "AgentBiosConnection"
+# The word the block's line reader carries. The check answers it for an edition whose sessions read
+# their lines through the connection, READER for one that reads them through PSReadLine alone, and
+# nothing for one that has no line reader.
+MARK = "AgentBiosConnection"
+READER = "PSReadLine"
 ANSWER_FILE = "AGENT_BIOS_CONNECTION_ANSWER"
-BOUND = ("$found = ''; try { $found = [string](Get-PSReadLineKeyHandler -Bound | "
-         "Where-Object { $_.Key -eq 'Enter' } | Select-Object -First 1).Function } catch { }; "
-         "try { [IO.File]::WriteAllText($env:" + ANSWER_FILE + ", "
-         "[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($found))) } catch { }; exit")
+ASK_READER = ("$found = ''; try { if (Test-Path -LiteralPath function:PSConsoleHostReadLine) { "
+              "$found = if ($function:PSConsoleHostReadLine.ToString().Contains('" + MARK + "')) "
+              "{ '" + MARK + "' } else { '" + READER + "' } } } catch { }; "
+              "try { [IO.File]::WriteAllText($env:" + ANSWER_FILE + ", "
+              "[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($found))) } catch { }; exit")
 # The same text in every profile: it holds no path. It leaves `claude` and `codex` the commands they
-# are and acts on the Enter key of PSReadLine, the line editor of an interactive PowerShell session:
-# a line that is one of the two names alone becomes `agent-launch <name>` before it runs, and every
-# other line runs as typed. It acts only where Enter still accepts the line the standard way and the
-# session may call the line editor, and whatever goes wrong inside it, Enter accepts the line.
+# are and binds no key. It wraps PSConsoleHostReadLine, the function a PowerShell console calls for
+# each line a person types and which PSReadLine defines: what that function returns is returned as
+# it is, unless it is one of the two names alone, which is returned as `agent-launch <name>`. A name
+# the person has an alias or a function for stays theirs, and so does a line typed for another
+# computer's session. Whatever goes wrong inside it, the line is returned as it was read.
 POWERSHELL_BLOCK = (
-    "# Typing claude or codex alone and pressing Enter runs agent-launch claude or agent-launch codex,",
-    "# and the line shows it. Every other line runs as typed. agent-bios manages this block:",
-    "# agent-bios shell remove takes it out.",
+    "# Typing claude or codex alone runs agent-launch claude or agent-launch codex. Every other line",
+    "# runs as typed. agent-bios manages this block: agent-bios shell remove takes it out.",
     "& {",
     "    try {",
-    "        if (-not (Get-Module PSReadLine)) { return }",
+    "        if ($Host.Name -ne 'ConsoleHost') { return }",
     "        if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { return }",
-    "        $enter = @(Get-PSReadLineKeyHandler -Bound |",
-    "            Where-Object { $_.Key -eq 'Enter' -and $_.Function -eq 'AcceptLine' })",
-    "        if ($enter.Count -eq 0) { return }",
-    "        Set-PSReadLineKeyHandler -Chord Enter -BriefDescription " + ENTER
-    + " -Description 'claude or codex typed alone runs agent-launch' -ScriptBlock {",
+    "        if (-not (Test-Path -LiteralPath function:PSConsoleHostReadLine)) { return }",
+    "        $read = $function:PSConsoleHostReadLine",
+    "        if ($read.ToString().Contains('" + MARK + "')) { return }",
+    "        Set-Item -LiteralPath function:global:PSConsoleHostReadLine -Value {",
+    "            [System.Diagnostics.DebuggerHidden()] param()",
+    "            $lines = @(& $read)  # " + MARK,
     "            try {",
-    "                $line = $null; $cursor = $null",
-    "                [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)",
-    "                $name = ([string]$line).Trim().ToLowerInvariant()",
-    "                if (@('" + "', '".join(HOSTS) + "') -contains $name -and $env:AGENT_LAUNCH_TUI -ne '0' -and",
-    "                        (Get-Command agent-launch.cmd, agent-launch.exe -CommandType Application"
+    "                if ($lines.Count -eq 1 -and $lines[0] -is [string] -and $env:AGENT_LAUNCH_TUI -ne '0' -and",
+    "                        -not $Host.IsRunspacePushed) {",
+    "                    $name = $lines[0].Trim().ToLowerInvariant()",
+    "                    if (@('" + "', '".join(HOSTS) + "') -contains $name -and",
+    "                            -not (Get-Command $name -CommandType Alias, Function"
+    + " -ErrorAction SilentlyContinue) -and",
+    "                            (Get-Command agent-launch.cmd, agent-launch.exe -CommandType Application"
     + " -ErrorAction SilentlyContinue)) {",
-    "                    [Microsoft.PowerShell.PSConsoleReadLine]::Replace(0, $line.Length, 'agent-launch ' + $name)",
+    "                        $lines = @('agent-launch ' + $name)",
+    "                    }",
     "                }",
     "            } catch { }",
-    "            try { [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine() }",
-    "            catch { Set-PSReadLineKeyHandler -Chord Enter -Function AcceptLine }",
-    "        }",
+    "            $lines",
+    "        }.GetNewClosure()",
     "    } catch { }",
     "}",
 )
@@ -340,9 +347,10 @@ class ShellIntegration:
         return {"profile": self._decoded(answers.get("profile")),
                 "policy": {scope: answers.get(scope, "Undefined") for scope in POLICY_SCOPES}}
 
-    def _bound(self, program):
-        """What the Enter key runs in a session of the edition that a person types into, by the name
-        PSReadLine lists for it, once the edition has loaded its line editor and then its profile.
+    def _reader(self, program):
+        """What reads the lines of a session of the edition that a person types into, once the
+        edition has loaded its line editor and then its profile: MARK for the connection, READER
+        for PSReadLine alone, nothing where the session has no line reader.
 
         An edition loads the line editor only into a session that has a console and stays open, so
         the session gets a console of its own that is not shown, writes its answer to a file and
@@ -360,7 +368,7 @@ class ShellIntegration:
             answer = Path(folder) / "answer"
             env[ANSWER_FILE] = str(answer)
             try:
-                subprocess.run([program, "-NoLogo", "-NoExit", "-Command", BOUND], env=env, timeout=TIME_LIMIT,
+                subprocess.run([program, "-NoLogo", "-NoExit", "-Command", ASK_READER], env=env, timeout=TIME_LIMIT,
                                startupinfo=hidden, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
             except subprocess.TimeoutExpired as exc:
                 raise ShellIntegrationError(f"{program} did not answer within {TIME_LIMIT} seconds") from exc
@@ -497,7 +505,7 @@ class ShellIntegration:
                         ending = "\r\n" if "\r\n" in text or "\n" not in text else "\n"
                         written = block.replace("\n", ending)
                         # A block the profile already holds is rewritten where it stands. A new one
-                        # goes last, so it finds the Enter key as everything else in the profile left it.
+                        # goes last, so it wraps the line reader as everything else in the profile left it.
                         joined = (text[:span[0]] + written + text[span[1]:] if span
                                   else written + ending if not text
                                   else text + written + ending if text.endswith(("\n", "\r"))
@@ -532,18 +540,20 @@ class ShellIntegration:
         return (json.dumps(receipt, sort_keys=True) + "\n").encode()
 
     def _settle_powershell(self, changes, checks):
-        """Keep each written profile only if a new session of its edition has the connection on its
-        Enter key. A profile that fails gets back exactly what it held, and the receipt keeps the
+        """Keep each written profile only if a new session of its edition reads its lines through the
+        connection. A profile that fails gets back exactly what it held, and the receipt keeps the
         rows of the profiles that stand. Returns the rows of what was put back and why."""
         written = {row["path"]: row for row in changes}
         failed, gone = [], set()
         for check in checks:
             path, reason, joined = check["path"], None, ", so "
             try:
-                found = self._bound(check["program"])
-                if found != ENTER:
-                    reason = (f"the Enter key of a new {check['shell']} session runs "
-                              f"{found or 'nothing PSReadLine lists'}, not the connection")
+                found = self._reader(check["program"])
+                if found != MARK:
+                    reason = (f"a new {check['shell']} session does not read its lines through the connection"
+                              if found else
+                              f"a new {check['shell']} session reads its lines without PSReadLine, "
+                              f"which the connection needs")
             except ShellIntegrationError as exc:
                 reason, joined = str(exc), "; "
             if reason is None:

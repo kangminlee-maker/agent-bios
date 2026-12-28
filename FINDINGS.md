@@ -982,23 +982,25 @@ Alternatives:
 - It stays.
 
 
-## F-79 — the shell connection is not in every shell, and in PowerShell it is on the Enter key
+## F-79 — the shell connection is not in every shell, and in PowerShell it reads the typed line
 
 Install connects the person's shell so that `claude` or `codex` typed alone opens the launcher
 (`launch/shell_integration.py`, `docs/advanced-launch.md` § Shell connection): a block in `.zshrc`, and on
-Windows a block in the profile of each PowerShell edition. The PowerShell block defines no command. It binds
-the Enter key of PSReadLine, the line editor of a session a person types into: a line that is one of the two
-names alone becomes `agent-launch <name>` before it runs, and every other line runs as typed. After install
-writes a profile it starts that edition once, in a console that is not shown, and keeps the block only if
-that session has the connection on its Enter key.
+Windows a block in the profile of each PowerShell edition. The PowerShell block defines no command and
+binds no key. It wraps `PSConsoleHostReadLine`, the function a PowerShell console calls for each line a
+person types and which PSReadLine defines: a line that is one of the two names alone is returned as
+`agent-launch <name>`, and every other line as it was read. After install writes a profile it starts that
+edition once, in a console that is not shown, and keeps the block only if that session reads its lines
+through the connection.
 
 The Windows qualification (`packages/windows/script-smoke.py` `connection`) runs this on Windows PowerShell
 5.1 with PSReadLine 2.0.0 and on PowerShell 7 with PSReadLine 2.4.5: it opens a session of each edition in a
-console of its own and types into it. With the block, `claude`, `Claude` and `codex` alone start the
-launcher, also when the line is recalled from the history; a call with arguments, among them a standalone
-`--`, an unquoted list and a single-dash argument with a colon, reaches the CLI as typed, with its piped
-input and with `$?` false after a status of 7; and `AGENT_LAUNCH_TUI=0` makes the bare name run the CLI.
-Without the block every one of those lines reaches the CLI.
+console of its own and writes key events to it. With the block, `claude`, `Claude` and `codex` alone start
+the launcher, also when the line is recalled from the history and under a profile that gives the Enter key
+a handler of its own; a call with arguments, among them a standalone `--`, an unquoted list and a
+single-dash argument with a colon, reaches the CLI as typed, with its piped input and with `$?` false
+after a status of 7; `AGENT_LAUNCH_TUI=0` makes the bare name run the CLI; and a function the person names
+`claude` runs in the launcher's place. Without the block every one of those lines reaches the CLI.
 
 Not covered:
 
@@ -1009,12 +1011,19 @@ Not covered:
   Windows PowerShell 5.1 comes on a Windows client. Install writes nothing for that edition and says so. A
   policy that turns to refusing after the block was written makes each new window print PowerShell's own
   refusal of the profile, until `agent-bios shell remove`.
-- A PowerShell window where PSReadLine does not read the line or Enter is not its standard binding: the
-  PowerShell ISE, a session started for a screen reader, a session held to the constrained language mode, a
-  profile that gives Enter a handler of its own, and the command mode of the vi edit mode. The block does
-  nothing there, and install reports the edition as not connected where its one session shows it. A profile
-  line added after the block that sets the edit mode takes the connection off again, and nothing reports
-  that: install starts an edition only when it writes that edition's profile.
+- A PowerShell window whose lines PSReadLine does not read: the PowerShell ISE, a session started for a
+  screen reader, a session held to the constrained language mode, and a host other than the console. The
+  block does nothing there, and install reports the edition as not connected where its one session shows
+  it.
+- What a profile does to `PSConsoleHostReadLine` after the block. A line that defines it anew takes the
+  connection off, and nothing reports that: install starts an edition only when it writes that edition's
+  profile. A line that wraps it and calls the one it found keeps the connection, and install's session,
+  which looks at the outermost function, reports that edition as not connected and puts its profile back.
+  An editor's terminal integration wraps the function after the profile has run; that was run with a
+  wrapper of the same shape, not with an editor.
+- A session into another computer or another process (`Enter-PSSession`, `Enter-PSHostProcess`). The
+  block returns the line as read where `$Host.IsRunspacePushed` is true. The property reads false in the
+  typed sessions of both editions; a session where it is true has not been run.
 - A profile that waits for an answer when it loads. The session install starts on it does not end, install
   ends it at 60 seconds, and that edition is reported as not connected with its profile put back.
 - The real launcher's menu opening from the typed line. The qualification puts a launcher that writes its
@@ -1037,9 +1046,15 @@ Alternatives:
 - On Windows, a command file named `claude` ahead of the CLI on `PATH` in place of the profile block. It
   would serve every shell under every execution policy; it takes the order of `PATH` as something agent-bios
   owns, and every call would pass through it.
-- On Windows, functions named `claude` and `codex` in the profile in place of the Enter key. They serve a
-  bare name typed in a script as well. Measured on both editions with the CLI as a program and as a command
-  file: PowerShell binds a function's arguments by its own rules, so `claude mcp add x -- npx -y pkg` reached
-  the CLI without its `--` and `Bash,Read` as two arguments, and `$?` was true after a failed call.
+- On Windows, functions named `claude` and `codex` in the profile in place of the line-reading function.
+  They serve a bare name typed in a script as well. Measured on both editions, 2026-12-28, with the CLI as
+  a program and as a command file: PowerShell binds a function's arguments by its own rules, so
+  `claude mcp add x -- npx -y pkg` reached the CLI without its `--` and `Bash,Read` as two arguments, and
+  `$?` was true after a failed call.
+- On Windows, a handler on the Enter key of PSReadLine in place of the line-reading function: the line
+  turns into `agent-launch claude` on the screen and in the history. Measured on both editions,
+  2026-12-28: it carries every line above where Enter has its standard binding. A profile that gives Enter
+  a handler of its own has to be left unconnected, and a profile line that sets the edit mode after the
+  block puts Enter back to its standard binding without a report.
 - The one-line update commands print the connection's line from the refresh they run.
 - It stays.

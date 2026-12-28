@@ -15,12 +15,12 @@ A launch writes its files into a new folder and renames it. Windows refuses to r
 a program holds a file inside it open, and a scanner opens each new file as it is closed: one launch
 is started with a reader that does the same, and it starts its host once the reader is done.
 
-The shell connection puts a block into each PowerShell edition's profile, which acts on the Enter
-key of a session a person types into. The script distribution's qualification opens such a session
-of each edition in a console of its own and types into it, with the block and without it: `claude`
-or `codex` alone starts the launcher where the block is, and every other line reaches the stub host
-as it was typed, with its arguments, its input and its exit status. A profile is the person's file,
-so the qualification reads each one as it finds it and puts it back.
+The shell connection puts a block into each PowerShell edition's profile, which wraps the function
+that reads each line of a session a person types into. The script distribution's qualification opens
+such a session of each edition in a console of its own and types into it, with the block and without
+it: `claude` or `codex` alone starts the launcher where the block is, and every other line reaches
+the stub host as it was typed, with its arguments, its input and its exit status. A profile is the
+person's file, so the qualification reads each one as it finds it and puts it back.
 """
 from __future__ import annotations
 
@@ -48,9 +48,13 @@ REFUSED = ("a&b", 'see "the & part" here', "100% sure")
 SOURCE = Path(__file__).with_name("stub-host.cs")
 CONNECTION = Path(__file__).resolve().parents[2] / "launch/shell_integration.py"
 ANSWER = "agent-bios-connection-check="
-# A profile a person wrote: UTF-8 with a byte order mark, CRLF lines, text outside ASCII, and a
-# function of their own that a session which loaded the profile can call.
-OWN_PROFILE = "\ufeff# 내 설정\r\nfunction Get-OwnProfileMark { 'kept' }\r\n".encode("utf-8")
+# A profile a person wrote: UTF-8 with a byte order mark, CRLF lines, text outside ASCII, a
+# function of their own that a session which loaded the profile can call, and, where the session has
+# the line editor, a handler of their own on its Enter key.
+OWN_PROFILE = ("\ufeff# 내 설정\r\nfunction Get-OwnProfileMark { 'kept' }\r\n"
+               "if (Get-Module PSReadLine) { Set-PSReadLineKeyHandler -Chord Enter -BriefDescription OwnEnter "
+               "-ScriptBlock { [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine() } }\r\n").encode("utf-8")
+OWN_ENTER = "OwnEnter"
 # What a scanner does to a folder that is being written: it opens the first file it finds there and
 # keeps it open for a while. Says "held" once it has the file, and ends when it lets go.
 READER = r"""
@@ -354,16 +358,19 @@ TYPED = (
     "codex --tools Bash,Read -name:value",
     "$env:STUB_HOST_STDIN = '1'", "'first line', 'second line' | claude --print", "Remove-Item Env:STUB_HOST_STDIN",
     "$env:STUB_HOST_EXIT = '7'", "$kept = claude --resume",
-    "Set-Content -LiteralPath $env:TYPED_NOTES -Value ([string]$LASTEXITCODE + ' ' + $? + ' ' + (Get-Command claude).CommandType)",
+    "Set-Content -LiteralPath $env:TYPED_NOTES -Value ([string]$LASTEXITCODE + ' ' + $? + ' ' + "
+    "(Get-Command claude).CommandType + ' ' + $Host.IsRunspacePushed)",
     "Remove-Item Env:STUB_HOST_EXIT",
     "$env:AGENT_LAUNCH_TUI = '0'", "claude", "Remove-Item Env:AGENT_LAUNCH_TUI",
     UP, UP, "",
+    "function claude { Add-Content -LiteralPath $env:TYPED_NOTES -Value 'theirs' }", "claude",
+    "Remove-Item Function:claude",
 )
 STARTED = {
     "launcher": ["claude", "claude", "codex", "claude"],
     "hosts": [["two words", "100% sure", "a&b", "--flag"], ["mcp", "add", "x", "--", "npx", "-y", "pkg"],
               ["--tools", "Bash,Read", "-name:value"], ["--print"], ["--resume"], []],
-    "notes": "7 False Application",
+    "notes": "7 False Application False theirs",
 }
 # The same lines where no profile holds the connection: every one of them starts the CLI.
 STARTED_WITHOUT = {"launcher": [], "hosts": [[], [], [], *STARTED["hosts"], []], "notes": STARTED["notes"]}
@@ -378,8 +385,10 @@ def typed(shell: Path, env: dict[str, str], hosts: Path, logs: Path) -> dict[str
     host as `claude` and as `codex`. Another process types, so this one keeps its own console.
 
     Returns the launcher's starts, each start of a host with its arguments, what was piped to the
-    one start that read its input, the exit status with `$?` and what kind of command `claude` is,
-    what PSReadLine lists for the Enter key, and the screen."""
+    one start that read its input, the notes the lines left (the exit status with `$?`, what kind
+    of command `claude` is, whether the session is one into another computer, and what a function
+    the person named `claude` wrote), what PSReadLine lists for the Enter key, whether the line
+    reader is the connection's, and the screen."""
     programs = [host_forms(hosts / host, host)["program"] for host in ("claude", "codex")]
     stubs = hosts / "launcher"
     if not stubs.is_dir():
@@ -390,9 +399,12 @@ def typed(shell: Path, env: dict[str, str], hosts: Path, logs: Path) -> dict[str
               if name.upper() not in {"PSEXECUTIONPOLICYPREFERENCE", "PSMODULEPATH"}}
     scoped.update(PATH=os.pathsep.join([str(stubs), *map(str, programs), env["PATH"]]),
                   STUB_HOST_LOG=str(logs / "hosts.jsonl"), TYPED_LAUNCHER_LOG=str(logs / "launcher.txt"),
-                  TYPED_NOTES=str(logs / "notes.txt"), TYPED_ENTER=str(logs / "enter.txt"))
+                  TYPED_NOTES=str(logs / "notes.txt"), TYPED_ENTER=str(logs / "enter.txt"),
+                  TYPED_READER=str(logs / "reader.txt"))
     lines = [*TYPED, "Set-Content -LiteralPath $env:TYPED_ENTER -Value ([string](Get-PSReadLineKeyHandler -Bound | "
-                     "Where-Object { $_.Key -eq 'Enter' } | Select-Object -First 1).Function)"]
+                     "Where-Object { $_.Key -eq 'Enter' } | Select-Object -First 1).Function)",
+             "Set-Content -LiteralPath $env:TYPED_READER -Value "
+             "([string]$function:PSConsoleHostReadLine.ToString().Contains('" + connection().MARK + "'))"]
     spec = logs / "typing.json"
     spec.write_text(json.dumps({"shell": str(shell), "env": scoped, "lines": lines,
                                 "cwd": os.environ.get("SystemDrive", "C:") + "\\"}), encoding="utf-8")
@@ -415,7 +427,8 @@ def typed(shell: Path, env: dict[str, str], hosts: Path, logs: Path) -> dict[str
     rows = [json.loads(line) for line in text("hosts.jsonl")]
     return {"launcher": text("launcher.txt"), "hosts": [row["args"] for row in rows],
             "piped": [row["stdin"] for row in rows if "stdin" in row], "notes": " ".join(text("notes.txt")),
-            "enter": " ".join(text("enter.txt")), "screen": result["screen"]}
+            "enter": " ".join(text("enter.txt")), "reader": " ".join(text("reader.txt")),
+            "screen": result["screen"]}
 
 
 def _type(spec: dict[str, object]) -> dict[str, object]:

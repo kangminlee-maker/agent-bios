@@ -116,8 +116,8 @@ on the next shell command.
 
 In PowerShell the connection is one managed block in the profile (`$PROFILE`) of
 Windows PowerShell 5.1 and of PowerShell 7 where `pwsh.exe` is on PATH; each edition
-is handled on its own. The block acts on the Enter key of the edition's line editor,
-defines no command, holds no path, and is written
+is handled on its own. The block wraps the function that reads each line you type,
+defines no command, binds no key, holds no path, and is written
 only where the edition's execution policy for a new session runs local scripts
 (`RemoteSigned`, `Unrestricted` or `Bypass`). Install never changes an execution
 policy: where it refuses scripts, install writes nothing for that edition and says
@@ -126,9 +126,9 @@ yourself. A profile that carries a signature is left as it is and reported. An
 existing profile keeps its bytes outside the block, its encoding and its line
 endings; a profile that does not exist is created holding the block alone. After
 writing, a new session of that edition is started once, and the block stays only if
-that session has the connection on its Enter key; otherwise the profile is put
+that session reads its lines through the connection; otherwise the profile is put
 back exactly as it was. Open a new PowerShell window to load it. The
-[Windows guide](windows.md#shell-connection-in-powershell) says what the Enter key
+[Windows guide](windows.md#shell-connection-in-powershell) says what the block
 does and where the connection is not in force.
 
 Everything the connection writes is recorded in `runtime/shell-connection.json`,

@@ -81,22 +81,23 @@ to one process is not counted. Where every scope is undefined, which is how Wind
 PowerShell 5.1 comes on a Windows client, PowerShell refuses scripts and nothing is
 written.
 
-The block leaves `claude` and `codex` the commands they are. It acts on the Enter key
-of PSReadLine, the line editor of a PowerShell window you type into. When the line is
-`claude` or `codex` alone, `AGENT_LAUNCH_TUI` is not `0` and `agent-launch` is found
-through `PATH`, the line becomes `agent-launch claude` or `agent-launch codex` before
-it runs: you see the changed line, and the history holds it. Every other line runs as
-typed, so a call with arguments, a pipe, a redirection or an assignment reaches the
-CLI exactly as it does without the block, and so does every call from a script.
+The block leaves `claude` and `codex` the commands they are and binds no key. It
+wraps `PSConsoleHostReadLine`, the function a PowerShell console calls for each line
+you type, which PSReadLine, the line editor, defines. When the line is `claude` or
+`codex` alone, `AGENT_LAUNCH_TUI` is not `0` and `agent-launch` is found through
+`PATH`, PowerShell runs `agent-launch claude` or `agent-launch codex` in its place.
+The screen and the line editor's history keep what you typed, and `Get-History` holds
+the command that ran. Every other line runs as typed, so a call with arguments, a
+pipe, a redirection or an assignment reaches the CLI exactly as it does without the
+block, and so does every call from a script. An alias or a function you have named
+`claude` or `codex` stays yours: the line runs it.
 
-The block acts only where Enter still accepts the line the standard way. A profile
-that gives Enter a handler of its own keeps it, and install reports that edition as
-not connected. A profile line that sets the edit mode after the block takes the
-connection off the Enter key again, and in the vi edit mode the connection is on the
-Enter key of insert mode. A window without PSReadLine has no connection: the
+The block acts in a PowerShell console that has the line editor, whatever its key
+bindings and its edit mode are. A window without PSReadLine has no connection: the
 PowerShell ISE, a session PowerShell starts for a screen reader, and a session that
-application control holds to the constrained language mode. In those places type
-`agent-launch claude`.
+application control holds to the constrained language mode. A profile line after the
+block that defines `PSConsoleHostReadLine` anew takes the connection off. In those
+places type `agent-launch claude`.
 
 ## Script distribution with an approved Python
 
