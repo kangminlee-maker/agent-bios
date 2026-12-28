@@ -21,6 +21,8 @@ import traceback
 import urllib.request
 import zipfile
 
+import launch_check
+
 
 SOURCE = Path(__file__).resolve().parents[2]
 MARKER = "AGENT_BIOS_SCRIPT_SMOKE_JSON="
@@ -325,6 +327,17 @@ class Driver:
         assert learning["status"] == "available", learning
         assert not any(row["id"] == "bash" for row in dependencies)
         self.checked("real private install, version, verify and setup use the bound Python", shell=shell.name)
+        if shell == self.shells[0]:
+            comspec = Path(os.environ.get("ComSpec") or Path(os.environ["WINDIR"]) / "System32/cmd.exe")
+
+            def start(arguments: list[str], scoped: dict[str, str]) -> subprocess.CompletedProcess[str]:
+                return subprocess.run([str(comspec), "/d", "/c", "agent-launch", *arguments], cwd=project,
+                                      env=dict(scoped, PATH=str(root / "bin") + os.pathsep + scoped["PATH"]),
+                                      capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                      timeout=300)
+
+            for row in launch_check.launches(start, env, home / "launch hosts"):
+                self.checked("a configured launch starts its host with what it composed", **row)
 
         capture = self.cli(shell, root, env, "import", "capture", "--project", str(project),
                            "--path", str(project / "AGENTS.md"), "--json")
