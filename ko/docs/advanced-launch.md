@@ -94,8 +94,10 @@ review gate가 걸릴 때와 사용자가 리뷰를 요청할 때 이 명령을 
 저장소 안의 변경을 받으므로, Codex 세션은 `files`로 지정한 변경을 직접 읽어 리뷰한다. 기본값인
 `review_family = "cross"`에서 deep reviewer는 반대 계열 CLI가 있으면 그 계열에서, 없으면
 세션 자신의 계열에서 돌고 그 이유가 launch summary와 설정 메뉴에 나온다. 내장 리뷰는 어느
-경우든 세션 자신의 CLI에서 돈다. 리뷰 entry는 리뷰를 실행할 때 반대 계열 CLI를 다시 확인하고,
-그 리뷰의 reviewer가 어디서 시작하는지를 Reviewers 줄에 적는다.
+경우든 세션 자신의 CLI에서 돈다. launch가 반대 계열의 frontier model을 정해 둔 세션에서는
+리뷰 entry가 리뷰를 실행할 때 그 CLI를 다시 확인한다. 반대 host가 설정되지 않은 채 시작한
+세션은 reviewer를 자신의 계열에 둔다. 각 리뷰의 reviewer가 어디서 시작하는지는 entry의
+Reviewers 줄에 나온다.
 변경 자체에서 답하는 질문 네 개(K1~K4)와 세션이 답하는 질문 네 개(L1~L4) 중 하나라도
 예이면 deep review, 모두 아니오이면 host의 내장 코드 리뷰이고, 사용자가 직접 정한
 경우(`--asked deep`, `--asked built-in`)가 모든 답에 우선한다. K 질문은 함께 일하는

@@ -2532,8 +2532,10 @@ What changed:
   is: the other family where that CLI resolves, the session's own otherwise, with the cause on
   the launch summary and the setup menu, which states the seat under either family. The
   built-in review runs on the session's own CLI either way. The settings a session hands the
-  entry carry the family the launch asked for; the entry resolves the other CLI again when a
-  review runs, and its Reviewers line states the seat of that review.
+  entry carry the family the launch asked for. Where the launch bound a frontier model on the
+  other host, the entry resolves that host's CLI again when a review runs; where it bound none,
+  the reviewers of that session stay on its own family. The Reviewers line of the entry states
+  the seat of each review.
 - The built-in sentence covers each way the choice names a change. Claude Code's
   `/code-review` takes that change as its target. `codex review` takes a change in a git
   repository (`--uncommitted`, `--base`, `--commit`), so a Codex session reads a change named

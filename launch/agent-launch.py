@@ -6519,8 +6519,8 @@ def deep_review_seat(plan: dict[str, Any]) -> str:
     cross-family and that host's CLI resolves here, the launch host otherwise. A CLI that
     does not resolve is a cause that stays for the run that reads it, so the reviewers
     start where the procedure sends such a cause: the family of this session. A launch
-    reads it for what it tells its session, and the review entry reads it again when a
-    review runs, so a CLI installed in between is used from the next review on."""
+    reads it for what it tells its session and the review entry reads it again for each
+    review, so a CLI installed in between is used where the launch bound a model there."""
     if plan.get("review_family", "cross") == "same":
         return plan["host"]
     review_host = plan["review_host"]
