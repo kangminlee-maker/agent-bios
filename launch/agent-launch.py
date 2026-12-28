@@ -11297,8 +11297,10 @@ def shell_connection_menu(ui: TextualUI | None, dry_run: bool = False) -> None:
     manager = ShellIntegration(source_root=pathlib.Path(module_root).parent)
     while True:
         status = manager.status()
-        lines = [t("shell.enabled") if status["enabled"] else t("shell.disabled"),
-                 str(status["startup_path"]), *status["needs_action"]]
+        # zsh has one startup file, connected or not; PowerShell has a profile for each edition
+        # that holds the block.
+        where = status.get("startup_paths", []) if manager.windows else [str(status["startup_path"])]
+        lines = [t("shell.enabled") if status["enabled"] else t("shell.disabled"), *where, *status["needs_action"]]
         try:
             selected = choose(t("shell.title"), [
                 MenuOption("restore", t("shell.restore"), t("shell.restore.description")),
@@ -11315,8 +11317,19 @@ def shell_connection_menu(ui: TextualUI | None, dry_run: bool = False) -> None:
                 continue
             result = manager.apply(selected, dry_run=dry_run)
             message = (t("shell.preview") if dry_run else
-                       t("shell.restored") if selected == "restore" else t("shell.removed"))
-            _instructions_info(ui, t("shell.title"), [message, *result["changed_paths"],
+                       t("shell.removed") if selected == "remove" else
+                       t("shell.restored") if result.get("enabled") else t("shell.unmade"))
+            # A shell that was left out says why: its execution policy, a signed profile, or the reason given.
+            left_out = []
+            for row in result.get("unconnected", []):
+                shell, detail = str(row.get("shell", "")), str(row.get("detail", ""))
+                if row.get("why") == "policy":
+                    left_out.append(t("shell.unconnected.policy").format(shell=shell, detail=detail))
+                elif row.get("why") == "signed":
+                    left_out.append(t("shell.unconnected.signed").format(shell=shell, detail=detail))
+                else:
+                    left_out.append(t("shell.unconnected.failed").format(shell=shell, detail=detail))
+            _instructions_info(ui, t("shell.title"), [message, *result["changed_paths"], *left_out,
                                               *result.get("needs_action", [])])
         except BackRequested:
             return
@@ -11420,10 +11433,8 @@ def pick_mode_and_preset(
                 mode_options = [o for o in mode_options if o.value != DISTILL_MODE]
             if private_instructions_enabled():
                 mode_options.append(MenuOption(UNDERSTAND_OPTION, t("understand.title"), t("understand.description")))
-                # The connection edits a zsh startup file. Windows has none, and connecting
-                # there would not make a bare claude open this launcher.
-                if os.name != "nt":
-                    mode_options.append(MenuOption(SHELL_CONNECTION_OPTION, t("shell.title"), t("shell.description")))
+                # A person who lands here by typing a host's name alone finds the way to turn that off.
+                mode_options.append(MenuOption(SHELL_CONNECTION_OPTION, t("shell.title"), t("shell.description")))
             if config_path is not None:
                 mode_options.append(
                     MenuOption(

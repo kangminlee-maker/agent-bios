@@ -1018,9 +1018,6 @@ Not covered:
 - The line that says what install did, on an update by the one-line commands. `packages/posix/install.sh`
   and the Windows bootstrap refresh the work environment without showing its output, so an update that
   connects a shell, or finds it turned off, prints nothing about it; `agent-bios shell` shows the state.
-- The launcher's own **Shell connection** menu. Its texts call the connection optional and name zsh, and
-  after a restore it says the connection is restored without the reason an edition was left out, which
-  `agent-bios shell restore` prints.
 - An install of an earlier release over a state directory that holds the off record. That release reads
   any record as a receipt of a zsh connection and refuses with `shell connection receipt does not match
   HOME/ZDOTDIR`; `agent-bios shell restore` of this release leaves a receipt it reads.

@@ -105,6 +105,9 @@ class Driver:
         env["PATH"] = str(process_only) + ";" + str(Path(os.environ["WINDIR"]) / "System32")
         for name in ("APPDATA", "LOCALAPPDATA", "CODEX_HOME", "CLAUDE_CONFIG_DIR"):
             Path(env[name]).mkdir(parents=True, exist_ok=True)
+        # PowerShell keeps a profile under the person's Documents folder, which it finds through
+        # USERPROFILE, and names no profile where that folder does not exist.
+        (home / "Documents").mkdir(exist_ok=True)
         return env
 
     def ps(self, shell: Path, source: str, env: dict[str, str], *,

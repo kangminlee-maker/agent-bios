@@ -443,7 +443,8 @@ class ShellIntegration:
                         continue
                     path = Path(answer["profile"])
                     if not path.is_absolute():
-                        raise ShellIntegrationError(f"{name} reported no profile path")
+                        raise ShellIntegrationError(
+                            f"{name} names no profile location, as it does where the Documents folder does not exist")
                     if path not in before:
                         before[path] = self._read(path)
                     raw, row = before[path], rows.get(str(path))
