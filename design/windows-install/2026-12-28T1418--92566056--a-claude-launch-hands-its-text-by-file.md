@@ -98,12 +98,19 @@ of both kinds to the shim to hold it.
   the inline definitions.
 - A dry run names the folder and writes nothing. A launch writes it once. Where a
   launch finds something else under that name, a folder that was changed or a file or
-  link in its place, it moves that beside the name, says where on stderr, and writes
-  the folder; it removes nothing it finds there. A resumed session is started only
-  while the folder holds the files its name says and nothing else, and the folder is
-  read once more after Claude has validated the plugin, as the last thing before the
-  host starts. A session pinned before this holds its text inline; a prompt file it
-  names is one the user forwarded, and its arguments are replayed as recorded.
+  link in its place, it says on stderr where that goes, moves it beside the name, and
+  writes the folder; it removes nothing it finds there. The folder is published first
+  and anything is moved aside only where publication found the name taken by
+  something else, so a folder another launch of the same files wrote meanwhile stays.
+  A resumed session is started only while the folder holds the files its name says
+  and nothing else, and the folder is read once more after Claude has validated the
+  plugin; that is the last look at the folder, and the session's record is prepared
+  after it. A launch's prompt file is known by the name a launch gives it,
+  `launches/<digest>/system-prompt.md`, and a session that names one is held to this
+  state root's folder of that name, however the state root is spelled at the resume
+  and wherever the name leads by then. A session pinned before this names none: it
+  holds its text inline, a prompt file it names is one the user forwarded, and its
+  arguments are replayed as recorded.
 - The session's prompt ends with the child agent types, `tier:frontier`,
   `tier:workhorse` and `tier:sweep`, and `--disallowedTools` denies the three plain
   names for the session.
@@ -112,15 +119,30 @@ of both kinds to the shim to hold it.
   A forwarded `--append-system-prompt-file` is refused, since Claude applies one. A
   `--disallowedTools` of the user's stays beside the launch's.
 - Before a host starts, `start_refusal` holds the command line to what Windows takes
-  for the host's form: 32,766 characters for a program, and for a `.cmd` or `.bat`
-  8,191 less what the shim's own last line adds, twice the shim's folder and 250. For
-  those it also refuses an argument cmd.exe would read as its own syntax: `& | < > ^`
-  outside quotation marks, and a percent sign or a control character anywhere; in the
-  shim's own path those characters are refused in any position. The refusal names the
-  form, the length and the limit. It holds for every start of a host: the session, a
-  resume, the plugin validation and the version question, in a dry run as in a launch,
-  and for the launches that compose nothing (`exec_backend`: no preset, Vanilla, no
-  private installation).
+  for the host's form, in UTF-16 units: 32,766 for a program, and for a `.cmd` or
+  `.bat` 8,191 less an allowance for the shim's own last line, twice the shim's folder
+  and 500. For those it also refuses an argument cmd.exe would read as its own syntax:
+  `& | < > ^` outside quotation marks, and a percent sign or a control character
+  anywhere; in the shim's own path those characters are refused in any position. A
+  refusal for length names the form, the length and the limit, and one for syntax the
+  character and the argument that holds it. It holds for every start of a session's
+  host: the session, a resume, and for Claude the plugin validation and the version
+  question, in a dry run as in a launch, and for the launches that compose nothing
+  (`exec_backend`: no preset, Vanilla, no private installation). A dry run with no
+  preset and no terminal previews the default preset, so its line is that preset's.
+  A launcher that stands alone, with no package beside it, has no rule and starts its
+  host as it did.
+- The allowance is an estimate. The shim npm writes (cmd-shim 9.0.2, in npm 12.0.2)
+  ends with one line that holds, before the arguments, the values of `COMSPEC` and
+  `PATHEXT`, the program and the script it forwards to, each under the shim's folder:
+  about 200 characters and twice the folder with the values Windows ships. A longer
+  `PATHEXT` adds its length; past the allowance, cmd.exe ends the launch with its own
+  message.
+- A preview of a learning session names the folder the session's prompt will be
+  written in and an id of the length it will have, so it is refused where the launch
+  would be.
+- The folders of single activations (`runtime/activations/<id>`) are refused as links
+  by the same test as the fixed state directories, a junction included.
 
 ## What a user sees
 
@@ -136,8 +158,9 @@ of both kinds to the shim to hold it.
   session's main agent, and a forwarded `--disallowedTools "Agent(sweep)"` no longer
   bars the tier, which `Agent(tier:sweep)` does. With the tier barred that way the
   session's prompt still names it.
-- `AGENT_LAUNCH_DEBUG=1` prints the launcher's projection, with the inline child
-  definitions, and not the arguments the host is started with.
+- `AGENT_LAUNCH_DEBUG=1` on a launch prints the launcher's projection, with the inline
+  child definitions, and not the arguments the host is started with; a dry run prints
+  the arguments, and a resume prints neither.
 
 ## Not established
 
@@ -146,8 +169,17 @@ of both kinds to the shim to hold it.
   the command line. The Windows rule covers them; neither was started through a shim.
 - Claude Code versions other than 2.1.358.
 - The stand-in shim is one line, `"%~dp0stub-host.exe" %*`. npm's shim holds more
-  lines around the same forward; the 250 characters allowed for its last line are
-  read from npm's template and were not measured on a shim npm wrote.
+  lines around the same forward; the allowance for its last line is read from the
+  template npm writes it from, and no shim npm wrote was run on Windows.
+- Codex is asked for its version and its protocol schema by lines the rule does not
+  see (`wrappers/codex_protocol.py`), the second with a folder under the temporary
+  directory in it; the reviewers `agent-launch --review` starts are outside the rule
+  as well. `FINDINGS.md` F-52 holds both.
+- A junction was not made on Windows: the tests give `Path.is_junction` its answer.
+- Two launches that find the same changed folder at the same moment: the second may
+  move aside the folder the first has just written.
+- Excluding the global instructions from a Claude session is refused for every
+  Windows path (`FINDINGS.md` F-76).
 - From the last reading of the launch folder to Claude's own reading of its files
   nothing holds them: a writer in that interval reaches the session.
 - `cmd.exe` with delayed expansion turned on reads `!`; the rule does not look for it.

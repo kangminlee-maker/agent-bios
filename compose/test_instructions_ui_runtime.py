@@ -130,6 +130,8 @@ app = Demo()
 
     def test_every_terminal_ui_of_the_package_is_started_through_run_app(self):
         # run_app is what hands the terminal back, and an app started by its own run() skips it.
+        # These are the apps of the package's own modules; the launcher's picker runs without the
+        # package beside it and turns the mode off itself, which the gate's picker scenario holds.
         compose = Path(__file__).resolve().parent
         lines = [(path.name, line) for path in sorted(compose.glob("*.py")) if not path.name.startswith("test_")
                  for line in path.read_text(encoding="utf-8").splitlines()]

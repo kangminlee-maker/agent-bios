@@ -144,10 +144,10 @@ class UnderstandLaunchTests(Fixture, unittest.TestCase):
             result = self.run_cli("--dry-run", "--understand", "core-purpose", host)
             self.assertEqual(0, result.returncode, result.stderr)
             projected = json.loads(result.stdout.splitlines()[-1])
-            # The placeholder stands where the session's path will, and like a path it holds
-            # nothing cmd.exe reads as its own, so a preview is refused where the launch would be.
-            self.assertEqual(1, sum('"pinned-understand-session-prompt"' in arg for arg in projected))
-            self.assertFalse(any("<" in arg for arg in projected))
+            # The preview names the folder the session's prompt will be written in and an id of
+            # the length it will have, so a preview is refused where the launch would be.
+            stand_in = json.dumps(str(self.user.absolute() / "understand/sessions" / ("0" * 32 + ".prompt.md")))
+            self.assertEqual(1, sum(stand_in in arg for arg in projected), projected[-1][:300])
         self.assertFalse((self.user / "understand").exists())
         self.assert_globals_unchanged()
 

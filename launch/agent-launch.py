@@ -6013,11 +6013,15 @@ _UI_RUNTIME_RELEASE: Callable[[], None] | None = None
 def host_start_refusal(command: str, args: list[str]) -> str | None:
     """Why Windows cannot start this host with these arguments as they are, or None. The rule is
     the session module's, where a private launch is held to it as its command line is composed;
-    every other start of a host, and its preview, is held to it through this function."""
+    every other start of a session's host, and its preview, is held to it through this function.
+    A launcher that stands alone, with no package beside it, has no rule and starts its host."""
     if os.name != "nt":
         return None
-    import instructions_session
-    return instructions_session.start_refusal(command, args)
+    try:
+        from instructions_session import start_refusal
+    except ImportError:
+        return None
+    return start_refusal(command, args)
 
 
 def exec_backend(command: str, args: list[str], env: dict[str, str] | None = None) -> NoReturn:
@@ -13481,7 +13485,9 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         )
     projected = [*projected_args, *args.forward]
     if learning is not None and args.dry_run:
-        projected += [understand_initial_prompt("pinned-understand-session-prompt")]
+        # The folder the session's prompt will be written in, and an id of the length it will have.
+        projected += [understand_initial_prompt(
+            str(understand_manager().root / "sessions" / f"{'0' * 32}.prompt.md"))]
     if snapshot is not None and args.dry_run:
         import instructions_session
         instructions_session.raise_on_termination()

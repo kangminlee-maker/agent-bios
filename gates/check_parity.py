@@ -17638,21 +17638,25 @@ def review_entry(fx):
 @launcher_check
 def private_launch_delivery(fx):
     """A Claude launch of a private installation hands the session its text by file. Each
-    shipped preset is previewed and then started on a stand-in host, under a private store
-    this check installs: the host is started with what the preview composed, that command
-    line is one cmd.exe takes for an npm shim, and the files it names hold the snapshot's
-    instruction text for the session and for each child tier the preset projects, with the
-    model, effort and tools of that projection. Where Claude Code is installed, it is what
-    validates the child-tier plugin each launch wrote; the stand-in answers for it elsewhere."""
+    shipped preset that opens a session is previewed and then started on a stand-in host, under
+    a private store this check installs: the preview starts no host, the launch starts it once
+    with what the preview composed, that command line is one cmd.exe takes for an npm shim, and
+    the files it names hold the snapshot's instruction text for the session and for each child
+    tier the preset projects, with the model, effort and tools of that projection. The tiers a
+    preset projects are written out here. A launch asks the host about the child-tier plugin it
+    hands the session, once; where Claude Code is installed it is what answers, and the stand-in
+    answers for it elsewhere."""
     if fx.launcher_module is None:
         return
     work = fx.tmp / "private-launch-delivery"
     state, user, project = work / "state", work / "user", work / "project"
     project.mkdir(parents=True)
-    started = work / "started"
+    started, calls = work / "started", work / "calls"
     host = work / "claude"
     host.write_text(
         "#!/usr/bin/env bash\n"
+        # Every start of the host is recorded, whatever it is started with.
+        f"printf '%s\\0' \"$@\" >> {json.dumps(str(calls))}; printf '\\036' >> {json.dumps(str(calls))}\n"
         'if [ "$1 $2" = "plugin validate" ]; then\n'
         '  if [ -n "$GATE_REAL_CLAUDE" ]; then exec "$GATE_REAL_CLAUDE" "$@"; fi\n'
         """  echo '{"success":true,"manifest":{"errors":[],"warnings":[]}}'\n"""
@@ -17703,19 +17707,40 @@ def private_launch_delivery(fx):
     def option(argv, name):
         return argv[argv.index(name) + 1] if name in argv[:-1] else None
 
+    def host_calls():
+        """The argument list of every start of the stand-in host since the last look."""
+        recorded = calls.read_text().split("\x1e")[:-1] if calls.is_file() else []
+        calls.unlink(missing_ok=True)
+        return [row.split("\0")[:-1] for row in recorded]
+
     shim = "C:\\Users\\name\\AppData\\Roaming\\npm\\claude.cmd"
-    for preset in ("solo", "balanced", "deep-review", "fast-batch"):
+    tiers = {"solo": [], "balanced": ["frontier", "workhorse", "sweep"],
+             "deep-review": ["frontier", "workhorse", "sweep"], "fast-batch": ["frontier", "workhorse", "sweep"]}
+    for preset in tiers:
         base = [sys.executable, str(launcher.resolve()), "--config", str(profile), "--no-tui",
                 "--preset", preset, "--yes"]
         logical = composed_by(invoke([*base, "--dry-run", "claude"], cwd=str(project),
                                      env={**plain, "AGENT_BIOS_PRIVATE_INSTRUCTIONS": "0"}))
+        host_calls()
         preview = invoke([*base, "--dry-run", "claude"], env=private, cwd=str(project))
         composed = composed_by(preview)
+        previewing = host_calls()
         written = sorted((state / "sessions" / "launches").glob("*")) if (state / "sessions" / "launches").is_dir() else []
         started.unlink(missing_ok=True)
         before = set(written)
         ran = invoke([*base, "claude"], env=private, cwd=str(project))
+        launching = host_calls()
         args = started.read_text().split("\0")[:-1] if started.is_file() else []
+        asked = [call[3:] for call in launching if call[:3] == ["plugin", "validate", "--json"]]
+        sessions = [call for call in launching if call[:2] != ["plugin", "validate"]]
+        if previewing or sessions != [args] or not args:
+            mark_fail(
+                f"private launch delivery, {preset}: the preview started the host {len(previewing)} "
+                f"time(s), want none; the launch started it {len(sessions)} time(s) beside its "
+                f"{len(asked)} question(s) about a plugin, want once, as a session by id: "
+                f"{[call[:2] for call in previewing + sessions]}"
+            )
+            continue
         if logical is None or composed is None or args[:1] != ["--session-id"] or args[2:] != composed:
             mark_fail(
                 f"private launch delivery, {preset}: the host was started with {args[:1]} and "
@@ -17780,14 +17805,17 @@ def private_launch_delivery(fx):
         plain_names = " ".join(f"Agent({name})" for name in want)
         if (
             got != want or without_text or named != list(want) or "--agents" in args
+            or sorted(want) != sorted(tiers[preset])
             or ((handed, denied) != (str(folder / "tier"), plain_names) if want
                 else (handed, denied) != (None, None))
+            or asked != ([[handed]] if want else [])
         ):
             mark_fail(
                 f"private launch delivery, {preset}: the child tiers delivered are {got}, want "
-                f"{want} from the projection; whose file is not the projection's prompt and then "
-                f"the instruction text: {without_text}; named to the session: {named}; plugin "
-                f"folder handed: {handed}; plain names denied: {denied!r}, want {plain_names!r}"
+                f"{want} from the projection, which is to hold {tiers[preset]}; whose file is not "
+                f"the projection's prompt and then the instruction text: {without_text}; named to "
+                f"the session: {named}; plugin folder handed: {handed}; plugin the host was asked "
+                f"about: {asked}; plain names denied: {denied!r}, want {plain_names!r}"
             )
     # Child definitions the user forwards are theirs and reach Claude as they were given; only
     # the ones the launch projects become files.

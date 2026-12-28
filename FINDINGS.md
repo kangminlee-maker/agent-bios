@@ -467,6 +467,14 @@ npm installs, takes 8,191: such a launch is refused before it starts, with the f
 was run on Windows. A Claude launch hands its text by file
 (`design/windows-install/2026-12-28T1418--92566056--a-claude-launch-hands-its-text-by-file.md`).
 
+Three things beside the length, read from the code and not run on Windows. A selection of instructions short
+enough for the shim starts: `solo` with `--instructions-domains none` measured 6,052 units. The questions a
+launch asks Codex first, its version and its protocol schema, are started by `wrappers/codex_protocol.py` with
+lines of their own that `start_refusal` does not see; the schema line holds a folder under the temporary
+directory, so a temporary directory with `&` or `%` in its path reaches `cmd.exe` unchecked. And a reviewer's
+calculation, not derived again here, has a preview pass at 32,765 units where the launch is refused on a
+line of 32,773.
+
 Alternatives:
 
 - Write the instructions to a profile layer under the Codex home and start the session with `--profile`. The
@@ -887,3 +895,20 @@ Alternatives:
 - The store's cleanup removes the folders no pin and no pending activation names, as it does for
   snapshots.
 - It stays, and the size is what a change of instructions or preset adds.
+
+## F-76 — excluding the global instructions is refused for every Windows path
+
+A Claude launch that excludes the global instructions (`--exclude-global-instructions`,
+`docs/advanced-launch.md`, Claude Code 2.1.263 and later) names the files to exclude by path, and refuses a
+path that holds a glob character (`compose/instructions_session.py` `_claude_global_instruction_patterns`).
+The characters it tests for include the backslash, which every Windows path holds, so on native Windows the
+launch ends with `global instruction exclusion does not support glob metacharacters in the config path; keep
+inclusion enabled` for a configuration folder such as `C:\Users\name\.claude`. A reviewer's run of the test
+with Windows path objects reported it on 99fce8af and on a31e48a4, and the line is the same in 0.21.5.
+Inclusion, the default, is not affected.
+
+Alternatives:
+
+- On Windows the path is written with forward slashes before it is tested and handed over, once a run on
+  Windows shows which spelling Claude Code matches an exclusion by.
+- The refusal stays, and its message says exclusion is not available on Windows.

@@ -181,6 +181,7 @@ module.host_start_refusal = lambda command, args: 'cmd.exe reads this' if 'a&b' 
 config = ['--config', {str(self.config)!r}, '--no-tui']
 for arguments in (['claude', 'a&b'], ['--preset', 'balanced', '--yes', 'claude', 'a&b'],
                   ['--preset', 'vanilla', '--yes', 'claude', 'a&b'],
+                  ['--preset', 'vanilla', '--dry-run', 'claude', 'a&b'],
                   ['--preset', 'balanced', '--dry-run', 'claude', 'a&b']):
     try:
         module.main([*config, *arguments])
@@ -193,7 +194,7 @@ module.main([*config, 'claude', 'what & why'])
         result = subprocess.run([sys.executable, "-S", "-c", code], env=self.env, stdin=subprocess.DEVNULL,
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(4, result.stdout.count("refused: cmd.exe reads this"), result.stdout + result.stderr)
+        self.assertEqual(5, result.stdout.count("refused: cmd.exe reads this"), result.stdout + result.stderr)
         self.assertNotIn("not refused", result.stdout)
 
     def test_standalone_legacy_launcher_has_no_bundle_requirement(self):
@@ -208,9 +209,19 @@ sys.modules[spec.name]=module
 spec.loader.exec_module(module)
 assert module._activate_cli_ui_runtime() is False
 assert module._UI_RUNTIME_RELEASE is None
+# On Windows the rule for a host's command line is the package's; a launcher with no package
+# beside it starts its host as it did.
+class Windows:
+    name = 'nt'
+    def __getattr__(self, attribute):
+        return getattr(sys.modules['os'], attribute)
+module.os = Windows()
+assert module.host_start_refusal('C:\\\\npm\\\\claude.cmd', ['a&b']) is None
 print('legacy compatibility retained')
 """
-        result = subprocess.run([sys.executable, "-S", "-c", code], env=self.env, capture_output=True, text=True, timeout=15)
+        # Run from a folder that holds no package either: the script's own folder is all it has.
+        result = subprocess.run([sys.executable, "-S", "-c", code], env=self.env, cwd=self.root,
+                                capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stderr)
         self.no_runtime_leak()
 

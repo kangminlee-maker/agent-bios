@@ -36,9 +36,11 @@ class SessionError(RuntimeError):
 
 # What Windows takes on one command line, in UTF-16 units: CreateProcess for a program, and
 # cmd.exe, which runs a .cmd or .bat host such as an npm shim. cmd.exe takes as much again for
-# the shim's last line, which holds the arguments behind the program and the script it forwards
-# to: the shim's directory twice, and CMD_SHIM_LINE for the rest of what npm writes there.
-WINDOWS_PROGRAM_LINE, WINDOWS_CMD_LINE, CMD_SHIM_LINE = 32766, 8191, 250
+# the shim's last line, which holds the arguments behind what npm writes there: the shim's
+# directory twice, for the program and for the script it forwards to, and the values of COMSPEC
+# and PATHEXT. CMD_SHIM_LINE is an allowance for all of that line but the directory: about 200
+# with the values Windows ships, and more where PATHEXT is longer.
+WINDOWS_PROGRAM_LINE, WINDOWS_CMD_LINE, CMD_SHIM_LINE = 32766, 8191, 500
 
 
 def start_refusal(command, arguments, windows=None):
@@ -52,13 +54,17 @@ def start_refusal(command, arguments, windows=None):
     if not (os.name == 'nt' if windows is None else windows):
         return None
     words = [command, *arguments]
-    units = len(subprocess.list2cmdline(words).encode('utf-16-le')) // 2
+
+    def units_of(text):
+        return len(text.encode('utf-16-le')) // 2
+
+    units = units_of(subprocess.list2cmdline(words))
     if pathlib.PureWindowsPath(command).suffix.lower() not in ('.cmd', '.bat'):
         if units > WINDOWS_PROGRAM_LINE:
             return (f'Windows starts a program with a command line of at most {WINDOWS_PROGRAM_LINE} '
                     f'characters, and this one has {units}: {command}')
         return None
-    shim = 2 * len(str(pathlib.PureWindowsPath(command).parent)) + CMD_SHIM_LINE
+    shim = 2 * units_of(str(pathlib.PureWindowsPath(command).parent)) + CMD_SHIM_LINE
     if units + shim > WINDOWS_CMD_LINE:
         return (f'{command} is started through cmd.exe, which takes a command line of '
                 f'{WINDOWS_CMD_LINE} characters, {shim} of them for the shim\'s own line, and this '
@@ -214,8 +220,8 @@ def _record_instruction_choice(record, env, check_paths=True):
 
 def atomic_json(path, data):
     path = pathlib.Path(path)
-    if path.parent.is_symlink():
-        raise SessionError(f"refusing symlink directory: {path.parent}")
+    if redirected(path.parent):
+        raise SessionError(f"refusing a link in place of a directory: {path.parent}")
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if path.is_symlink():
         raise SessionError(f"refusing symlink: {path}")
@@ -613,21 +619,22 @@ def launch_files(state_root, files, materialize=True):
                 out.write(text.encode('utf-8'))
                 out.flush()
                 os.fsync(out.fileno())
-        try:
-            # Another launch of the same content may have written the folder since it was read.
-            return _verified_launch_files(state_root, root)
-        except SessionError:
-            pass
-        if os.path.lexists(root):
-            kept = root.with_name(f'{root.name}.found-{uuid.uuid4().hex[:12]}')
-            os.replace(root, kept)
-            print(f'agent-bios: {root} did not hold the files of this launch; what was there is kept at '
-                  f'{kept}', file=sys.stderr)
-        try:
-            os.replace(staging, root)  # the publication point: no reader sees a partial folder
-        except OSError:
-            if not root.is_dir():  # another launch of the same content may have published it
-                raise
+        for last in (False, True):
+            try:
+                os.replace(staging, root)  # the publication point: no reader sees a partial folder
+                break
+            except OSError as refused:
+                # Something stands under the name. A folder another launch of the same files wrote
+                # meanwhile is the one this launch wanted; anything else is moved beside the name.
+                try:
+                    return _verified_launch_files(state_root, root)
+                except SessionError:
+                    if last or not os.path.lexists(root):
+                        raise refused from None
+                kept = root.with_name(f'{root.name}.found-{uuid.uuid4().hex}')
+                print(f'agent-bios: {root} did not hold the files of this launch; what was there is kept at '
+                      f'{kept}', file=sys.stderr)
+                os.replace(root, kept)
         sync_directory(root.parent)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
@@ -670,18 +677,17 @@ def _tier_plugin(agents):
 
 def launch_folder(state_root, argv):
     """The launch folder a Claude argument list names its prompt file in, verified, or None where
-    it names none under this state root's launch files. That is a session composed before a
-    launch had files: it holds its text inline, a prompt file it names is one the user forwarded,
-    and its arguments are replayed as they were recorded."""
+    it names no prompt file of a launch. A launch names its own `launches/<digest>/` and
+    PARENT_PROMPT, and a file by that name is held to this state root's launch files however the
+    root is spelled and wherever the name leads by now. A session that names none was composed
+    before a launch had files: it holds its text inline, a prompt file it names is one the user
+    forwarded, and its arguments are replayed as they were recorded."""
     options = argv[:argv.index('--')] if '--' in argv else argv
     named = [pathlib.Path(options[index + 1]) for index, token in enumerate(options[:-1])
              if token == '--append-system-prompt-file']
-    launches = pathlib.Path(state_root) / LAUNCHES
-    # By the path as it is written and by where it leads: a folder that became a link is still
-    # this store's to refuse.
     ours = [path for path in named
-            if pathlib.Path(os.path.abspath(launches)) in pathlib.Path(os.path.abspath(path)).parents
-            or launches.resolve() in path.resolve().parents]
+            if path.name == PARENT_PROMPT and re.fullmatch('[0-9a-f]{64}', path.parent.name)
+            and path.parent.parent.name == pathlib.PurePosixPath(LAUNCHES).name]
     if not ours:
         return None
     if len(named) > 1:
@@ -786,7 +792,7 @@ def session_paths(state_root):
     for relative in ('', 'runtime', 'runtime/activations', 'sessions', 'sessions/pins',
                      'sessions/pins/codex', 'sessions/pins/claude', 'sessions/snapshots', LAUNCHES):
         if redirected(root / relative):
-            raise SessionError(f'refusing symlink state directory: {root / relative}')
+            raise SessionError(f'refusing a link in place of a state directory: {root / relative}')
     return root / 'runtime' / 'activations', root / 'sessions' / 'pins'
 
 
@@ -1230,8 +1236,8 @@ def recover_activations(state_root, command=None, host=None, env=None):
     intents, _ = session_paths(state_root)
     result = {'pinned': [], 'pending': []}
     for path in sorted(intents.glob('*/journal.json')):
-        if path.is_symlink() or path.parent.is_symlink():
-            raise SessionError('symlink activation journal')
+        if path.is_symlink() or redirected(path.parent):
+            raise SessionError(f'an activation journal behind a link: {path}')
         try:
             text = path.read_text()
         except FileNotFoundError:

@@ -5,9 +5,11 @@ arguments and ends (stub-host.cs), in the two forms a host CLI is installed in o
 which CreateProcess starts with a command line of at most 32,767 characters, and an npm `.cmd` shim,
 which cmd.exe runs with at most 8,191 and reads by its own rules. No model is started.
 
-A prompt the user forwards is the one argument of a launch that holds free text. On the shim it is
-tried both ways, on each path a launch takes to its host: one cmd.exe takes as it is reaches the
-host as it was typed, and one cmd.exe would read as its own syntax is refused before the host starts.
+A prompt the user forwards holds free text. On the shim it is tried both ways, on each path a launch
+takes to its host: one cmd.exe takes as it is reaches the host once, as it was typed and with what
+that path starts its host with, and one cmd.exe would read as its own syntax is refused before the
+host starts. The installer's qualification runs this part; the script distribution's runs the
+launches alone.
 """
 from __future__ import annotations
 
@@ -68,13 +70,11 @@ def composed_argv(output: str) -> list[str]:
     raise AssertionError({"no host command in the dry run": output[-3000:]})
 
 
-def host_starts(log: Path, session: bool = True) -> list[dict[str, object]]:
-    """The starts of the stub that ran as the host: those that opened a session by id, or, for a
-    launch that opens none, every start but the questions a launch asks its host first."""
+def host_starts(log: Path) -> list[dict[str, object]]:
+    """Every start of the stub that ran as the host, but the two questions a launch asks its host
+    first: whether it accepts a plugin, and its version."""
     starts = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.is_file() else []
-    if session:
-        return [row for row in starts if "--session-id" in row["args"]]
-    return [row for row in starts if row["args"][:2] != ["plugin", "validate"] and "--version" not in row["args"]]
+    return [row for row in starts if row["args"][:2] != ["plugin", "validate"] and row["args"] != ["--version"]]
 
 
 def launch(start, env: dict[str, str], folder: Path, host: str, form: str, directory: Path,
@@ -90,16 +90,17 @@ def launch(start, env: dict[str, str], folder: Path, host: str, form: str, direc
         raise AssertionError({"dry run": [form, preset], "returncode": planned.returncode,
                               "stdout": planned.stdout[-600:], "stderr": planned.stderr[-1200:]})
     composed = composed_argv(planned.stdout)
-    if host_starts(previewed, session):
-        raise AssertionError({"dry run": [form, preset], "started the host": host_starts(previewed, session)})
+    if host_starts(previewed):
+        raise AssertionError({"dry run": [form, preset], "started the host": host_starts(previewed)})
     done = start([*command, host], dict(scoped, STUB_HOST_LOG=str(launched)))
     if done.returncode:
         raise AssertionError({"launch": [form, preset], "returncode": done.returncode,
                               "composed_length": len(subprocess.list2cmdline(composed)),
                               "stdout": done.stdout[-600:], "stderr": done.stderr[-1200:]})
-    starts = host_starts(launched, session)
-    if len(starts) != 1:
-        raise AssertionError({"launch": [form, preset], "starts of the stub host": starts})
+    starts = host_starts(launched)
+    if len(starts) != 1 or ("--session-id" in starts[0]["args"]) != session:
+        raise AssertionError({"launch": [form, preset], "starts of the stub host": starts,
+                              "want": "one start, by a session id" if session else "one start, without a session id"})
     started = {"args": list(starts[0]["args"]), "command_line_length": starts[0]["command_line_length"]}
     if session:
         at = started["args"].index("--session-id")
@@ -137,18 +138,24 @@ def forwarded_prompts(start, env: dict[str, str], folder: Path, host: str = "cla
     to its host: a preset that opens a session, the preset that projects nothing, and no preset.
     `start` hands the launcher its arguments as they are given here."""
     directory = host_forms(folder, host)["npm shim"]
-    paths = {"a preset": ["--no-tui", "--preset", "solo", "--yes", host],
-             "the vanilla preset": ["--no-tui", "--preset", "vanilla", "--yes", host],
-             "no preset": ["--no-tui", host]}
+    # What each path starts its host with beside the prompt: a session by id and the file that
+    # holds its text, nothing at all, and nothing that opens a session.
+    paths = {"a preset": (["--no-tui", "--preset", "solo", "--yes", host],
+                          lambda args: "--session-id" in args and "--append-system-prompt-file" in args),
+             "the vanilla preset": (["--no-tui", "--preset", "vanilla", "--yes", host],
+                                    lambda args: len(args) == 1),
+             "no preset": (["--no-tui", host],
+                           lambda args: "--session-id" not in args and "--append-system-prompt-file" not in args)}
     passed, failed = [], []
-    for path, command in paths.items():
+    for path, (command, started_as) in paths.items():
         for prompt in (*TAKEN, *REFUSED):
             log = folder / f"forwarded {len(passed) + len(failed)}.jsonl"
             done = start([*command, prompt], dict(env, PATH=str(directory) + os.pathsep + env["PATH"],
                                                   STUB_HOST_LOG=str(log)))
-            starts = [row["args"] for row in host_starts(log, session=False)]
+            starts = [row["args"] for row in host_starts(log)]
             if prompt in TAKEN:
-                holds = done.returncode == 0 and len(starts) == 1 and prompt in starts[0]
+                holds = (done.returncode == 0 and len(starts) == 1 and starts[0].count(prompt) == 1
+                         and started_as(starts[0]))
             else:
                 holds = done.returncode == 2 and not starts and "cmd.exe" in done.stderr
             (passed if holds else failed).append({
