@@ -55,7 +55,8 @@ ASK_READER = ("$found = ''; try { if (Test-Path -LiteralPath function:PSConsoleH
 # each line a person types and which PSReadLine defines: what that function returns is returned as
 # it is, unless it is one of the two names alone, which is returned as `agent-launch <name>`. A name
 # the person has an alias or a function for stays theirs, and so does a line typed for another
-# computer's session. Whatever goes wrong inside it, the line is returned as it was read.
+# computer's session. A name is compared character for character, which PowerShell's own operators
+# do not do. Whatever goes wrong inside it, the line is returned as it was read.
 POWERSHELL_BLOCK = (
     "# Typing claude or codex alone runs agent-launch claude or agent-launch codex. Every other line",
     "# runs as typed. agent-bios manages this block: agent-bios shell remove takes it out.",
@@ -73,7 +74,7 @@ POWERSHELL_BLOCK = (
     "                if ($lines.Count -eq 1 -and $lines[0] -is [string] -and $env:AGENT_LAUNCH_TUI -ne '0' -and",
     "                        -not $Host.IsRunspacePushed) {",
     "                    $name = $lines[0].Trim().ToLowerInvariant()",
-    "                    if (@('" + "', '".join(HOSTS) + "') -contains $name -and",
+    "                    if ((" + " -or ".join("$name.Equals('" + host + "')" for host in HOSTS) + ") -and",
     "                            -not (Get-Command $name -CommandType Alias, Function"
     + " -ErrorAction SilentlyContinue) -and",
     "                            (Get-Command agent-launch.cmd, agent-launch.exe -CommandType Application"
@@ -374,9 +375,11 @@ class ShellIntegration:
                 raise ShellIntegrationError(f"{program} did not answer within {TIME_LIMIT} seconds") from exc
             except OSError as exc:
                 raise ShellIntegrationError(f"{program} did not start: {exc}") from exc
-            if not answer.is_file():
-                raise ShellIntegrationError(f"{program} gave no answer")
-            return self._decoded(answer.read_text(encoding="ascii", errors="replace").strip())
+            try:
+                told = answer.read_text(encoding="ascii", errors="replace")
+            except OSError as exc:
+                raise ShellIntegrationError(f"{program} gave no answer") from exc
+            return self._decoded(told.strip())
 
     @staticmethod
     def _powershell_block():

@@ -1025,7 +1025,12 @@ Not covered:
   block returns the line as read where `$Host.IsRunspacePushed` is true. The property reads false in the
   typed sessions of both editions; a session where it is true has not been run.
 - A profile that waits for an answer when it loads. The session install starts on it does not end, install
-  ends it at 60 seconds, and that edition is reported as not connected with its profile put back.
+  ends it at 60 seconds, and that edition is reported as not connected with its profile put back. A program
+  such a profile started stays running until it ends by itself.
+- A profile that someone writes while install has its edition started on it. Their bytes stand. Where that
+  session did not read its lines through the connection, the block stays in the profile with its row in the
+  record, `agent-bios shell` shows the edition as connected, and `agent-bios shell remove` takes the block
+  out.
 - The real launcher's menu opening from the typed line. The qualification puts a launcher that writes its
   arguments down first on `PATH`, and no automated check drives the menu from a typed `claude`. A person's
   own terminal program and PSReadLine releases other than the two above have not been run either.

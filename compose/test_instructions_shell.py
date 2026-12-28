@@ -800,7 +800,12 @@ class PowerShellConnectionTests(PowerShellFixture, unittest.TestCase):
         self.assertTrue(block.startswith(START.decode().rstrip("\n")) and block.endswith(END.decode().rstrip("\n")))
         # It names the two hosts and the launcher, wraps the line reader under the word the check
         # looks for, and defines no command and binds no key: claude and codex stay what they are.
-        self.assertIn("@('" + "', '".join(shell_integration.HOSTS) + "') -contains $name", block)
+        # A name is compared character for character: PowerShell's own comparison leaves out
+        # characters such as a soft hyphen, which would let another line count as one of the two.
+        self.assertIn("if ((" + " -or ".join(f"$name.Equals('{host}')" for host in shell_integration.HOSTS)
+                      + ") -and\n", block)
+        for loose in ("-contains", "-eq $name", "-match", "-like"):
+            self.assertNotIn(loose, block)
         self.assertIn("Set-Item -LiteralPath function:global:PSConsoleHostReadLine -Value {", block)
         self.assertIn(f"$lines = @(& $read)  # {shell_integration.MARK}\n", block)
         self.assertIn("$lines = @('agent-launch ' + $name)", block)
@@ -1206,6 +1211,13 @@ class PowerShellConnectionTests(PowerShellFixture, unittest.TestCase):
             manager._reader(self.program("exit 0\n"))
         with self.assertRaisesRegex(ShellIntegrationError, "did not start"):
             manager._reader(str(self.root / "absent.exe"))
+        # An answer that was written and cannot be read, as where another program holds the file,
+        # is no answer.
+        answering = self.program('printf %s x | base64 | tr -d \'\\n\' > "$AGENT_BIOS_CONNECTION_ANSWER"\n')
+        self.assertEqual("x", manager._reader(answering))
+        with patch.object(Path, "read_text", side_effect=PermissionError("held by another program")):
+            with self.assertRaisesRegex(ShellIntegrationError, "gave no answer"):
+                manager._reader(answering)
         with patch.object(shell_integration, "TIME_LIMIT", 1):
             with self.assertRaisesRegex(ShellIntegrationError, "did not answer within 1 seconds"):
                 manager._reader(self.program("exec sleep 20\n"))
