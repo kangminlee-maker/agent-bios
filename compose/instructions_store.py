@@ -7,9 +7,9 @@ host; that is the launch adapter's job.
 """
 from __future__ import annotations
 try:
-    from host_platform import sync_directory, cli_argv, jsonl_lines_for
+    from host_platform import sync_directory, cli_argv, jsonl_lines_for, rename_folder
 except ImportError:
-    from .host_platform import sync_directory, cli_argv, jsonl_lines_for
+    from .host_platform import sync_directory, cli_argv, jsonl_lines_for, rename_folder
 
 import copy
 import contextlib
@@ -1743,7 +1743,7 @@ class InstructionsStore:
                     if not dry_run:
                         root.parent.mkdir(parents=True, exist_ok=True)
                         try:
-                            os.replace(staging, root)
+                            rename_folder(staging, root, replace=True)
                         except FileExistsError:
                             if verify_snapshot(root, content_ref)["inputs"] != inputs:
                                 raise InstructionsStoreError(f"immutable snapshot collision: {content_ref}")

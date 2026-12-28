@@ -10,6 +10,10 @@ takes to its host: one cmd.exe takes as it is reaches the host once, as it was t
 that path starts its host with, and one cmd.exe would read as its own syntax is refused before the
 host starts. The installer's qualification runs this part; the script distribution's runs the
 launches alone.
+
+A launch writes its files into a new folder and renames it. Windows refuses to rename a folder while
+a program holds a file inside it open, and a scanner opens each new file as it is closed: one launch
+is started with a reader that does the same, and it starts its host once the reader is done.
 """
 from __future__ import annotations
 
@@ -18,6 +22,8 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
+import time
 import tomllib
 
 # Every preset a packaged installation offers, which `shipped_presets` reads from the profile.
@@ -30,6 +36,30 @@ PROFILE = Path(__file__).resolve().parents[2] / "launch/agent-launch.toml"
 TAKEN = ("what & why > x | y ^ z", 'say "quoted" & done')
 REFUSED = ("a&b", 'see "the & part" here', "100% sure")
 SOURCE = Path(__file__).with_name("stub-host.cs")
+# What a scanner does to a folder that is being written: it opens the first file it finds there and
+# keeps it open for a while. Says "held" once it has the file, and ends when it lets go.
+READER = r"""
+import os, sys, time
+launches, hold = sys.argv[1], float(sys.argv[2])
+print("watching", flush=True)
+until = time.monotonic() + 240
+while time.monotonic() < until:
+    try:
+        staged = [entry.path for entry in os.scandir(launches) if ".staging-" in entry.name]
+    except OSError:
+        staged = []
+    for folder in staged:
+        for base, _, names in os.walk(folder):
+            for name in names:
+                try:
+                    held = open(os.path.join(base, name), "rb")
+                except OSError:
+                    continue
+                print("held", flush=True)
+                time.sleep(hold)
+                held.close()
+                raise SystemExit(0)
+"""
 
 
 def host_forms(folder: Path, host: str) -> dict[str, Path]:
@@ -131,6 +161,69 @@ def launches(start, env: dict[str, str], folder: Path, host: str = "claude") -> 
     if failed:
         raise AssertionError({"launches that failed": failed, "launches that passed": passed})
     return passed
+
+
+def read_meanwhile(start, env: dict[str, str], folder: Path, host: str = "claude", preset: str = "balanced",
+                   hold: float = 6.0, tries: int = 8) -> dict[str, object]:
+    """Start a preset whose launch folder is not written yet while a reader holds a file of the new
+    folder open for `hold` seconds. The launcher says what it waits for after two seconds of
+    refused renames, so its own line tells that the rename was refused, and the launch is to start
+    its host all the same: with what the dry run composed, from a folder that stands whole under
+    its name. The reader finds a file before the rename or not at all; a launch it was too late for
+    is started again, up to `tries` times."""
+    directory = host_forms(folder, host)["program"]
+    scoped = dict(env, PATH=str(directory) + os.pathsep + env["PATH"])
+    command = ["--no-tui", "--preset", preset, "--yes"]
+    planned = start([*command, "--dry-run", host], dict(scoped, STUB_HOST_LOG=str(folder / "read meanwhile dry run.jsonl")))
+    if planned.returncode:
+        raise AssertionError({"read meanwhile": "dry run", "returncode": planned.returncode,
+                              "stderr": planned.stderr[-1200:]})
+    composed = composed_argv(planned.stdout)
+    launch_folder = Path(composed[composed.index("--append-system-prompt-file") + 1]).parent
+    if launch_folder.parent != Path(env["AGENT_BIOS_STATE_DIR"]) / "sessions" / "launches":
+        raise AssertionError({"read meanwhile": "the launch folder is not under the state root",
+                              "folder": str(launch_folder)})
+    seen = []
+    for attempt in range(1, tries + 1):
+        # A folder that stands is used as it is: the launch writes one only where none stands.
+        if launch_folder.exists():
+            shutil.rmtree(launch_folder)
+        log = folder / f"read meanwhile {attempt}.jsonl"
+        reader = subprocess.Popen([sys.executable, "-c", READER, str(launch_folder.parent), str(hold)],
+                                  stdout=subprocess.PIPE, text=True)
+        try:
+            reader.stdout.readline()
+            began = time.monotonic()
+            done = start([*command, host], dict(scoped, STUB_HOST_LOG=str(log)))
+            took = time.monotonic() - began
+        finally:
+            reader.kill()
+            reader.wait()
+            held = "held" in reader.stdout.read()
+            reader.stdout.close()
+        starts = host_starts(log)
+        waited = "waiting for another program to close the files of" in done.stderr
+        seen.append({"attempt": attempt, "reader held a file": held, "launcher said it waits": waited,
+                     "returncode": done.returncode, "starts of the stub host": len(starts),
+                     "seconds": round(took, 1), "stderr": done.stderr[-600:] if done.returncode else ""})
+        if done.returncode or len(starts) != 1:
+            raise AssertionError({"read meanwhile": "the launch did not start its host", "launches": seen})
+        started = list(starts[0]["args"])
+        if "--session-id" in started:
+            at = started.index("--session-id")
+            del started[at:at + 2]
+        left = sorted(entry.name for entry in launch_folder.parent.iterdir() if ".staging-" in entry.name)
+        prompt = launch_folder / "system-prompt.md"
+        if started != composed[1:] or not prompt.is_file() or not prompt.stat().st_size or left:
+            raise AssertionError({"read meanwhile": "the host was not started from the launch folder as composed",
+                                  "arguments as composed": started == composed[1:],
+                                  "prompt file": prompt.is_file() and prompt.stat().st_size,
+                                  "staging folders left": left, "launches": seen})
+        if held and waited:
+            if took < hold:
+                raise AssertionError({"read meanwhile": "the launch ended before the reader let go", "launches": seen})
+            return {"preset": preset, "attempt": attempt, "seconds": round(took, 1)}
+    raise AssertionError({"read meanwhile": "no launch was caught while its folder was read", "launches": seen})
 
 
 def forwarded_prompts(start, env: dict[str, str], folder: Path, host: str = "claude") -> list[str]:

@@ -338,6 +338,8 @@ class Driver:
 
             for row in launch_check.launches(start, env, home / "launch hosts"):
                 self.checked("a configured launch starts its host with what it composed", **row)
+            self.checked("a launch whose new folder another program reads meanwhile starts its host",
+                         **launch_check.read_meanwhile(start, env, home / "launch hosts"))
 
         capture = self.cli(shell, root, env, "import", "capture", "--project", str(project),
                            "--path", str(project / "AGENTS.md"), "--json")

@@ -6,9 +6,11 @@ discovery registration is copied.
 """
 from __future__ import annotations
 try:
-    from host_platform import codex_protocol_for, sync_directory, cli_argv, redirected
+    from host_platform import (codex_protocol_for, sync_directory, cli_argv, redirected, rename_folder,
+                               RenameWaitExpired)
 except ImportError:
-    from .host_platform import codex_protocol_for, sync_directory, cli_argv, redirected
+    from .host_platform import (codex_protocol_for, sync_directory, cli_argv, redirected, rename_folder,
+                                RenameWaitExpired)
 
 import hashlib
 import json
@@ -647,13 +649,18 @@ def launch_files(state_root, files, materialize=True):
         try:
             if os.path.lexists(root):
                 raise FileExistsError(str(root))
-            os.rename(staging, root)  # the publication point: no reader sees a partial folder
+            # The publication point: no reader sees a partial folder. Windows refuses it while a
+            # scanner still reads the files just written, so it is asked again for a while.
+            rename_folder(staging, root)
         except OSError as refused:
             # The name was taken while this launch wrote. A folder another launch of the same
             # files published is the one this launch wanted; anything else stays as it is.
             held = found()
             if held is None:
-                raise SessionError(f'the launch files could not be written at {root}: {refused}') from refused
+                still = ('; Windows refuses this while another program, as a rule an antivirus reading new '
+                         'files, has a file of the new folder open: start again'
+                         if isinstance(refused, RenameWaitExpired) else '')
+                raise SessionError(f'the launch files could not be written at {root}: {refused}{still}') from refused
             return held
         sync_directory(root.parent)
     finally:

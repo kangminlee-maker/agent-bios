@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import host_platform
@@ -60,6 +61,80 @@ class HostPlatformTests(unittest.TestCase):
                 child.kill()
                 child.wait()
                 child.stdout.close()
+
+    def test_a_folder_rename_windows_refuses_is_asked_again_while_the_name_stays_free(self):
+        # Windows refuses to rename a folder while a program holds a file inside it open, and a
+        # scanner opens each new file as its writer closes it. The refusal is given here by a
+        # rename that refuses a number of times, so the rule is driven on any system.
+        import os
+        rename,replace=os.rename,os.replace
+        def refusing(times,through,taken=None):
+            asked=[]
+            def refused(source,target):
+                asked.append(str(target))
+                if len(asked)<=times:
+                    if taken:
+                        taken(Path(target))
+                    raise PermissionError(errno.EACCES,'Access is denied',str(source),5,str(target))
+                return through(source,target)
+            return asked,refused
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            def written(name):
+                folder=root/name
+                folder.mkdir()
+                (folder/'file').write_text('text')
+                return folder
+            for name,replacing,through in (('renamed',False,rename),('replaced',True,replace)):
+                asked,refused=refusing(2,through)
+                said=io.StringIO()
+                with patch.object(host_platform,'WINDOWS',True),contextlib.redirect_stderr(said),\
+                        patch.object(os,'replace' if replacing else 'rename',side_effect=refused):
+                    host_platform.rename_folder(written(name+'.staging'),root/name,replace=replacing)
+                self.assertEqual(([str(root/name)]*3,'text',''),(asked,(root/name/'file').read_text(),said.getvalue()))
+            # A name that is taken meanwhile is the caller's to handle: raised as it came, at once.
+            asked,refused=refusing(10**6,rename,taken=lambda target:target.mkdir(exist_ok=True))
+            with patch.object(host_platform,'WINDOWS',True),patch.object(os,'rename',side_effect=refused),\
+                    self.assertRaises(PermissionError) as raised:
+                host_platform.rename_folder(written('taken.staging'),root/'taken')
+            self.assertEqual((1,False),(len(asked),isinstance(raised.exception,host_platform.RenameWaitExpired)))
+            # On another system a refusal is not a scanner's, and neither is any other error.
+            asked,refused=refusing(10**6,rename)
+            with patch.object(host_platform,'WINDOWS',False),patch.object(os,'rename',side_effect=refused),\
+                    self.assertRaises(PermissionError):
+                host_platform.rename_folder(written('elsewhere.staging'),root/'elsewhere')
+            self.assertEqual(1,len(asked))
+            with patch.object(host_platform,'WINDOWS',True),self.assertRaises(FileNotFoundError):
+                host_platform.rename_folder(root/'never written',root/'named')
+            # Still refused when the wait runs out: one line says what is awaited, then RenameWaitExpired.
+            asked,refused=refusing(10**6,rename)
+            said=io.StringIO()
+            with patch.object(host_platform,'WINDOWS',True),patch.object(host_platform,'RENAME_WAIT_S',.4),\
+                    patch.object(host_platform,'LOCK_NOTICE_S',.1),patch.object(os,'rename',side_effect=refused),\
+                    contextlib.redirect_stderr(said),self.assertRaises(host_platform.RenameWaitExpired) as raised:
+                host_platform.rename_folder(written('held.staging'),root/'held')
+            self.assertGreater(len(asked),3)
+            self.assertEqual(f"agent-bios: waiting for another program to close the files of {root/'held.staging'}; "
+                             'giving up after 0.4 s\n',said.getvalue())
+            self.assertEqual((str(root/'held'),True,False),
+                             (raised.exception.filename2,(root/'held.staging/file').is_file(),(root/'held').exists()))
+            # A stream that cannot take the line - closed, or a pipe nobody reads - does not end the wait.
+            class Broken(io.StringIO):
+                def write(self,text):
+                    raise BrokenPipeError(errno.EPIPE,'Broken pipe')
+            closed=io.StringIO()
+            closed.close()
+            for name,stream in (('unread',Broken()),('closed',closed)):
+                began=[]
+                def late(source,target):
+                    began.append(time.monotonic())
+                    if began[-1]-began[0]<.25:
+                        raise PermissionError(errno.EACCES,'Access is denied',str(source),5,str(target))
+                    return rename(source,target)
+                with patch.object(host_platform,'WINDOWS',True),patch.object(host_platform,'LOCK_NOTICE_S',.1),\
+                        patch.object(os,'rename',side_effect=late):
+                    host_platform.rename_folder(written(name+'.staging'),root/name,stream=stream)
+                self.assertEqual('text',(root/name/'file').read_text())
 
     def test_the_windows_lock_emulation_waits_no_longer_than_the_bound(self):
         # The emulation retried a blocking request forever; driven here through a primitive that

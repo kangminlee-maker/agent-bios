@@ -1385,6 +1385,85 @@ class GlobalInstructionFilesTests(unittest.TestCase):
                 self.delegating_argv()
         self.assertEqual([], list(folder.parent.iterdir()))
 
+    def test_a_launch_folder_windows_refuses_to_rename_while_its_new_files_are_read(self):
+        # Windows refuses to rename a folder while a program holds a file inside it open, and a
+        # scanner opens each new file as it is closed: a launch renamed its folder right after
+        # writing it and stopped there with WinError 5. The refusal is given here by the rename.
+        import host_platform
+        agents, actual = self.delegating_argv()
+        folder = session.launch_folder(self.store.state_root, actual)
+        rename = os.rename
+
+        def read_meanwhile(times):
+            asked = []
+
+            def refusing(source, target):
+                if Path(target) == folder:
+                    asked.append(source)
+                    if len(asked) <= times:
+                        raise PermissionError(errno.EACCES, 'Access is denied', str(source), 5, str(target))
+                return rename(source, target)
+            return asked, refusing
+
+        # The files are closed after a moment: the rename is asked again and the launch goes on.
+        shutil.rmtree(folder)
+        asked, refusing = read_meanwhile(3)
+        with mock.patch.object(host_platform, 'WINDOWS', True), \
+                mock.patch.object(os, 'rename', side_effect=refusing), \
+                contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(actual, self.delegating_argv()[1])
+        self.assertEqual(4, len(asked))
+        self.assertEqual('', said.getvalue())
+        self.assertEqual([str(folder)], [str(path) for path in folder.parent.iterdir()])
+        self.assertEqual(folder, session._verified_launch_files(self.store.state_root, folder))
+
+        # Another launch of the same files publishes the folder while this one waits: that folder
+        # is the one this launch wanted.
+        shutil.rmtree(folder)
+        files = {'system-prompt.md': 'other'}
+        asked, refusing = read_meanwhile(10 ** 6)
+        published = []
+
+        def overtaken(source, target):
+            if Path(target) == folder and len(asked) == 2 and not published:
+                with mock.patch.object(os, 'rename', rename):
+                    published.append(self.delegating_argv()[1])
+            return refusing(source, target)
+
+        with mock.patch.object(host_platform, 'WINDOWS', True), \
+                mock.patch.object(os, 'rename', side_effect=overtaken):
+            self.assertEqual(actual, self.delegating_argv()[1])
+        self.assertEqual([actual], published)
+        self.assertEqual([str(folder)], [str(path) for path in folder.parent.iterdir()])
+
+        # The files stay open past the wait: the launch stops, says where and what to do, and
+        # leaves nothing under the folder's name.
+        shutil.rmtree(folder)
+        asked, refusing = read_meanwhile(10 ** 6)
+        with mock.patch.object(host_platform, 'WINDOWS', True), \
+                mock.patch.object(host_platform, 'RENAME_WAIT_S', .3), \
+                mock.patch.object(host_platform, 'LOCK_NOTICE_S', .1), \
+                mock.patch.object(os, 'rename', side_effect=refusing), \
+                contextlib.redirect_stderr(io.StringIO()) as said, \
+                self.assertRaises(session.SessionError) as stopped:
+            self.delegating_argv()
+        self.assertGreater(len(asked), 2)
+        self.assertIn(f'the launch files could not be written at {folder}: ', str(stopped.exception))
+        self.assertTrue(str(stopped.exception).endswith(
+            '; Windows refuses this while another program, as a rule an antivirus reading new files, has a file '
+            'of the new folder open: start again'), str(stopped.exception))
+        self.assertEqual(1, said.getvalue().count('agent-bios: waiting for another program to close the files of '))
+        self.assertEqual([], list(folder.parent.iterdir()))
+
+        # On another system a refusal is no scanner's: it is raised at the first rename.
+        asked, refusing = read_meanwhile(10 ** 6)
+        with mock.patch.object(host_platform, 'WINDOWS', False), \
+                mock.patch.object(os, 'rename', side_effect=refusing), \
+                self.assertRaises(session.SessionError) as stopped:
+            self.delegating_argv()
+        self.assertEqual(1, len(asked))
+        self.assertFalse(str(stopped.exception).endswith('start again'), str(stopped.exception))
+
     def test_a_child_definition_with_a_field_no_file_carries_is_refused(self):
         argv = self.argv[:4] + ['--agents', json.dumps({'sweep': {
             'description': 'SWEEP', 'model': 'model-s', 'prompt': 'role', 'permissionMode': 'plan'}})]
