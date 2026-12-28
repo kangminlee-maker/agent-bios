@@ -151,5 +151,7 @@ of both kinds to the shim to hold it.
 - From the last reading of the launch folder to Claude's own reading of its files
   nothing holds them: a writer in that interval reaches the session.
 - `cmd.exe` with delayed expansion turned on reads `!`; the rule does not look for it.
+- A host file whose own path is longer than 260 characters, which Windows starts only
+  where long paths are turned on; the rule does not look at it.
 - Launch folders stay under the state root; nothing removes one.
 - A plugin of the user's that is also named `tier`, beside the launch's.

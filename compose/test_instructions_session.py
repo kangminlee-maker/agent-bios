@@ -903,6 +903,12 @@ class GlobalInstructionFilesTests(unittest.TestCase):
         _, again = self.delegating_argv()
         self.assertEqual(launched, again)
         self.assertEqual(1, len(list((self.store.state_root / 'sessions/launches').iterdir())))
+        # A preview of a launch whose folder was changed leaves the folder as it found it.
+        changed = session.launch_folder(self.store.state_root, launched) / 'tier/agents/sweep.md'
+        changed.write_text('another prompt\n')
+        self.assertEqual(launched, self.delegating_argv(materialize=False)[1])
+        self.assertEqual('another prompt\n', changed.read_text())
+        self.assertEqual(1, len(list((self.store.state_root / 'sessions/launches').iterdir())))
 
     def test_a_launch_folder_that_was_changed_or_removed_refuses_the_session(self):
         _, actual = self.delegating_argv()
@@ -931,6 +937,17 @@ class GlobalInstructionFilesTests(unittest.TestCase):
             session.launch('claude', [], self.store.state_root, 'claude', {}, env=self.env, resume_id='file-session')
         self.assertEqual(['claude', '--resume', 'file-session', *argv], native.call_args.args[0])
         self.assertEqual(['claude', 'plugin', 'validate', '--json', str(folder / 'tier')], validated.call_args.args[0])
+        # A resume is held to what Windows can start, as a new session is.
+        refused = []
+        with mock.patch.object(session, 'start_refusal',
+                               side_effect=lambda command, arguments: refused.append(arguments) or 'cannot start'), \
+                mock.patch.object(session.subprocess, 'run', return_value=accepted) as validated, \
+                mock.patch.object(session.subprocess, 'call') as native:
+            with self.assertRaisesRegex(session.SessionError, 'cannot start'):
+                session.launch('claude', [], self.store.state_root, 'claude', {}, env=self.env, resume_id='file-session')
+        self.assertEqual([['--resume', 'file-session', *argv]], refused)
+        native.assert_not_called()
+        validated.assert_not_called()
         (folder / 'system-prompt.md').write_text('another prompt\n')
         with mock.patch.object(session.subprocess, 'run', return_value=accepted), \
                 mock.patch.object(session.subprocess, 'call') as native:
@@ -1011,18 +1028,22 @@ class GlobalInstructionFilesTests(unittest.TestCase):
             session.launch('claude', [], self.store.state_root, 'claude', {}, env=self.env, resume_id='solo-session')
         self.assertEqual(['claude', '--resume', 'solo-session', *argv], native.call_args.args[0])
         validated.assert_not_called()
-        for change in ('edited', 'renamed', 'an empty plugin folder beside it'):
+        written = {'system-prompt.md': self.snapshot['instruction_text'] + '\n\nlaunch contract'}
+        for change in ('edited', 'renamed', 'an empty plugin folder beside it', 'a link to a copy of it'):
             with self.subTest(change=change):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(folder, session.launch_files(self.store.state_root, written))
                 if change == 'edited':
                     (folder / 'system-prompt.md').write_text('another prompt\n')
                 elif change == 'renamed':
-                    session.launch_files(self.store.state_root, {'system-prompt.md': self.snapshot['instruction_text']
-                                                                 + '\n\nlaunch contract'})
                     (folder / 'system-prompt.md').rename(folder / 'prompt.md')
-                else:
-                    session.launch_files(self.store.state_root, {'system-prompt.md': self.snapshot['instruction_text']
-                                                                 + '\n\nlaunch contract'})
+                elif change == 'an empty plugin folder beside it':
                     (folder / 'tier').mkdir()
+                else:
+                    copy = self.root / 'copy-of-the-prompt.md'
+                    shutil.copy2(folder / 'system-prompt.md', copy)
+                    (folder / 'system-prompt.md').unlink()
+                    (folder / 'system-prompt.md').symlink_to(copy)
                 with contextlib.redirect_stderr(io.StringIO()), \
                         mock.patch.object(session.subprocess, 'run') as validated, \
                         mock.patch.object(session.subprocess, 'call') as native:
