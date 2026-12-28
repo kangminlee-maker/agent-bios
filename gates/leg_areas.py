@@ -51,7 +51,7 @@ AREAS = (
 )
 
 # Paths known to bring in no area by themselves: the legs that run for every commit judge them.
-QUIET = (".github/", ".gitignore", ".npmignore", "AGENTS.md", "CLAUDE.md", "DEPENDENCIES.md", "ENDPOINTS.md",
+QUIET = (".agent-launch.toml", ".github/", ".gitignore", ".npmignore", "AGENTS.md", "CLAUDE.md", "DEPENDENCIES.md", "ENDPOINTS.md",
          "FINDINGS.md", "IMPLEMENTATION_MAP.html", "INSTALL.md", "LEXICON.md", "LICENSE", "SURFACES.md",
          "claude/", "codex/", "decisions/", "design/", "docs/", "gates/", "ko/", "ontology/", "research/",
          "session-cost.py")

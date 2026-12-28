@@ -1,0 +1,13 @@
+# What this repository adds to the questions `agent-launch --review-choice` reads from a
+# change. The guides, skills and agent descriptions here are the instruction text the
+# package installs for every session, so a change to one of them gets the deep review.
+[review_answers]
+K4 = [
+    "claude/guides/*",
+    "claude/skills/*",
+    "claude/agents/*",
+    "codex/guides/*",
+    "codex/agents/*",
+    "ko/claude/guides/*",
+    "ko/codex/guides/*",
+]
