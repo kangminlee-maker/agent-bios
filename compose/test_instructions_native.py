@@ -91,12 +91,14 @@ class NativeSnapshotTests(unittest.TestCase):
         on = self.store.snapshot('claude', native=True)
         args = ['--plugin-dir', '/tmp/user-plugin', '--agents', '{"mine":{"prompt":"kept"}}',
                 '--append-system-prompt', 'NATIVE_APPEND', '--', 'user prompt']
-        projected = instructions_session.compose_argv('not-invoked', args, 'claude', on)
+        projected = instructions_session.compose_argv('not-invoked', args, 'claude', on,
+                                                      state_root=self.store.state_root, own=0)
         self.assertEqual(projected[-2:], ['--', 'user prompt'])
         self.assertEqual(projected.count('--plugin-dir'), len(on['assets']['claude_plugins']) + 1)
         self.assertIn('/tmp/user-plugin', projected)
         self.assertIn('{"mine":{"prompt":"kept"}}', projected)
-        self.assertIn('NATIVE_APPEND', instructions_session.instruction_value(projected, 'claude'))
+        delivered = Path(projected[projected.index('--append-system-prompt-file') + 1]).read_text()
+        self.assertEqual(delivered, on['instruction_text'] + '\n\nNATIVE_APPEND')
 
     def test_bad_plugin_inventory_is_rejected(self):
         for value in ({'claude_plugins': ['../escape']}, {'claude_plugins': ['a/./b']},

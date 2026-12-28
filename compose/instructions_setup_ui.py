@@ -22,9 +22,11 @@ from textual.widgets.selection_list import Selection
 try:
     from instructions_setup import SetupError, format_setup_result, review_summary
     import instructions_setup_i18n as i18n
+    from instructions_ui_runtime import run_app
 except ImportError:
     from .instructions_setup import SetupError, format_setup_result, review_summary
     from . import instructions_setup_i18n as i18n
+    from .instructions_ui_runtime import run_app
 
 
 STAGES = ("Choose instructions", "Prepare personal instructions", "Choose dependencies", "Review setup")
@@ -640,7 +642,7 @@ class SetupApp(App[dict[str, Any]]):
 def run_setup_ui(installer: Any, *, dry_run: bool = False,
                  initial_plan: dict[str, Any] | None = None) -> dict[str, Any]:
     app = SetupApp(installer, dry_run=dry_run, initial_plan=initial_plan)
-    result = app.run()
+    result = run_app(app)
     if app.backend_error is not None:
         app.backend_error.ui_language = app.language
         raise app.backend_error

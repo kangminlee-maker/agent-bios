@@ -455,41 +455,39 @@ Alternatives:
   installation, which is the owner's call.
 - Show the version only, and leave the lookup to an explicit `agent-bios update --check`.
 
-## F-51 — a session the launcher activates does not start on native Windows
+## F-52 — a Codex launch command line passes what an npm shim takes on native Windows
 
-`wrappers/codex_protocol.py` `raise_on_termination` installs its handler for `signal.SIGTERM` and
-`signal.SIGHUP`, and Python on Windows has no `SIGHUP`. The launcher calls it, through
-`compose/instructions_session.py`, before every launch that has an instruction snapshot, a dry run included,
-and both Windows distributions enter the launcher with private instructions on (`compose/native_cli.py`). Read
-from the code, such a launch ends with `AttributeError` before the host starts; with the attribute removed on
-macOS both hosts' dry runs ended that way. Nothing was run on Windows. The Windows qualification
-(`packages/windows/smoke.py`, `script-smoke.py`) starts no configured launch, so it does not reach the line. The
-reviewer runner in `launch/agent-launch.py` looks the same two signals up by name and skips one that is
-missing. Found by the second review of the deep-review route
-(`design/review-process-learnings/2026-12-26T1241--9e13f0d--deep-review-one-procedure.md`), as are the entries
-below.
+The launcher hands a Codex host its instruction snapshot on the command line, in
+`-c developer_instructions=`. Written as Windows writes a command line, the argument list measured 28,617 to
+30,120 UTF-16 units for `balanced` and `deep-review` from a default private installation, and 25,404 to 28,463
+for the four shipped presets from another installation on Codex 0.180.0. `CreateProcessW` takes 32,766, so a
+Codex installed as a program starts with 2,600 to 7,400 units to spare. `cmd.exe`, which runs the `.cmd` shim
+npm installs, takes 8,191: such a launch is refused before it starts, with the form, the length and the limit
+(`compose/instructions_session.py` `start_refusal`). Measured on macOS from the argument list; no Codex launch
+was run on Windows. A Claude launch hands its text by file
+(`design/windows-install/2026-12-28T1418--92566056--a-claude-launch-hands-its-text-by-file.md`).
 
-Alternatives:
-
-- Install the handler for the signals the platform has, as the runner does. A terminal closed on Windows then
-  ends the launcher by the platform's default.
-- Add the Windows console events as well, so a closed terminal still ends a Codex server's process group there.
-- With either, add a configured `--dry-run` launch on each host to the Windows qualification, so the line is
-  reached before a release.
-
-## F-52 — the launch command line passes the native Windows limit
-
-The launcher hands a host its instruction snapshot on the command line: on Claude in each child definition
-(`--agents`) and again in the main prompt (`--append-system-prompt`), on Codex in `developer_instructions`. From
-a default private installation the dry-run argument list, written as Windows writes a command line, measured
-103,533 to 105,126 UTF-16 units on Claude and 28,617 to 30,120 on Codex for `balanced` and `deep-review`.
-`CreateProcessW` takes 32,767, and `cmd.exe`, which runs an npm `.cmd` shim, takes 8,191. Measured on macOS
-from the argument list; not run on Windows.
+Four things beside the length, read from the code and not run on Windows. The length turns on the
+instructions installed and selected. On an installation in the default selection mode, a launch with
+`--instructions-domains none` measured 5,981 units for `solo` on macOS, which fits the shim, and 7,958 to
+9,085 for the presets that delegate, which do not: their child configuration stays on the line. A reviewer's
+measurement, not derived again here, has all four presets fit on an installation of selected instructions
+and on one of none. The
+questions a launch asks Codex first, its version and its protocol schema, are started by
+`wrappers/codex_protocol.py` with lines of their own that `start_refusal` does not see; the schema line holds
+a folder under the temporary directory, so a temporary directory with `&` or `%` in its path reaches `cmd.exe`
+unchecked. The reviewers `agent-launch --review` starts are started outside the rule as well
+(`launch/agent-launch.py` `run_reviewer_command`). And a reviewer's calculation, not derived again here, has a preview
+pass at 32,765 units where the launch is refused on a line of 32,773.
 
 Alternatives:
 
-- Give the host its instructions through a file where its CLI reads one, and keep the command line to paths.
-- Put the snapshot in the main prompt once and have each child definition point at it.
+- Write the instructions to a profile layer under the Codex home and start the session with `--profile`. The
+  file then sits in a directory the user owns, and `app-server` takes no profile, so the session start and the
+  resume read it by different routes.
+- Start and resume the session through `app-server`, which takes the text in the request, and hand the user a
+  terminal attached to that thread.
+- Keep the refusal, and name in `docs/windows.md` the program inside the npm package as the backend command.
 
 ## F-53 — commands a session is told to type are not in the syntax of a native Windows shell
 
@@ -874,3 +872,75 @@ Alternatives:
 - The refusal says which host's files are missing and that removing that host's table from the
   profile lets the save through.
 - It stays.
+
+## F-74 — a dry run of a resume starts the session
+
+`agent-launch --dry-run --resume-session <id> <host>` resumes the session: the resume is decided
+before the dry run is looked at (`launch/agent-launch.py` `main`, the `args.resume_session`
+branch), so the host is started with the pinned arguments. Read from the code on 99fce8af and on
+its base c2aeb8f9; a reviewer's run reported the same on both.
+
+Alternatives:
+
+- The two options together are refused, with what a resume starts.
+- A dry run of a resume prints the host command the pin records and starts nothing.
+- It stays.
+
+## F-75 — the files of a Claude launch stay under the state root
+
+A Claude launch of a private installation writes its prompt file and child tiers to
+`sessions/launches/<digest>/` (`compose/instructions_session.py` `launch_files`). The folder is
+named by what it holds, so launches with the same instructions and preset share one, and a pinned
+session needs its folder to be resumed. Nothing removes a folder no pin names, nor the staging
+folder, `.<digest>.staging-<id>`, that a reviewer's run had a launch leave beside them when it was
+killed while it wrote. A folder measured 28 KB on disk for `solo` and 116 KB for a preset that
+delegates.
+
+Alternatives:
+
+- The store's cleanup removes the folders no pin and no pending activation names, as it does for
+  snapshots.
+- It stays, and the size is what a change of instructions or preset adds.
+
+## F-76 — excluding the global instructions is refused for every Windows path
+
+A Claude launch that excludes the global instructions (`--exclude-global-instructions`,
+`docs/advanced-launch.md`, Claude Code 2.1.263 and later) names the files to exclude by path, and refuses a
+path that holds a glob character (`compose/instructions_session.py` `_claude_global_instruction_patterns`).
+The characters it tests for include the backslash, which every Windows path holds, so on native Windows the
+launch ends with `global instruction exclusion does not support glob metacharacters in the config path; keep
+inclusion enabled` for a configuration folder such as `C:\Users\name\.claude`. A reviewer's run of the test
+with Windows path objects reported it on 99fce8af and on a31e48a4, and the line is the same in 0.21.5.
+Inclusion, the default, is not affected.
+
+Alternatives:
+
+- On Windows the path is written with forward slashes before it is tested and handed over, once a run on
+  Windows shows which spelling Claude Code matches an exclusion by.
+- The refusal stays, and its message says exclusion is not available on Windows.
+
+## F-77 — a relative state directory is recorded as it was given
+
+With `AGENT_BIOS_STATE_DIR` set to a relative path, a session's pin holds the snapshot's path relative, as
+the root was given (`compose/instructions_store.py` keeps the root as given; `compose/instructions_session.py`
+`prepare`). A resume finds the pin under the state directory as it is given then, and reads the snapshot's
+recorded path from the folder the command is run in. By where those two lead, no pin is found
+(`no instructions pin for claude session …`), the recorded path leads outside the store (`session pin names
+an unowned snapshot`), or both lead to the one store and the session is resumed, as from a sibling folder
+that names it `../state`.
+
+What the host is handed is absolute: the files of a launch, and the snapshot's plugin folders, which
+`_claude_plugin_paths` resolves when the session is composed. So where a store was moved and is found again
+under its relative name, a resume validates the plugin folders at the store's new place and hands the host
+the recorded ones at its former place. A reviewer's run showed that for a 0.21.5 session started with
+`--instructions-native`, on 0.21.5's code and on this one's; no changed plugin was run. The reviewer's
+earlier run on a31e48a4 and d26251ca had a resumed session read a prompt file left at the former place, while
+the launch files were still named relative. The default state directory is absolute.
+
+Alternatives:
+
+- The state directory is made absolute where it is read from the environment, so every path a session
+  records is.
+- A relative `AGENT_BIOS_STATE_DIR` is refused, with the absolute path it stands for.
+- It stays.
+

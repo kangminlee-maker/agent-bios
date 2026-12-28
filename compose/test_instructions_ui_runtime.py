@@ -5,11 +5,13 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 
@@ -56,6 +58,88 @@ repo = Path({str(repo)!r})
 """
         return subprocess.run([sys.executable, "-S", "-c", code], env=env, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, timeout=25)
+
+    def terminal(self, runner):
+        """What a small app wrote to a pseudo-terminal that reports in-band window resize, as Ghostty
+        and kitty do. The app is told to quit once pixel mouse reporting is on."""
+        import pty
+        import select
+        home = self.root / "home"
+        home.mkdir(exist_ok=True)
+        env = dict(os.environ, HOME=str(home), PYTHONNOUSERSITE="1", PYTHONDONTWRITEBYTECODE="1",
+                   TERM="xterm-256color", LC_TERMINAL="", TERM_PROGRAM="", TEXTUAL_SMOOTH_SCROLL="1")
+        for name in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP"):
+            env.pop(name, None)
+        code = f"""import sys
+from pathlib import Path
+sys.path.insert(0, {str(ROOT / 'compose')!r})
+from instructions_ui_runtime import activate_ui_runtime, run_app
+activate_ui_runtime(Path({str(ROOT)!r}))
+from textual.app import App, ComposeResult
+from textual.widgets import Static
+class Demo(App):
+    BINDINGS = [("q", "quit", "Quit")]
+    def compose(self) -> ComposeResult:
+        yield Static("pixel mouse probe")
+app = Demo()
+{runner}
+"""
+        master, slave = pty.openpty()
+        child = subprocess.Popen([sys.executable, "-S", "-c", code], env=env, stdin=slave, stdout=slave,
+                                 stderr=slave, start_new_session=True)
+        os.close(slave)
+        seen, answered, told = bytearray(), False, False
+        deadline = time.monotonic() + 30
+        try:
+            while time.monotonic() < deadline:
+                if select.select([master], [], [], 0.05)[0]:
+                    try:
+                        chunk = os.read(master, 65536)
+                    except OSError:  # Linux reports the closed terminal this way
+                        chunk = b""
+                    if not chunk and child.poll() is not None:
+                        break
+                    seen.extend(chunk)
+                elif child.poll() is not None:
+                    break
+                if not answered and b"\x1b[?2048$p" in seen:
+                    os.write(master, b"\x1b[?2048;2$y")
+                    answered = True
+                if not told and (b"\x1b[?1016h" in seen or time.monotonic() > deadline - 20):
+                    os.write(master, b"q")
+                    told = True
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.wait()
+            os.close(master)
+        return bytes(seen)
+
+    @unittest.skipIf(os.name == "nt", "the pixel mouse mode belongs to the POSIX terminal driver")
+    def test_a_terminal_reporting_in_band_resize_is_handed_back_with_pixel_mouse_reporting_off(self):
+        # That report is what makes the bundled Textual turn SGR-Pixels mouse reporting on, and it
+        # resets every mouse mode but that one when the app stops. run_app turns it off. app.run()
+        # alone is the control: it leaves the mode on, which is why run_app exists, and the day a
+        # newer bundled Textual resets the mode itself this control says the reset can go.
+        on, off = b"\x1b[?1016h", b"\x1b[?1016l"
+        for runner, left_on in (("run_app(app)", False), ("app.run()", True)):
+            with self.subTest(runner=runner):
+                seen = self.terminal(runner)
+                self.assertGreaterEqual(seen.rfind(on), 0, "the app never turned pixel mouse reporting on")
+                self.assertEqual(left_on, seen.rfind(off) < seen.rfind(on))
+
+    def test_every_terminal_ui_of_the_package_is_started_through_run_app(self):
+        # run_app is what hands the terminal back, and an app started by its own run() skips it.
+        # These are the apps of the package's own modules; the launcher's picker runs without the
+        # package beside it and turns the mode off itself, which the gate's picker scenario holds.
+        compose = Path(__file__).resolve().parent
+        lines = [(path.name, line) for path in sorted(compose.glob("*.py")) if not path.name.startswith("test_")
+                 for line in path.read_text(encoding="utf-8").splitlines()]
+        own_runs = [name for name, line in lines if re.search(r"(?<!subprocess)\.run\(", line)]
+        self.assertEqual(["instructions_ui_runtime.py"], own_runs)
+        self.assertEqual({"instructions.py": 2, "instructions_setup_ui.py": 1, "instructions_ui.py": 1},
+                         {name: sum(1 for other, line in lines if other == name and re.search(r"\brun_app\(", line))
+                          for name in ("instructions.py", "instructions_setup_ui.py", "instructions_ui.py")})
 
     def test_inventory_hashes_purity_and_upstream_licenses_without_importing_ui(self):
         result = self.process("""before = set(sys.modules)

@@ -86,6 +86,8 @@ def launcher_check(fn):
 agent_dir = pathlib.Path("codex/agents")
 launch_profile_path = pathlib.Path("launch/agent-launch.toml")
 launcher = pathlib.Path("launch/agent-launch.py")
+# What PATH held before any fixture of this run put its stand-in hosts first.
+PATH_AT_START = os.environ.get("PATH", os.defpath)
 shell_init = pathlib.Path("launch/agent-launch.zsh")
 
 def legacy_preset_toml(name, setup, family=None, delegation=True, mode="builder"):
@@ -13004,6 +13006,33 @@ def tui_picker(fx):
         mark_fail(f"agent-launch final confirmation q executed the backend: {fired} "
                   f"(picker exit {picker_status})")
 
+    # A terminal that reports in-band window resize, as Ghostty and kitty do. That report makes
+    # Textual turn SGR-Pixels mouse reporting on, and Textual resets every mouse mode but that one
+    # when it stops. The host a launch starts reads the mouse on the same terminal, so the picker
+    # hands it on with the mode off, before anything that follows the picker is written.
+    pixels_on, pixels_off, asked = b"\x1b[?1016h", b"\x1b[?1016l", b"Launch? [Y/n/q]:"
+    transcript, picker_status = run_picker_scenario(
+        "pixel mouse reporting handed back off",
+        (
+            (b"\x1b[?2048$p", b"\x1b[?2048;2$y"),
+            (ROOT, b"\r"),
+            (description_marker("preset.balanced.description"), b"\r"),
+            (asked, b"q\r"),
+        ),
+        dry_run=False,
+        env_overrides={"LC_TERMINAL": "", "TERM_PROGRAM": "", "TEXTUAL_SMOOTH_SCROLL": "1"},
+    )
+    turned_on, turned_off = transcript.rfind(pixels_on), transcript.rfind(pixels_off)
+    fired = conditions_that_held(
+        picker_exit_not_130=picker_status != 130,
+        pixel_reporting_never_turned_on=turned_on < 0,
+        pixel_reporting_left_on=turned_off < turned_on,
+        turned_off_only_after_the_launch_question=not turned_off < transcript.find(asked),
+    )
+    if fired:
+        mark_fail(f"agent-launch picker did not hand its terminal on with pixel mouse reporting "
+                  f"off: {fired} (picker exit {picker_status})")
+
     if argv_log.exists():
         argv_log.unlink()
     transcript, picker_status = run_picker_scenario(
@@ -17604,6 +17633,217 @@ def review_entry(fx):
         if stopped.poll() is None:
             stopped.kill()
             stopped.wait()
+
+
+@launcher_check
+def private_launch_delivery(fx):
+    """A Claude launch of a private installation hands the session its text by file. Each
+    shipped preset that opens a session is previewed and then started on a stand-in host, under
+    a private store this check installs: the preview starts no host, the launch starts it once
+    with what the preview composed, that command line is one cmd.exe takes for an npm shim, and
+    the files it names hold the snapshot's instruction text for the session and for each child
+    tier the preset projects, with the model, effort and tools of that projection. The tiers a
+    preset projects are written out here, and they are the agents of a plugin named `tier`,
+    each under its own name. A launch asks the host about the child-tier plugin it hands the
+    session, once and before the session starts, and starts the host for nothing else; where
+    Claude Code is installed it is what answers, and the stand-in answers for it elsewhere."""
+    if fx.launcher_module is None:
+        return
+    work = fx.tmp / "private-launch-delivery"
+    state, user, project = work / "state", work / "user", work / "project"
+    project.mkdir(parents=True)
+    started, calls = work / "started", work / "calls"
+    host = work / "claude"
+    host.write_text(
+        "#!/usr/bin/env bash\n"
+        # Every start of the host is recorded, whatever it is started with.
+        f"printf '%s\\0' \"$@\" >> {json.dumps(str(calls))}; printf '\\036' >> {json.dumps(str(calls))}\n"
+        'if [ "$1 $2" = "plugin validate" ]; then\n'
+        '  if [ -n "$GATE_REAL_CLAUDE" ]; then exec "$GATE_REAL_CLAUDE" "$@"; fi\n'
+        """  echo '{"success":true,"manifest":{"errors":[],"warnings":[]}}'\n"""
+        'elif [ "$1" = "--session-id" ]; then\n'
+        '  [[ "$2" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || '
+        '{ echo "stand-in host: --session-id takes a UUID, got $2" >&2; exit 64; }\n'
+        f"  printf '%s\\0' \"$@\" > {json.dumps(str(started))}\n"
+        "fi\n"
+    )
+    host.chmod(0o755)
+    # The fixtures put a claude that does nothing first on PATH; the one installed outside
+    # them validates a plugin without starting a model.
+    real_claude = shutil.which("claude", path=PATH_AT_START)
+    profile_text, rewired = re.subn(
+        r"(?ms)(^\[backends\.claude\]\n.*?^command = )[^\n]*",
+        lambda found: found.group(1) + json.dumps(str(host)), fx.profile_text, count=1,
+    )
+    if not rewired:
+        mark_fail("private launch delivery: the fixture profile has no claude backend command to rewire")
+        return
+    profile = work / "profiles.toml"
+    profile.write_text(profile_text)
+    plain = {key: value for key, value in fx.env.items()
+             if key not in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")}
+    private = {**plain, "AGENT_BIOS_PRIVATE_INSTRUCTIONS": "1", "AGENT_BIOS_STATE_DIR": str(state),
+               "AGENT_BIOS_INSTRUCTIONS_DIR": str(user), "GATE_REAL_CLAUDE": real_claude or ""}
+    installed = invoke(
+        [sys.executable, "-c",
+         "import sys; sys.path.insert(0, 'compose')\n"
+         "from instructions_store import InstructionsStore\n"
+         "InstructionsStore('.', sys.argv[1], sys.argv[2]).install(['all'])\n",
+         str(state), str(user)], env=private,
+    )
+    if installed.returncode != 0:
+        mark_fail(f"private launch delivery: the store did not install: {installed.stderr[-300:]!r}")
+        return
+    if not real_claude:
+        print("NOTE: private_launch_delivery found no claude on PATH, so the child-tier plugin each "
+              "launch wrote was accepted by the stand-in host and not validated by Claude Code")
+
+    def composed_by(run):
+        rows = [row for row in run.stdout.splitlines() if row.startswith("[")]
+        try:
+            return json.loads(rows[-1])[1:]
+        except (IndexError, ValueError):
+            return None
+
+    def option(argv, name):
+        return argv[argv.index(name) + 1] if name in argv[:-1] else None
+
+    def host_calls():
+        """The argument list of every start of the stand-in host since the last look."""
+        recorded = calls.read_text().split("\x1e")[:-1] if calls.is_file() else []
+        calls.unlink(missing_ok=True)
+        return [row.split("\0")[:-1] for row in recorded]
+
+    shim = "C:\\Users\\name\\AppData\\Roaming\\npm\\claude.cmd"
+    tiers = {"solo": [], "balanced": ["frontier", "workhorse", "sweep"],
+             "deep-review": ["frontier", "workhorse", "sweep"], "fast-batch": ["frontier", "workhorse", "sweep"]}
+    for preset in tiers:
+        base = [sys.executable, str(launcher.resolve()), "--config", str(profile), "--no-tui",
+                "--preset", preset, "--yes"]
+        logical = composed_by(invoke([*base, "--dry-run", "claude"], cwd=str(project),
+                                     env={**plain, "AGENT_BIOS_PRIVATE_INSTRUCTIONS": "0"}))
+        host_calls()
+        preview = invoke([*base, "--dry-run", "claude"], env=private, cwd=str(project))
+        composed = composed_by(preview)
+        previewing = host_calls()
+        written = sorted((state / "sessions" / "launches").glob("*")) if (state / "sessions" / "launches").is_dir() else []
+        started.unlink(missing_ok=True)
+        before = set(written)
+        ran = invoke([*base, "claude"], env=private, cwd=str(project))
+        launching = host_calls()
+        args = started.read_text().split("\0")[:-1] if started.is_file() else []
+        asked = [call[3:] for call in launching if call[:3] == ["plugin", "validate", "--json"]]
+        sessions = [call for call in launching if call[:2] != ["plugin", "validate"]]
+        if previewing or sessions != [args] or not args:
+            mark_fail(
+                f"private launch delivery, {preset}: the preview started the host {len(previewing)} "
+                f"time(s), want none; the launch started it {len(sessions)} time(s) beside its "
+                f"{len(asked)} question(s) about a plugin, want once, as a session by id: "
+                f"{[call[:2] for call in previewing + sessions]}"
+            )
+            continue
+        if logical is None or composed is None or args[:1] != ["--session-id"] or args[2:] != composed:
+            mark_fail(
+                f"private launch delivery, {preset}: the host was started with {args[:1]} and "
+                f"{len(args)} arguments, want --session-id, an id and the {len(composed or [])} the "
+                f"preview composed: preview exit {preview.returncode} {preview.stderr[-200:]!r}, "
+                f"launch exit {ran.returncode} {ran.stderr[-200:]!r}"
+            )
+            continue
+        folders = set((state / "sessions" / "launches").glob("*")) - before
+        prompt = option(args, "--append-system-prompt-file")
+        if prompt is None or len(folders) != 1 or pathlib.Path(prompt).parent not in folders:
+            mark_fail(
+                f"private launch delivery, {preset}: the session is handed the prompt file "
+                f"{prompt}, and the launch wrote {sorted(map(str, folders))} after a preview that "
+                f"left {len(before)} folder(s); want one new folder, holding that file"
+            )
+            continue
+        refusal = invoke(
+            [sys.executable, "-c",
+             "import json, sys; sys.path.insert(0, 'compose')\n"
+             "import instructions_session\n"
+             "print(json.dumps(instructions_session.start_refusal(\n"
+             "    sys.argv[1], json.loads(sys.argv[2]), windows=True)))\n",
+             shim, json.dumps(args)],
+        )
+        if refusal.returncode != 0 or refusal.stdout.strip() != "null":
+            mark_fail(
+                f"private launch delivery, {preset}: the command line the host was started with is "
+                f"refused for an npm shim on Windows: {refusal.stdout.strip()[:300]} "
+                f"{refusal.stderr[-200:]!r}"
+            )
+        texts = {json.loads(path.read_text())["instruction_text"]
+                 for path in (state / "sessions" / "snapshots").glob("*/output.json")}
+        text = next(iter(texts)) if len(texts) == 1 else ""
+        folder = pathlib.Path(prompt).parent
+        parent = pathlib.Path(prompt).read_text()
+        contract = option(logical, "--append-system-prompt") or ""
+        inline = json.loads(option(logical, "--agents") or "{}")
+        if len(text) <= 8191 or not contract or not parent.startswith(text + "\n\n" + contract):
+            mark_fail(
+                f"private launch delivery, {preset}: the prompt file holds {len(parent)} characters, "
+                f"want the {len(text)} of the one snapshot ({len(texts)} found, and more than a shim's "
+                f"8191 for this check to mean anything) and then the launch contract"
+            )
+        want = {name: (definition["model"], definition.get("effort"), definition.get("tools"))
+                for name, definition in inline.items()}
+        got, without_text, misnamed = {}, [], []
+        manifest = folder / "tier" / ".claude-plugin" / "plugin.json"
+        if (folder / "tier").exists() and json.loads(manifest.read_text()).get("name") != "tier":
+            misnamed.append(str(manifest))
+        for path in sorted((folder / "tier" / "agents").glob("*.md")):
+            head, _, body = path.read_text().partition("\n---\n")
+            fields = dict(line.split(": ", 1) for line in head.splitlines()[1:])
+            if fields.get("name") != path.stem:
+                misnamed.append(path.name)
+            got[path.stem] = (
+                json.loads(fields["model"]),
+                json.loads(fields["effort"]) if "effort" in fields else None,
+                fields["tools"].split(", ") if "tools" in fields else None,
+            )
+            # The whole prompt of the projection and then the instruction text, nothing left out.
+            role = inline.get(path.stem, {}).get("prompt", "")
+            if not role or body.strip("\n") != (role + "\n\n" + text).strip("\n"):
+                without_text.append(path.stem)
+        named = re.findall(r"\btier:([\w-]+)", parent[len(text):])
+        handed, denied = option(args, "--plugin-dir"), option(args, "--disallowedTools")
+        plain_names = " ".join(f"Agent({name})" for name in want)
+        # Every start of the host by the launch, in order: the question about the plugin it hands
+        # over, then the session, and nothing else.
+        starts = ([["plugin", "validate", "--json", handed]] if want else []) + [args]
+        if (
+            got != want or without_text or misnamed or sorted(named) != sorted(want) or "--agents" in args
+            or sorted(want) != sorted(tiers[preset])
+            or ((handed, denied) != (str(folder / "tier"), plain_names) if want
+                else (handed, denied) != (None, None))
+            or launching != starts
+        ):
+            mark_fail(
+                f"private launch delivery, {preset}: the child tiers delivered are {got}, want "
+                f"{want} from the projection, which is to hold {tiers[preset]}; whose file is not "
+                f"the projection's prompt and then the instruction text: {without_text}; not named "
+                f"as the session is told, tier:<name>: {misnamed}; named to the session: {named}; "
+                f"plugin folder handed: {handed}; the host was started, in order, with "
+                f"{[call[:4] for call in launching]}, want {[call[:4] for call in starts]}; plain "
+                f"names denied: {denied!r}, want {plain_names!r}"
+            )
+    # Child definitions the user forwards are theirs and reach Claude as they were given; only
+    # the ones the launch projects become files.
+    mine = json.dumps({"mine": {"description": "d", "prompt": "p"}})
+    started.unlink(missing_ok=True)
+    ran = invoke([sys.executable, str(launcher.resolve()), "--config", str(profile), "--no-tui", "--preset",
+                  "solo", "--yes", "claude", "--agents", mine], env=private, cwd=str(project))
+    args = started.read_text().split("\0")[:-1] if started.is_file() else []
+    launching = host_calls()
+    if (option(args, "--agents") != mine or "--plugin-dir" in args or "--disallowedTools" in args
+            or launching != [args]):
+        mark_fail(
+            f"private launch delivery: child definitions forwarded to a solo launch reach the host "
+            f"as {option(args, '--agents')!r} among {len(args)} arguments, want {mine!r} and no "
+            f"child-tier plugin, in one start of the host and not {[call[:4] for call in launching]}: "
+            f"exit {ran.returncode} {ran.stderr[-300:]!r}"
+        )
 
 
 @launcher_check

@@ -474,6 +474,20 @@ class CodexProtocolTests(unittest.TestCase):
                 self.assertEqual(2, len(pids))
                 self.assertEqual([], left)
 
+    def test_termination_handling_installs_where_the_platform_has_no_sighup(self):
+        # Python on Windows has no signal.SIGHUP, and every launch with an instruction snapshot asks for
+        # this handling before the host starts: the handler goes to the signals the platform has
+        probe = ('import importlib.util, signal, sys\n'
+                 'signal.__dict__.pop("SIGHUP", None)\n'
+                 'spec = importlib.util.spec_from_file_location("probe_protocol", sys.argv[1])\n'
+                 'module = importlib.util.module_from_spec(spec)\n'
+                 'spec.loader.exec_module(module)\n'
+                 'module.raise_on_termination()\n'
+                 'print(callable(signal.getsignal(signal.SIGTERM)))\n')
+        done = subprocess.run([sys.executable, '-c', probe, protocol.__file__],
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual((0, 'True\n'), (done.returncode, done.stdout), done.stderr[-400:])
+
     @unittest.skipIf(os.name == 'nt', 'these signals are POSIX')
     def test_an_owner_holding_no_child_dies_by_the_signal_at_once_with_its_output_written(self):
         # with no child to end, the handler ends the process by the signal itself, as the default would,

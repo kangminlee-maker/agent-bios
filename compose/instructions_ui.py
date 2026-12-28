@@ -36,8 +36,10 @@ from textual.widgets import (
 
 try:
     from instructions_catalog import HOOK_EVENTS
+    from instructions_ui_runtime import run_app
 except ImportError:  # pragma: no cover - package import from repository root
     from .instructions_catalog import HOOK_EVENTS
+    from .instructions_ui_runtime import run_app
 
 
 SURFACES = ("always", "relevant", "requested", "event", "delegated")
@@ -972,4 +974,4 @@ class InstructionsStudio(App[None]):
 
 
 def run(store: Any) -> None:
-    InstructionsStudio(store).run()
+    run_app(InstructionsStudio(store))

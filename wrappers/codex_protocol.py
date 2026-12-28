@@ -424,8 +424,9 @@ def raise_on_termination():
     """For an entry point that owns children through Owned, called from its main thread: from now on
     SIGTERM and SIGHUP raise Terminated while any Owned child is unreaped, and at exit the process ends
     by the same signal; while none is, they end the process at once, as their default does, so code
-    that owns no child (a host session this process waits on, a UI) sees them unchanged. The library
-    never installs this itself."""
+    that owns no child (a host session this process waits on, a UI) sees them unchanged. The handler
+    is installed for those of the two the platform has: Python on Windows has no SIGHUP, and a console
+    closed there ends the process by the platform's default. The library never installs this itself."""
     if threading.current_thread() is not threading.main_thread() or _INSTALLED:
         return
     _INSTALLED.append(True)
@@ -440,8 +441,10 @@ def raise_on_termination():
             end_by(signum)
         _TERMINATED.append(signum)
         raise Terminated(signum)
-    for signum in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(signum, handler)
+    for name in ("SIGTERM", "SIGHUP"):
+        signum = getattr(signal, name, None)
+        if signum is not None:
+            signal.signal(signum, handler)
     atexit.register(lambda: _TERMINATED and end_by(_TERMINATED[0]))
 
 

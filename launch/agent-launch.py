@@ -9,6 +9,7 @@ import copy
 import datetime
 import fnmatch
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
@@ -6010,7 +6011,22 @@ def expand_config_path(value: str) -> pathlib.Path:
 _UI_RUNTIME_RELEASE: Callable[[], None] | None = None
 
 
+def host_start_refusal(command: str, args: list[str]) -> str | None:
+    """Why Windows cannot start this host with these arguments as they are, or None. The rule is
+    the session module's, where a private launch is held to it as its command line is composed;
+    every other start of a session's host, and its preview, is held to it through this function.
+    A launcher that stands alone, with no session module to be found, has no rule and starts its
+    host; a module that is found and cannot be loaded ends the launch."""
+    if os.name != "nt" or importlib.util.find_spec("instructions_session") is None:
+        return None
+    from instructions_session import start_refusal
+    return start_refusal(command, args)
+
+
 def exec_backend(command: str, args: list[str], env: dict[str, str] | None = None) -> NoReturn:
+    refusal = host_start_refusal(command, args)
+    if refusal:
+        raise LaunchError(refusal)
     if _UI_RUNTIME_RELEASE is not None:
         _UI_RUNTIME_RELEASE()
     if os.name == "nt":
@@ -6886,6 +6902,23 @@ def _activate_cli_ui_runtime() -> bool:
     return True
 
 
+def _mouse_pixels_off() -> None:
+    """Turn SGR-Pixels mouse reporting off on the terminal the picker wrote to. Textual turns it on
+    (`ESC[?1016h`) on a terminal that reports in-band window resize and, when it stops, resets every
+    mouse mode but that one, so the host session started next would be given mouse positions in pixels
+    where it expects cells. This is compose/instructions_ui_runtime.py's reset, kept here as well
+    because a standalone copy of the launcher runs its picker with no package beside it."""
+    stream = sys.__stderr__  # the stream Textual's driver writes to
+    if os.name == "nt" or stream is None:
+        return
+    try:
+        if stream.isatty():
+            stream.write("\x1b[?1016l")
+            stream.flush()
+    except (OSError, ValueError):
+        pass  # a terminal that has gone has no mode left to reset
+
+
 def _textual_api() -> tuple[Any, ...]:
     """Import the public UI APIs used by this launcher without starting an app."""
     from textual import work
@@ -7405,7 +7438,10 @@ def run_textual_flow(
     shell_dry_run: bool = False,
 ) -> dict[str, Any]:
     app = _build_app_class()(config, host, preset_name, custom_requested, config_path, shell_dry_run)
-    app.run()
+    try:
+        app.run()
+    finally:
+        _mouse_pixels_off()
     if app.outcome is None:
         raise KeyboardInterrupt
     kind, value = app.outcome
@@ -13448,7 +13484,9 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         )
     projected = [*projected_args, *args.forward]
     if learning is not None and args.dry_run:
-        projected += [understand_initial_prompt("<pinned-understand-session-prompt>")]
+        # The folder the session's prompt will be written in, and an id of the length it will have.
+        projected += [understand_initial_prompt(
+            str(understand_manager().root / "sessions" / f"{'0' * 32}.prompt.md"))]
     if snapshot is not None and args.dry_run:
         import instructions_session
         instructions_session.raise_on_termination()
@@ -13458,6 +13496,9 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
             args.host,
             snapshot,
             include_global_instructions=plan["include_global_instructions"],
+            state_root=store.state_root,
+            materialize=False,
+            own=len(projected_args),
         )
     summary_stream = sys.stdout if tty or args.dry_run else sys.stderr
     if snapshot is not None:
@@ -13483,6 +13524,9 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         line = f'  Once the session is up, type "{trigger}" to begin the session-distill workflow.  '
         print(f"\n\x1b[1;30;43m{line}\x1b[0m", file=summary_stream)
     if args.dry_run:
+        refusal = host_start_refusal(command, projected) if snapshot is None else None
+        if refusal:
+            raise LaunchError(refusal)
         print(json.dumps([command, *projected], ensure_ascii=False))
         return 0
     if tty and not args.yes and not plan.get("_launch_confirmed", False):
@@ -13513,7 +13557,8 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         return instructions_session.launch(command, projected, store.state_root, args.host,
                                      snapshot, env=env,
                                      include_global_instructions=plan["include_global_instructions"],
-                                     launch_environment={REVIEW_SETTINGS_ENV: env[REVIEW_SETTINGS_ENV]})
+                                     launch_environment={REVIEW_SETTINGS_ENV: env[REVIEW_SETTINGS_ENV]},
+                                     own=len(projected_args))
     exec_backend(command, projected, env)
 
 

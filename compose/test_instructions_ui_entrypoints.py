@@ -169,6 +169,34 @@ module.exec_backend(sys.executable, ['-S', '-c', 'from pathlib import Path; impo
         self.assertIn("backend received clean handoff", result.stdout)
         self.no_runtime_leak()
 
+    def test_a_command_line_windows_cannot_start_is_refused_on_every_dispatch(self):
+        # A private launch is held to the Windows rule where its command line is composed. The bare
+        # launch, the launch without a private installation and its preview are held to it here.
+        code = f"""import importlib.util, sys
+spec = importlib.util.spec_from_file_location('entry_launcher', {str(ROOT / 'launch/agent-launch.py')!r})
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
+module.host_start_refusal = lambda command, args: 'cmd.exe reads this' if 'a&b' in args else None
+config = ['--config', {str(self.config)!r}, '--no-tui']
+for arguments in (['claude', 'a&b'], ['--preset', 'balanced', '--yes', 'claude', 'a&b'],
+                  ['--preset', 'vanilla', '--yes', 'claude', 'a&b'],
+                  ['--preset', 'vanilla', '--dry-run', 'claude', 'a&b'],
+                  ['--preset', 'balanced', '--dry-run', 'claude', 'a&b']):
+    try:
+        module.main([*config, *arguments])
+        print('not refused:', arguments)
+    except module.LaunchError as refused:
+        print('refused:', refused)
+sys.stdout.flush()
+module.main([*config, 'claude', 'what & why'])
+"""
+        result = subprocess.run([sys.executable, "-S", "-c", code], env=self.env, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(5, result.stdout.count("refused: cmd.exe reads this"), result.stdout + result.stderr)
+        self.assertNotIn("not refused", result.stdout)
+
     def test_standalone_legacy_launcher_has_no_bundle_requirement(self):
         legacy = self.root / "legacy/launch"
         legacy.mkdir(parents=True)
@@ -181,10 +209,49 @@ sys.modules[spec.name]=module
 spec.loader.exec_module(module)
 assert module._activate_cli_ui_runtime() is False
 assert module._UI_RUNTIME_RELEASE is None
+# On Windows the rule for a host's command line is the package's; a launcher with no package
+# beside it starts its host as it did.
+class Windows:
+    name = 'nt'
+    def __getattr__(self, attribute):
+        return getattr(sys.modules['os'], attribute)
+module.os = Windows()
+assert module.host_start_refusal('C:\\\\npm\\\\claude.cmd', ['a&b']) is None
+calls = []
+module.subprocess.call = lambda argv, **more: calls.append(argv) or 0
+try:
+    module.exec_backend('C:\\\\npm\\\\claude.cmd', ['a&b'])
+except SystemExit as done:
+    assert done.code == 0, done.code
+assert calls == [['C:\\\\npm\\\\claude.cmd', 'a&b']], calls
+# A session module that is found and cannot be loaded, or is of a release without the rule, is
+# not a launcher standing alone: the launch ends before its host starts.
+import pathlib
+for name, body in (('unloadable', 'import a_module_that_is_not_there\\n'), ('earlier', 'RELEASE = 1\\n')):
+    folder = pathlib.Path({str(self.root)!r}) / name
+    folder.mkdir()
+    (folder / 'instructions_session.py').write_text(body)
+    sys.path.insert(0, str(folder))
+    sys.modules.pop('instructions_session', None)
+    importlib.invalidate_caches()
+    del calls[:]
+    try:
+        module.exec_backend('C:\\\\npm\\\\claude.cmd', ['a&b'])
+    except ImportError:
+        pass
+    except SystemExit:
+        raise AssertionError((name, 'the host was started', calls))
+    else:
+        raise AssertionError(name)
+    assert calls == [], (name, calls)
+    sys.path.remove(str(folder))
 print('legacy compatibility retained')
 """
-        result = subprocess.run([sys.executable, "-S", "-c", code], env=self.env, capture_output=True, text=True, timeout=15)
+        # Run from a folder that holds no package either: the script's own folder is all it has.
+        result = subprocess.run([sys.executable, "-S", "-c", code], env=self.env, cwd=self.root,
+                                capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("legacy compatibility retained\n", result.stdout)
         self.no_runtime_leak()
 
     def test_standalone_launcher_uses_explicit_private_package_bundle(self):

@@ -21,8 +21,10 @@ from typing import Any, Sequence
 
 try:
     from instructions_store import InstructionsStore, InstructionsStoreError
+    from instructions_ui_runtime import run_app
 except ImportError:  # package-style import in tests
     from .instructions_store import InstructionsStore, InstructionsStoreError
+    from .instructions_ui_runtime import run_app
 
 
 SURFACES = ("always", "relevant", "requested", "event", "delegated")
@@ -361,7 +363,7 @@ def _run_tui_or_fallback(args: argparse.Namespace, store: InstructionsStore) -> 
                 )
         return run_numbered(store)
     app = module.InstructionsStudio(store)
-    app.run()
+    run_app(app)
     return 0
 
 
@@ -374,7 +376,7 @@ def _run_bundled_tui(store: InstructionsStore) -> int:
     except (ImportError, OSError, RuntimeError) as exc:
         raise InstructionsStoreError(f"bundled terminal UI could not start: {exc}") from exc
     app = module.InstructionsStudio(store)
-    app.run()
+    run_app(app)
     return 0
 
 
