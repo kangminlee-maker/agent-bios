@@ -22,6 +22,25 @@ hooks and the shell-based multi-model worker adapters require separate Windows
 qualification. File contents are flushed; process-recovery tests are not proof of
 power-loss durability on Windows.
 
+## Starting a model host
+
+`agent-launch` starts the host by the file `PATH` resolves its command to, and that
+file's form sets what the command line may hold. A program takes 32,766 characters. A
+`.cmd` shim, the form npm installs, runs under `cmd.exe`, which takes 8,191 and reads
+`& | < > ^` outside quotation marks, and `%` anywhere, as its own syntax. A launch
+checks its command line against the form it found. One the host cannot take is refused
+before anything starts or is written, with the form, the length and the limit, or the
+argument `cmd.exe` would read as syntax; `--dry-run` refuses the same way.
+
+A Claude launch of a private installation hands its instructions by file, so its
+command line is a few hundred characters on both forms. A Codex launch holds its
+instructions on the command line, at 25,000 to 30,000 characters. That fits a program
+and passes what a shim takes, so a Codex installed through npm is refused
+(`FINDINGS.md` F-52). A prompt forwarded to a shim may hold `&`, `|`, `<`, `>` or `^`
+where `cmd.exe` reads them inside quotation marks: in a prompt that holds a space,
+after an even number of the prompt's own quotation marks. `%` is refused in any
+position.
+
 ## Script distribution with an approved Python
 
 A second Windows route installs agent-bios as scripts and data without a custom
