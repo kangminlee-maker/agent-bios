@@ -17762,15 +17762,18 @@ def private_launch_delivery(fx):
             if text not in body:
                 without_text.append(path.stem)
         named = [name for name in want if f"tier:{name}" in parent[len(text):]]
-        handed = option(args, "--plugin-dir")
+        handed, denied = option(args, "--plugin-dir"), option(args, "--disallowedTools")
+        plain_names = " ".join(f"Agent({name})" for name in want)
         if (
             got != want or without_text or named != list(want) or "--agents" in args
-            or (handed != str(folder / "tier") if want else handed is not None)
+            or ((handed, denied) != (str(folder / "tier"), plain_names) if want
+                else (handed, denied) != (None, None))
         ):
             mark_fail(
                 f"private launch delivery, {preset}: the child tiers delivered are {got}, want "
                 f"{want} from the projection; without the instruction text: {without_text}; named "
-                f"to the session: {named}; plugin folder handed: {handed}"
+                f"to the session: {named}; plugin folder handed: {handed}; plain names denied: "
+                f"{denied!r}, want {plain_names!r}"
             )
 
 

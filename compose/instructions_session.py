@@ -86,7 +86,14 @@ def _startable(command, host, argv):
     """`argv` as composed for a new session, refused where Windows cannot start the session with
     it. The id stands in for the one the session gets, which has the same length."""
     stand_in = str(uuid.UUID(int=0))
-    host_command(command, ['resume', stand_in, *argv] if host == 'codex' else ['--session-id', stand_in, *argv])
+    if host != 'codex':
+        host_command(command, ['--session-id', stand_in, *argv])
+        return argv
+    try:
+        host_command(command, ['resume', stand_in, *argv])
+    except SessionError as exc:
+        raise SessionError(f'{exc}. A Codex launch holds its instruction text on this line, so a '
+                           f'smaller selection (--instructions-domains) shortens it') from exc
     return argv
 
 
@@ -609,7 +616,7 @@ def launch_files(state_root, files, materialize=True):
 def _tier_plugin(agents):
     """The child tiers the launcher projected as `--agents`, as the files of a session plugin:
     one `agents/<tier>.md` per definition, its prompt as the body, which Claude gives the child
-    as its system prompt. Returns the files and each child's agent type."""
+    as its system prompt. Returns the files and the tiers' names."""
     try:
         definitions = json.loads(agents)
     except ValueError as exc:
@@ -637,7 +644,7 @@ def _tier_plugin(agents):
         if definition.get('tools'):
             head.append('tools: ' + ', '.join(definition['tools']))
         files[f'{TIER_PLUGIN}/agents/{name}.md'] = '\n'.join(['---', *head, '---', '', definition['prompt'].strip('\n'), ''])
-    return files, [f'{TIER_PLUGIN}:{name}' for name in definitions]
+    return files, list(definitions)
 
 
 def launch_folder(state_root, argv):
@@ -720,16 +727,21 @@ def compose_argv(command, argv, host, snapshot, cwd=None, env=None, include_glob
         else:
             result.append(token)
             index += 1
-    files, parent = {}, [content, contract]
+    files, parent, tiers = {}, [content, contract], []
     if agents is not None:
-        files, children = _tier_plugin(agents)
-        parent.append("Spawn this launch's child tiers as the agent types " + ', '.join(children) + '.')
+        files, tiers = _tier_plugin(agents)
+        parent.append("Spawn this launch's child tiers as the agent types "
+                      + ', '.join(f'{TIER_PLUGIN}:{name}' for name in tiers) + '.')
     files[PARENT_PROMPT] = '\n\n'.join(x for x in parent if x)
     folder = launch_files(state_root, files, materialize=False)
     for path in _claude_plugin_paths(snapshot):
         result += ['--plugin-dir', path]
     if agents is not None:
-        result += ['--plugin-dir', str(folder / TIER_PLUGIN)]
+        # Claude lists a plugin's agent under the plugin's name alone, so a tier's plain name
+        # reaches an agent installed under that name, with that agent's model, tools and prompt.
+        # The plain names are denied for the session: a tier is spawned by its type or not at all.
+        result += ['--plugin-dir', str(folder / TIER_PLUGIN),
+                   '--disallowedTools', ' '.join(f'Agent({name})' for name in tiers)]
     result = _startable(command, host, [*result, *exclusion, '--append-system-prompt-file',
                                         str(folder / PARENT_PROMPT), *tail])
     if materialize:

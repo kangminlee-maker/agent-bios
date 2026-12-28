@@ -455,41 +455,26 @@ Alternatives:
   installation, which is the owner's call.
 - Show the version only, and leave the lookup to an explicit `agent-bios update --check`.
 
-## F-51 — a session the launcher activates does not start on native Windows
+## F-52 — a Codex launch command line passes what an npm shim takes on native Windows
 
-`wrappers/codex_protocol.py` `raise_on_termination` installs its handler for `signal.SIGTERM` and
-`signal.SIGHUP`, and Python on Windows has no `SIGHUP`. The launcher calls it, through
-`compose/instructions_session.py`, before every launch that has an instruction snapshot, a dry run included,
-and both Windows distributions enter the launcher with private instructions on (`compose/native_cli.py`). Read
-from the code, such a launch ends with `AttributeError` before the host starts; with the attribute removed on
-macOS both hosts' dry runs ended that way. Nothing was run on Windows. The Windows qualification
-(`packages/windows/smoke.py`, `script-smoke.py`) starts no configured launch, so it does not reach the line. The
-reviewer runner in `launch/agent-launch.py` looks the same two signals up by name and skips one that is
-missing. Found by the second review of the deep-review route
-(`design/review-process-learnings/2026-12-26T1241--9e13f0d--deep-review-one-procedure.md`), as are the entries
-below.
+The launcher hands a Codex host its instruction snapshot on the command line, in
+`-c developer_instructions=`. Written as Windows writes a command line, the argument list measured 28,617 to
+30,120 UTF-16 units for `balanced` and `deep-review` from a default private installation, and 25,404 to 28,463
+for the four shipped presets from another installation on Codex 0.180.0. `CreateProcessW` takes 32,766, so a
+Codex installed as a program starts with 2,600 to 7,400 units to spare. `cmd.exe`, which runs the `.cmd` shim
+npm installs, takes 8,191: such a launch is refused before it starts, with the form, the length and the limit
+(`compose/instructions_session.py` `start_refusal`). Measured on macOS from the argument list; no Codex launch
+was run on Windows. A Claude launch hands its text by file
+(`design/windows-install/2026-12-28T1418--92566056--a-claude-launch-hands-its-text-by-file.md`).
 
 Alternatives:
 
-- Install the handler for the signals the platform has, as the runner does. A terminal closed on Windows then
-  ends the launcher by the platform's default.
-- Add the Windows console events as well, so a closed terminal still ends a Codex server's process group there.
-- With either, add a configured `--dry-run` launch on each host to the Windows qualification, so the line is
-  reached before a release.
-
-## F-52 — the launch command line passes the native Windows limit
-
-The launcher hands a host its instruction snapshot on the command line: on Claude in each child definition
-(`--agents`) and again in the main prompt (`--append-system-prompt`), on Codex in `developer_instructions`. From
-a default private installation the dry-run argument list, written as Windows writes a command line, measured
-103,533 to 105,126 UTF-16 units on Claude and 28,617 to 30,120 on Codex for `balanced` and `deep-review`.
-`CreateProcessW` takes 32,767, and `cmd.exe`, which runs an npm `.cmd` shim, takes 8,191. Measured on macOS
-from the argument list; not run on Windows.
-
-Alternatives:
-
-- Give the host its instructions through a file where its CLI reads one, and keep the command line to paths.
-- Put the snapshot in the main prompt once and have each child definition point at it.
+- Write the instructions to a profile layer under the Codex home and start the session with `--profile`. The
+  file then sits in a directory the user owns, and `app-server` takes no profile, so the session start and the
+  resume read it by different routes.
+- Start and resume the session through `app-server`, which takes the text in the request, and hand the user a
+  terminal attached to that thread.
+- Keep the refusal, and name in `docs/windows.md` the program inside the npm package as the backend command.
 
 ## F-53 — commands a session is told to type are not in the syntax of a native Windows shell
 

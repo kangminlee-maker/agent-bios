@@ -822,6 +822,7 @@ class GlobalInstructionFilesTests(unittest.TestCase):
         folder = Path(actual[actual.index('--append-system-prompt-file') + 1]).parent
         self.assertEqual(['--model', 'test-model', '--permission-mode', 'plan',
                           '--plugin-dir', str(folder / 'tier'),
+                          '--disallowedTools', 'Agent(frontier) Agent(sweep)',
                           '--append-system-prompt-file', str(folder / 'system-prompt.md'),
                           '--', 'user prompt'], actual)
         self.assertEqual(self.snapshot['instruction_text'] + '\n\nlaunch contract\n\n'
@@ -959,6 +960,10 @@ class GlobalInstructionFilesTests(unittest.TestCase):
         self.assertEqual(['--session-id', '00000000-0000-0000-0000-000000000000', '--model'], started[0][:3])
         self.assertEqual(started[0], started[1])
         self.assertFalse((self.store.state_root / 'sessions/launches').exists())
+        # A Codex launch holds its text on the command line, and its refusal says what shortens it.
+        with mock.patch.object(session, 'start_refusal', return_value='cannot start'):
+            with self.assertRaisesRegex(session.SessionError, 'cannot start. A Codex launch .*--instructions-domains'):
+                session._startable('codex.cmd', 'codex', ['-c', 'developer_instructions="x"'])
 
     def test_exclusion_adds_one_exact_path_and_preserves_other_arguments_and_files(self):
         before = {path: path.read_bytes() for path in (self.global_file, self.project / 'CLAUDE.md')}
