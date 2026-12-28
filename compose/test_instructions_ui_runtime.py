@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -126,6 +127,17 @@ app = Demo()
                 seen = self.terminal(runner)
                 self.assertGreaterEqual(seen.rfind(on), 0, "the app never turned pixel mouse reporting on")
                 self.assertEqual(left_on, seen.rfind(off) < seen.rfind(on))
+
+    def test_every_terminal_ui_of_the_package_is_started_through_run_app(self):
+        # run_app is what hands the terminal back, and an app started by its own run() skips it.
+        compose = Path(__file__).resolve().parent
+        lines = [(path.name, line) for path in sorted(compose.glob("*.py")) if not path.name.startswith("test_")
+                 for line in path.read_text(encoding="utf-8").splitlines()]
+        own_runs = [name for name, line in lines if re.search(r"(?<!subprocess)\.run\(", line)]
+        self.assertEqual(["instructions_ui_runtime.py"], own_runs)
+        self.assertEqual({"instructions.py": 2, "instructions_setup_ui.py": 1, "instructions_ui.py": 1},
+                         {name: sum(1 for other, line in lines if other == name and re.search(r"\brun_app\(", line))
+                          for name in ("instructions.py", "instructions_setup_ui.py", "instructions_ui.py")})
 
     def test_inventory_hashes_purity_and_upstream_licenses_without_importing_ui(self):
         result = self.process("""before = set(sys.modules)

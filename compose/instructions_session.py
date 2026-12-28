@@ -6,9 +6,9 @@ discovery registration is copied.
 """
 from __future__ import annotations
 try:
-    from host_platform import codex_protocol_for, sync_directory, cli_argv
+    from host_platform import codex_protocol_for, sync_directory, cli_argv, redirected
 except ImportError:
-    from .host_platform import codex_protocol_for, sync_directory, cli_argv
+    from .host_platform import codex_protocol_for, sync_directory, cli_argv, redirected
 
 import hashlib
 import json
@@ -35,9 +35,10 @@ class SessionError(RuntimeError):
 
 
 # What Windows takes on one command line, in UTF-16 units: CreateProcess for a program, and
-# cmd.exe, which runs a .cmd or .bat host such as an npm shim. The shim's own line holds the
-# arguments again behind the program and script it forwards to, which the allowance covers.
-WINDOWS_PROGRAM_LINE, WINDOWS_CMD_LINE, CMD_SHIM_ALLOWANCE = 32766, 8191, 400
+# cmd.exe, which runs a .cmd or .bat host such as an npm shim. cmd.exe takes as much again for
+# the shim's last line, which holds the arguments behind the program and the script it forwards
+# to: the shim's directory twice, and CMD_SHIM_LINE for the rest of what npm writes there.
+WINDOWS_PROGRAM_LINE, WINDOWS_CMD_LINE, CMD_SHIM_LINE = 32766, 8191, 250
 
 
 def start_refusal(command, arguments, windows=None):
@@ -45,8 +46,9 @@ def start_refusal(command, arguments, windows=None):
     started by CreateProcess, and a .cmd or .bat host by cmd.exe, which takes a shorter line and
     reads it by its own rules while Python quotes arguments by the C runtime's: every quotation
     mark switches whether cmd.exe takes what follows as quoted, `& | < > ^` are its syntax outside
-    quotes, and a percent sign or a line break is its syntax anywhere. Elsewhere a host is started
-    with its arguments as a list, and nothing is refused."""
+    quotes, and a percent sign or a line break is its syntax anywhere. The shim's own path is held
+    to more, since the shim names its directory on a line without quotation marks. Elsewhere a
+    host is started with its arguments as a list, and nothing is refused."""
     if not (os.name == 'nt' if windows is None else windows):
         return None
     words = [command, *arguments]
@@ -56,17 +58,18 @@ def start_refusal(command, arguments, windows=None):
             return (f'Windows starts a program with a command line of at most {WINDOWS_PROGRAM_LINE} '
                     f'characters, and this one has {units}: {command}')
         return None
-    if units + CMD_SHIM_ALLOWANCE > WINDOWS_CMD_LINE:
+    shim = 2 * len(str(pathlib.PureWindowsPath(command).parent)) + CMD_SHIM_LINE
+    if units + shim > WINDOWS_CMD_LINE:
         return (f'{command} is started through cmd.exe, which takes a command line of '
-                f'{WINDOWS_CMD_LINE} characters, and this one has {units}; a host installed as a '
-                f'program takes {WINDOWS_PROGRAM_LINE}')
+                f'{WINDOWS_CMD_LINE} characters, {shim} of them for the shim\'s own line, and this '
+                f'one has {units}; a host installed as a program takes {WINDOWS_PROGRAM_LINE}')
     quoted = False
     for position, word in enumerate(words):
         for character in subprocess.list2cmdline([word]):
             if character == '"':
                 quoted = not quoted
             elif character == '%' or ord(character) < 32 or ord(character) == 127 or (
-                    character in '&|<>^' and not quoted):
+                    character in '&|<>^' and not (quoted and position)):
                 where = f'argument {position} ({word[:60]!r})' if position else 'its own path'
                 return (f'{command} is started through cmd.exe, which reads {character!r} in '
                         f'{where} as its own syntax; a host installed as a program takes its '
@@ -172,7 +175,7 @@ def _claude_global_instruction_patterns(env, cwd, check_paths=True):
 
 def _claude_exclusion_version(command, cwd, env):
     try:
-        result = subprocess.run([command, '--version'], cwd=cwd, env=env, input='',
+        result = subprocess.run(host_command(command, ['--version']), cwd=cwd, env=env, input='',
                                 capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise SessionError('could not verify Claude support for global instruction exclusion; keep inclusion enabled') from exc
@@ -262,12 +265,12 @@ class CodexServer:
 
     def __enter__(self):
         cache = pathlib.Path(self.state_root) / 'codex-protocol' if self.state_root is not None else None
+        native = host_command(self.command, [*self.config_args, 'app-server', '--stdio'])
         try:
             self.protocol.ensure_schema(self.command, self.env, cache)
         except self.protocol.ProtocolError as exc:
             raise SessionError(str(exc)) from exc
-        self.client = self.protocol.Client(host_command(self.command, [*self.config_args, 'app-server', '--stdio']),
-                                           cwd=self.cwd, env=self.env)
+        self.client = self.protocol.Client(native, cwd=self.cwd, env=self.env)
         try:
             self.call('initialize', {'clientInfo': {'name': 'agent-bios', 'version': '1'},
                                      'capabilities': {'experimentalApi': True}})
@@ -518,10 +521,13 @@ def _claude_accepts_plugin(command, root, cwd, env, what):
 
 def validate_launch_files(command, state_root, argv, cwd, env):
     """The launch folder a Claude argument list names is whole, and Claude accepts its child-tier
-    plugin where it has one."""
+    plugin where it has one. The folder is read again once Claude has answered, so it is the last
+    thing looked at before the session is started; from there to the host's own reading of the
+    files nothing holds them."""
     folder = launch_folder(state_root, argv)
     if folder is not None and (folder / TIER_PLUGIN).is_dir():
         _claude_accepts_plugin(command, folder / TIER_PLUGIN, cwd, env, 'child tier plugin')
+        _verified_launch_files(state_root, folder)
 
 
 def _verified_launch_snapshot(state_root, snapshot):
@@ -554,62 +560,77 @@ def _launch_ref(files):
 
 
 def _verified_launch_files(state_root, root):
-    """A launch folder of this state root whose files are the ones its name was computed from."""
+    """A launch folder of this state root that holds the files its name was computed from, and
+    nothing else."""
     root = pathlib.Path(root)
     owned = (pathlib.Path(state_root) / LAUNCHES).resolve()
-    if root.is_symlink() or root.resolve().parent != owned or not re.fullmatch('[0-9a-f]{64}', root.name):
-        raise SessionError(f'launch files are not owned by this private store: {root}')
+    if redirected(root) or root.resolve().parent != owned or not re.fullmatch('[0-9a-f]{64}', root.name):
+        raise SessionError(f'launch files are not owned by this private store: {root}; start a new session')
     if not root.is_dir():
         raise SessionError(f'the launch files of this session are missing: {root}; start a new session')
-    files = {}
-    for candidate in sorted(root.rglob('*')):
-        if candidate.is_symlink():
-            raise SessionError(f'launch files contain a symlink: {candidate}')
-        if candidate.is_file():
-            try:
-                files[candidate.relative_to(root).as_posix()] = candidate.read_bytes().decode('utf-8')
-            except UnicodeDecodeError as exc:
-                raise SessionError(f'launch files were changed: {candidate}; start a new session') from exc
-    if _launch_ref(files) != root.name:
+    files, folders = {}, set()
+    try:
+        for candidate in sorted(root.rglob('*')):
+            name = candidate.relative_to(root).as_posix()
+            if redirected(candidate) or not (candidate.is_dir() or candidate.is_file()):
+                raise SessionError(f'launch files were changed: {candidate}; start a new session')
+            if candidate.is_dir():
+                folders.add(name)
+            else:
+                files[name] = candidate.read_bytes().decode('utf-8')
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SessionError(f'launch files were changed: {root}; start a new session') from exc
+    held = {str(parent) for name in files for parent in pathlib.PurePosixPath(name).parents} - {'.'}
+    if folders != held or _launch_ref(files) != root.name:
         raise SessionError(f'launch files were changed: {root}; start a new session')
     return root
 
 
 def launch_files(state_root, files, materialize=True):
     """The folder that holds `files` (relative POSIX path to text). Its name says what it holds, so
-    it is written once, and a folder found changed is written again. With `materialize` off it is
+    it is written once. Where a launch finds something else under that name, a folder that was
+    changed or a file or link in its place, it moves that beside the name, says where, and writes
+    the folder: a launch removes nothing it finds there. With `materialize` off the folder is
     named and nothing is written."""
     root = pathlib.Path(state_root) / LAUNCHES / _launch_ref(files)
     if not materialize:
         return root
     session_paths(state_root)
-    if root.is_dir() and not root.is_symlink():
+    try:
+        return _verified_launch_files(state_root, root)
+    except SessionError:
+        pass
+    root.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    staging = root.with_name(f'.{root.name}.staging-{uuid.uuid4().hex}')
+    try:
+        staging.mkdir(mode=0o700)
+        for relative, text in files.items():
+            target = staging.joinpath(*pathlib.PurePosixPath(relative).parts)
+            for parent in reversed([x for x in target.parents if x != staging and staging in x.parents]):
+                parent.mkdir(mode=0o700, exist_ok=True)
+            with open(target, 'xb') as out:
+                os.chmod(target, 0o600)
+                out.write(text.encode('utf-8'))
+                out.flush()
+                os.fsync(out.fileno())
         try:
+            # Another launch of the same content may have written the folder since it was read.
             return _verified_launch_files(state_root, root)
         except SessionError:
-            shutil.rmtree(root)
-    if not root.is_dir():
-        root.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        staging = root.with_name(f'.{root.name}.staging-{uuid.uuid4().hex}')
+            pass
+        if os.path.lexists(root):
+            kept = root.with_name(f'{root.name}.found-{uuid.uuid4().hex[:12]}')
+            os.replace(root, kept)
+            print(f'agent-bios: {root} did not hold the files of this launch; what was there is kept at '
+                  f'{kept}', file=sys.stderr)
         try:
-            staging.mkdir(mode=0o700)
-            for relative, text in files.items():
-                target = staging.joinpath(*pathlib.PurePosixPath(relative).parts)
-                for parent in reversed([x for x in target.parents if x != staging and staging in x.parents]):
-                    parent.mkdir(mode=0o700, exist_ok=True)
-                with open(target, 'xb') as out:
-                    os.chmod(target, 0o600)
-                    out.write(text.encode('utf-8'))
-                    out.flush()
-                    os.fsync(out.fileno())
-            try:
-                os.replace(staging, root)  # the publication point: no reader sees a partial folder
-            except OSError:
-                if not root.is_dir():  # another launch of the same content may have published it
-                    raise
-            sync_directory(root.parent)
-        finally:
-            shutil.rmtree(staging, ignore_errors=True)
+            os.replace(staging, root)  # the publication point: no reader sees a partial folder
+        except OSError:
+            if not root.is_dir():  # another launch of the same content may have published it
+                raise
+        sync_directory(root.parent)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     return _verified_launch_files(state_root, root)
 
 
@@ -648,17 +669,24 @@ def _tier_plugin(agents):
 
 
 def launch_folder(state_root, argv):
-    """The launch folder a composed Claude argument list names its prompt file in, verified, or
-    None for a session composed before a launch had files. A prompt file anywhere else is refused:
-    a composed argument list holds the one this module wrote."""
+    """The launch folder a Claude argument list names its prompt file in, verified, or None where
+    it names none under this state root's launch files. That is a session composed before a
+    launch had files: it holds its text inline, a prompt file it names is one the user forwarded,
+    and its arguments are replayed as they were recorded."""
     options = argv[:argv.index('--')] if '--' in argv else argv
-    named = [options[index + 1] for index, token in enumerate(options[:-1])
+    named = [pathlib.Path(options[index + 1]) for index, token in enumerate(options[:-1])
              if token == '--append-system-prompt-file']
-    if not named:
+    launches = pathlib.Path(state_root) / LAUNCHES
+    # By the path as it is written and by where it leads: a folder that became a link is still
+    # this store's to refuse.
+    ours = [path for path in named
+            if pathlib.Path(os.path.abspath(launches)) in pathlib.Path(os.path.abspath(path)).parents
+            or launches.resolve() in path.resolve().parents]
+    if not ours:
         return None
     if len(named) > 1:
         raise SessionError('a session names one prompt file; start a new session')
-    return _verified_launch_files(state_root, pathlib.Path(named[0]).parent)
+    return _verified_launch_files(state_root, ours[0].parent)
 
 
 def compose_argv(command, argv, host, snapshot, cwd=None, env=None, include_global_instructions=True,
@@ -734,16 +762,20 @@ def compose_argv(command, argv, host, snapshot, cwd=None, env=None, include_glob
                       + ', '.join(f'{TIER_PLUGIN}:{name}' for name in tiers) + '.')
     files[PARENT_PROMPT] = '\n\n'.join(x for x in parent if x)
     folder = launch_files(state_root, files, materialize=False)
-    for path in _claude_plugin_paths(snapshot):
+    plugins = list(_claude_plugin_paths(snapshot))
+    for path in plugins:
         result += ['--plugin-dir', path]
     if agents is not None:
         # Claude lists a plugin's agent under the plugin's name alone, so a tier's plain name
         # reaches an agent installed under that name, with that agent's model, tools and prompt.
         # The plain names are denied for the session: a tier is spawned by its type or not at all.
-        result += ['--plugin-dir', str(folder / TIER_PLUGIN),
+        plugins.append(str(folder / TIER_PLUGIN))
+        result += ['--plugin-dir', plugins[-1],
                    '--disallowedTools', ' '.join(f'Agent({name})' for name in tiers)]
     result = _startable(command, host, [*result, *exclusion, '--append-system-prompt-file',
                                         str(folder / PARENT_PROMPT), *tail])
+    for path in plugins:  # the launch has Claude validate each before the session starts
+        host_command(command, ['plugin', 'validate', '--json', path])
     if materialize:
         launch_files(state_root, files)
     return result
@@ -753,7 +785,7 @@ def session_paths(state_root):
     root = pathlib.Path(state_root)
     for relative in ('', 'runtime', 'runtime/activations', 'sessions', 'sessions/pins',
                      'sessions/pins/codex', 'sessions/pins/claude', 'sessions/snapshots', LAUNCHES):
-        if (root / relative).is_symlink():
+        if redirected(root / relative):
             raise SessionError(f'refusing symlink state directory: {root / relative}')
     return root / 'runtime' / 'activations', root / 'sessions' / 'pins'
 

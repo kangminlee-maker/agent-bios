@@ -169,6 +169,33 @@ module.exec_backend(sys.executable, ['-S', '-c', 'from pathlib import Path; impo
         self.assertIn("backend received clean handoff", result.stdout)
         self.no_runtime_leak()
 
+    def test_a_command_line_windows_cannot_start_is_refused_on_every_dispatch(self):
+        # A private launch is held to the Windows rule where its command line is composed. The bare
+        # launch, the launch without a private installation and its preview are held to it here.
+        code = f"""import importlib.util, sys
+spec = importlib.util.spec_from_file_location('entry_launcher', {str(ROOT / 'launch/agent-launch.py')!r})
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
+module.host_start_refusal = lambda command, args: 'cmd.exe reads this' if 'a&b' in args else None
+config = ['--config', {str(self.config)!r}, '--no-tui']
+for arguments in (['claude', 'a&b'], ['--preset', 'balanced', '--yes', 'claude', 'a&b'],
+                  ['--preset', 'vanilla', '--yes', 'claude', 'a&b'],
+                  ['--preset', 'balanced', '--dry-run', 'claude', 'a&b']):
+    try:
+        module.main([*config, *arguments])
+        print('not refused:', arguments)
+    except module.LaunchError as refused:
+        print('refused:', refused)
+sys.stdout.flush()
+module.main([*config, 'claude', 'what & why'])
+"""
+        result = subprocess.run([sys.executable, "-S", "-c", code], env=self.env, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(4, result.stdout.count("refused: cmd.exe reads this"), result.stdout + result.stderr)
+        self.assertNotIn("not refused", result.stdout)
+
     def test_standalone_legacy_launcher_has_no_bundle_requirement(self):
         legacy = self.root / "legacy/launch"
         legacy.mkdir(parents=True)

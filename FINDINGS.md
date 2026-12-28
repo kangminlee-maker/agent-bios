@@ -859,3 +859,31 @@ Alternatives:
 - The refusal says which host's files are missing and that removing that host's table from the
   profile lets the save through.
 - It stays.
+
+## F-74 — a dry run of a resume starts the session
+
+`agent-launch --dry-run --resume-session <id> <host>` resumes the session: the resume is decided
+before the dry run is looked at (`launch/agent-launch.py` `main`, the `args.resume_session`
+branch), so the host is started with the pinned arguments. Read from the code on 99fce8af and on
+its base c2aeb8f9; a reviewer's run reported the same on both.
+
+Alternatives:
+
+- The two options together are refused, with what a resume starts.
+- A dry run of a resume prints the host command the pin records and starts nothing.
+- It stays.
+
+## F-75 — the files of a Claude launch stay under the state root
+
+A Claude launch of a private installation writes its prompt file and child tiers to
+`sessions/launches/<digest>/` (`compose/instructions_session.py` `launch_files`). The folder is
+named by what it holds, so launches with the same instructions and preset share one, and a pinned
+session needs its folder to be resumed. Nothing removes a folder no pin names, and a folder a
+launch found changed is kept beside it under `<digest>.found-<id>`. A folder measured 28 KB on disk
+for `solo` and 116 KB for a preset that delegates.
+
+Alternatives:
+
+- The store's cleanup removes the folders no pin and no pending activation names, as it does for
+  snapshots.
+- It stays, and the size is what a change of instructions or preset adds.

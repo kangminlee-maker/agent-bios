@@ -76,7 +76,11 @@ host's command permissions; opting in permits the selected carrier to run. Editi
 event binding does not rewrite the Python carrier's input/output contract.
 
 Native instructions agents currently use Claude plugins and retain authored frontmatter and
-plugin-qualified names, distinct from launcher's bare tier agents. A Codex agent
+plugin-qualified names. The launcher's child tiers are separate from them: in a private
+installation they are the agents of the launch's own plugin, `tier:frontier`,
+`tier:workhorse` and `tier:sweep`, and the plain names `frontier`, `workhorse` and
+`sweep` are denied as agent types for that session, so an agent of the user's under one
+of those names is not started in a tier's place. A Codex agent
 projection still needs to translate agent-specific model and tool restrictions; this
 does not limit shared hook delivery. Arbitrary prose promoted to `event` or `delegated`
 cannot become executable, and hidden discovery/config members are refused.

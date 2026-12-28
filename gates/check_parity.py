@@ -86,6 +86,8 @@ def launcher_check(fn):
 agent_dir = pathlib.Path("codex/agents")
 launch_profile_path = pathlib.Path("launch/agent-launch.toml")
 launcher = pathlib.Path("launch/agent-launch.py")
+# What PATH held before any fixture of this run put its stand-in hosts first.
+PATH_AT_START = os.environ.get("PATH", os.defpath)
 shell_init = pathlib.Path("launch/agent-launch.zsh")
 
 def legacy_preset_toml(name, setup, family=None, delegation=True, mode="builder"):
@@ -17640,7 +17642,8 @@ def private_launch_delivery(fx):
     this check installs: the host is started with what the preview composed, that command
     line is one cmd.exe takes for an npm shim, and the files it names hold the snapshot's
     instruction text for the session and for each child tier the preset projects, with the
-    model, effort and tools of that projection."""
+    model, effort and tools of that projection. Where Claude Code is installed, it is what
+    validates the child-tier plugin each launch wrote; the stand-in answers for it elsewhere."""
     if fx.launcher_module is None:
         return
     work = fx.tmp / "private-launch-delivery"
@@ -17651,12 +17654,18 @@ def private_launch_delivery(fx):
     host.write_text(
         "#!/usr/bin/env bash\n"
         'if [ "$1 $2" = "plugin validate" ]; then\n'
+        '  if [ -n "$GATE_REAL_CLAUDE" ]; then exec "$GATE_REAL_CLAUDE" "$@"; fi\n'
         """  echo '{"success":true,"manifest":{"errors":[],"warnings":[]}}'\n"""
         'elif [ "$1" = "--session-id" ]; then\n'
+        '  [[ "$2" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || '
+        '{ echo "stand-in host: --session-id takes a UUID, got $2" >&2; exit 64; }\n'
         f"  printf '%s\\0' \"$@\" > {json.dumps(str(started))}\n"
         "fi\n"
     )
     host.chmod(0o755)
+    # The fixtures put a claude that does nothing first on PATH; the one installed outside
+    # them validates a plugin without starting a model.
+    real_claude = shutil.which("claude", path=PATH_AT_START)
     profile_text, rewired = re.subn(
         r"(?ms)(^\[backends\.claude\]\n.*?^command = )[^\n]*",
         lambda found: found.group(1) + json.dumps(str(host)), fx.profile_text, count=1,
@@ -17669,7 +17678,7 @@ def private_launch_delivery(fx):
     plain = {key: value for key, value in fx.env.items()
              if key not in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")}
     private = {**plain, "AGENT_BIOS_PRIVATE_INSTRUCTIONS": "1", "AGENT_BIOS_STATE_DIR": str(state),
-               "AGENT_BIOS_INSTRUCTIONS_DIR": str(user)}
+               "AGENT_BIOS_INSTRUCTIONS_DIR": str(user), "GATE_REAL_CLAUDE": real_claude or ""}
     installed = invoke(
         [sys.executable, "-c",
          "import sys; sys.path.insert(0, 'compose')\n"
@@ -17680,6 +17689,9 @@ def private_launch_delivery(fx):
     if installed.returncode != 0:
         mark_fail(f"private launch delivery: the store did not install: {installed.stderr[-300:]!r}")
         return
+    if not real_claude:
+        print("NOTE: private_launch_delivery found no claude on PATH, so the child-tier plugin each "
+              "launch wrote was accepted by the stand-in host and not validated by Claude Code")
 
     def composed_by(run):
         rows = [row for row in run.stdout.splitlines() if row.startswith("[")]
@@ -17759,7 +17771,9 @@ def private_launch_delivery(fx):
                 json.loads(fields["effort"]) if "effort" in fields else None,
                 fields["tools"].split(", ") if "tools" in fields else None,
             )
-            if text not in body:
+            # The whole prompt of the projection and then the instruction text, nothing left out.
+            role = inline.get(path.stem, {}).get("prompt", "")
+            if not role or body.strip("\n") != (role + "\n\n" + text).strip("\n"):
                 without_text.append(path.stem)
         named = [name for name in want if f"tier:{name}" in parent[len(text):]]
         handed, denied = option(args, "--plugin-dir"), option(args, "--disallowedTools")
@@ -17771,10 +17785,23 @@ def private_launch_delivery(fx):
         ):
             mark_fail(
                 f"private launch delivery, {preset}: the child tiers delivered are {got}, want "
-                f"{want} from the projection; without the instruction text: {without_text}; named "
-                f"to the session: {named}; plugin folder handed: {handed}; plain names denied: "
-                f"{denied!r}, want {plain_names!r}"
+                f"{want} from the projection; whose file is not the projection's prompt and then "
+                f"the instruction text: {without_text}; named to the session: {named}; plugin "
+                f"folder handed: {handed}; plain names denied: {denied!r}, want {plain_names!r}"
             )
+    # Child definitions the user forwards are theirs and reach Claude as they were given; only
+    # the ones the launch projects become files.
+    mine = json.dumps({"mine": {"description": "d", "prompt": "p"}})
+    started.unlink(missing_ok=True)
+    ran = invoke([sys.executable, str(launcher.resolve()), "--config", str(profile), "--no-tui", "--preset",
+                  "solo", "--yes", "claude", "--agents", mine], env=private, cwd=str(project))
+    args = started.read_text().split("\0")[:-1] if started.is_file() else []
+    if option(args, "--agents") != mine or "--plugin-dir" in args or "--disallowedTools" in args:
+        mark_fail(
+            f"private launch delivery: child definitions forwarded to a solo launch reach the host "
+            f"as {option(args, '--agents')!r} among {len(args)} arguments, want {mine!r} and no "
+            f"child-tier plugin: exit {ran.returncode} {ran.stderr[-300:]!r}"
+        )
 
 
 @launcher_check

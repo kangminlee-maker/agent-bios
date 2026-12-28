@@ -6010,7 +6010,20 @@ def expand_config_path(value: str) -> pathlib.Path:
 _UI_RUNTIME_RELEASE: Callable[[], None] | None = None
 
 
+def host_start_refusal(command: str, args: list[str]) -> str | None:
+    """Why Windows cannot start this host with these arguments as they are, or None. The rule is
+    the session module's, where a private launch is held to it as its command line is composed;
+    every other start of a host, and its preview, is held to it through this function."""
+    if os.name != "nt":
+        return None
+    import instructions_session
+    return instructions_session.start_refusal(command, args)
+
+
 def exec_backend(command: str, args: list[str], env: dict[str, str] | None = None) -> NoReturn:
+    refusal = host_start_refusal(command, args)
+    if refusal:
+        raise LaunchError(refusal)
     if _UI_RUNTIME_RELEASE is not None:
         _UI_RUNTIME_RELEASE()
     if os.name == "nt":
@@ -13468,7 +13481,7 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         )
     projected = [*projected_args, *args.forward]
     if learning is not None and args.dry_run:
-        projected += [understand_initial_prompt("<pinned-understand-session-prompt>")]
+        projected += [understand_initial_prompt("pinned-understand-session-prompt")]
     if snapshot is not None and args.dry_run:
         import instructions_session
         instructions_session.raise_on_termination()
@@ -13506,6 +13519,9 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         line = f'  Once the session is up, type "{trigger}" to begin the session-distill workflow.  '
         print(f"\n\x1b[1;30;43m{line}\x1b[0m", file=summary_stream)
     if args.dry_run:
+        refusal = host_start_refusal(command, projected) if snapshot is None else None
+        if refusal:
+            raise LaunchError(refusal)
         print(json.dumps([command, *projected], ensure_ascii=False))
         return 0
     if tty and not args.yes and not plan.get("_launch_confirmed", False):

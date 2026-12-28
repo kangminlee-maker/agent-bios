@@ -26,11 +26,19 @@ power-loss durability on Windows.
 
 `agent-launch` starts the host by the file `PATH` resolves its command to, and that
 file's form sets what the command line may hold. A program takes 32,766 characters. A
-`.cmd` shim, the form npm installs, runs under `cmd.exe`, which takes 8,191 and reads
-`& | < > ^` outside quotation marks, and `%` anywhere, as its own syntax. A launch
-checks its command line against the form it found. One the host cannot take is refused
-before anything starts or is written, with the form, the length and the limit, or the
-argument `cmd.exe` would read as syntax; `--dry-run` refuses the same way.
+`.cmd` shim, the form npm installs, runs under `cmd.exe`, which takes 8,191, for the
+command line and again for the shim's own last line, and reads `& | < > ^` outside
+quotation marks, and `%` anywhere, as its own syntax. Every start of a host is checked
+against the form found: a configured launch, the Vanilla preset, a launch with no
+preset, a resumed session, and each question a launch asks its host first. A command
+line the host cannot take is refused before the host is started with it, with the form,
+the length and the limit, or the argument `cmd.exe` would read as syntax; `--dry-run`
+refuses the same way. A refused launch may have stored its instruction snapshot by
+then, and a refused Codex launch has asked Codex for its version and protocol schema.
+The path of the shim itself may hold none of those characters in any position, since a
+shim names its folder on a line without quotation marks; such a host is refused before
+anything is asked of it. `cmd.exe` with delayed expansion turned on also reads `!`,
+which this check does not look for; it is off unless a machine's settings turn it on.
 
 A Claude launch of a private installation hands its instructions by file, so its
 command line is a few hundred characters on both forms. A Codex launch holds its

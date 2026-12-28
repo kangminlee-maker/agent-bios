@@ -30,10 +30,14 @@ forms a host CLI is installed in: a program, and an npm `.cmd` shim
   presets on a program failed in `CreateProcess` with WinError 206 at 105,432 to
   110,892. No preset started on the shim, whose line is held to 8,191.
 - Run 52232934107, with the text handed by file: the four presets started on both
-  forms with the arguments the dry run composed, at 431 to 617 characters. Forwarded
+  forms with the arguments the dry run composed, at 431 to 617 characters in the
+  installer's qualification and 483 to 695 in the script distribution's. Forwarded
   to the shim, `what & why > x | y ^ z` and `say "quoted" & done` reached the host as
   typed, and `a&b`, `see "the & part" here` and `100% sure` were refused before it
   started.
+- Run 52234774781, with the plain tier names denied: the same launches, at 431
+  characters for `solo` and 675 to 683 for the presets that delegate in the
+  installer's qualification.
 
 On Claude the length sat in two arguments: `--agents`, which held the instruction
 snapshot once per child tier, and `--append-system-prompt`, which held it once more.
@@ -92,21 +96,31 @@ of both kinds to the shim to hold it.
   `--append-system-prompt-file` and `--plugin-dir`. The launcher's projection
   (`project_args`) is as it was; a launch without private instructions still hands
   the inline definitions.
-- A dry run names the folder and writes nothing. A launch writes it once, and writes
-  it again where it finds it changed. A resumed session is started only while the
-  folder holds what its name says; a session pinned before this replays the arguments
-  it recorded.
+- A dry run names the folder and writes nothing. A launch writes it once. Where a
+  launch finds something else under that name, a folder that was changed or a file or
+  link in its place, it moves that beside the name, says where on stderr, and writes
+  the folder; it removes nothing it finds there. A resumed session is started only
+  while the folder holds the files its name says and nothing else, and the folder is
+  read once more after Claude has validated the plugin, as the last thing before the
+  host starts. A session pinned before this holds its text inline; a prompt file it
+  names is one the user forwarded, and its arguments are replayed as recorded.
 - The session's prompt ends with the child agent types, `tier:frontier`,
   `tier:workhorse` and `tier:sweep`, and `--disallowedTools` denies the three plain
   names for the session.
-- Child definitions the user forwards stay on the command line. A forwarded
-  `--append-system-prompt-file` is refused, since Claude applies one.
+- Child definitions the user forwards to a launch that projects none (`solo`) stay on
+  the command line; a preset that delegates refuses a forwarded `--agents`, as before.
+  A forwarded `--append-system-prompt-file` is refused, since Claude applies one. A
+  `--disallowedTools` of the user's stays beside the launch's.
 - Before a host starts, `start_refusal` holds the command line to what Windows takes
-  for the host's form: 32,766 characters for a program, 8,191 less an allowance for a
-  `.cmd` or `.bat`. For those it also refuses an argument cmd.exe would read as its
-  own syntax: `& | < > ^` outside quotation marks, and a percent sign or a control
-  character anywhere. The refusal names the form, the length and the limit, for a dry
-  run as for a launch.
+  for the host's form: 32,766 characters for a program, and for a `.cmd` or `.bat`
+  8,191 less what the shim's own last line adds, twice the shim's folder and 250. For
+  those it also refuses an argument cmd.exe would read as its own syntax: `& | < > ^`
+  outside quotation marks, and a percent sign or a control character anywhere; in the
+  shim's own path those characters are refused in any position. The refusal names the
+  form, the length and the limit. It holds for every start of a host: the session, a
+  resume, the plugin validation and the version question, in a dry run as in a launch,
+  and for the launches that compose nothing (`exec_backend`: no preset, Vanilla, no
+  private installation).
 
 ## What a user sees
 
@@ -117,6 +131,13 @@ of both kinds to the shim to hold it.
   under the same names.
 - A Codex installed by npm on Windows is a `.cmd` shim, and its launch is refused with
   the length and the limit until the backend command names the program.
+- What names an agent by its plain name now means the user's agent, where it meant the
+  launch's tier: `--settings '{"agent":"sweep"}'` selects a user-level `sweep` as the
+  session's main agent, and a forwarded `--disallowedTools "Agent(sweep)"` no longer
+  bars the tier, which `Agent(tier:sweep)` does. With the tier barred that way the
+  session's prompt still names it.
+- `AGENT_LAUNCH_DEBUG=1` prints the launcher's projection, with the inline child
+  definitions, and not the arguments the host is started with.
 
 ## Not established
 
@@ -125,4 +146,10 @@ of both kinds to the shim to hold it.
   the command line. The Windows rule covers them; neither was started through a shim.
 - Claude Code versions other than 2.1.358.
 - The stand-in shim is one line, `"%~dp0stub-host.exe" %*`. npm's shim holds more
-  lines around the same forward.
+  lines around the same forward; the 250 characters allowed for its last line are
+  read from npm's template and were not measured on a shim npm wrote.
+- From the last reading of the launch folder to Claude's own reading of its files
+  nothing holds them: a writer in that interval reaches the session.
+- `cmd.exe` with delayed expansion turned on reads `!`; the rule does not look for it.
+- Launch folders stay under the state root; nothing removes one.
+- A plugin of the user's that is also named `tier`, beside the launch's.

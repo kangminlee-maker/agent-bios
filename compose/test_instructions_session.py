@@ -11,6 +11,7 @@ from contextlib import closing
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -840,12 +841,35 @@ class GlobalInstructionFilesTests(unittest.TestCase):
                          {path.relative_to(folder).as_posix() for path in folder.rglob('*') if path.is_file()})
         self.assertEqual(folder, session.launch_folder(self.store.state_root, actual))
         self.assertIsNone(session.launch_folder(self.store.state_root, self.argv))
+        self.assertLess(max(map(len, actual)), 400)
+        # A folder that is a link is refused, wherever it leads.
         elsewhere = self.root / 'elsewhere' / folder.name
         shutil.copytree(folder, elsewhere)
+        shutil.rmtree(folder)
+        folder.symlink_to(elsewhere, target_is_directory=True)
         with self.assertRaisesRegex(session.SessionError, 'not owned by this private store'):
-            session.launch_folder(self.store.state_root,
-                                  ['--append-system-prompt-file', str(elsewhere / 'system-prompt.md')])
-        self.assertLess(max(map(len, actual)), 400)
+            session.launch_folder(self.store.state_root, actual)
+
+    def test_a_session_whose_pin_names_a_prompt_file_of_the_users_is_resumed_as_recorded(self):
+        # Up to 0.21.5 a launch passed a forwarded --append-system-prompt-file through and held its
+        # own text inline. Such a pin names a file outside the launch files: it is the user's, and
+        # the session is started with the arguments it recorded.
+        mine = self.project / 'more.md'
+        mine.write_text('MORE\n')
+        for number, spelled in enumerate((['--append-system-prompt-file', './more.md'],
+                                          ['--append-system-prompt-file', str(mine)],
+                                          ['--append-system-prompt-file=./more.md'])):
+            with self.subTest(spelled=spelled):
+                argv = ['--model', 'test-model', *spelled, '--append-system-prompt', 'inline text', '--', 'user prompt']
+                self.assertIsNone(session.launch_folder(self.store.state_root, argv))
+                record = session.prepare(self.store.state_root, 'claude', self.snapshot, argv, self.project, self.env)
+                session.observe_and_pin(self.store.state_root, record, f'earlier-pin-{number}', {'method': 'test-control'})
+                with mock.patch.object(session.subprocess, 'run') as validated, \
+                        mock.patch.object(session.subprocess, 'call', return_value=0) as native:
+                    session.launch('claude', [], self.store.state_root, 'claude', {}, env=self.env,
+                                   resume_id=f'earlier-pin-{number}')
+                self.assertEqual(['claude', '--resume', f'earlier-pin-{number}', *argv], native.call_args.args[0])
+                validated.assert_not_called()
 
     def test_child_definitions_and_a_prompt_file_the_user_forwarded_are_not_taken_for_the_launch(self):
         mine = json.dumps({'mine': {'description': 'd', 'prompt': 'p', 'permissionMode': 'plan'}})
@@ -854,6 +878,15 @@ class GlobalInstructionFilesTests(unittest.TestCase):
                                       state_root=self.store.state_root, own=6)
         self.assertEqual(['--model', 'test-model', '--permission-mode', 'plan', '--agents', mine,
                           '--append-system-prompt-file', actual[7], '--', 'user prompt'], actual)
+        agents = json.dumps({'sweep': {'description': 'SWEEP', 'model': 'model-s', 'prompt': 'role'}})
+        argv = [*self.argv[:4], '--agents', agents, '--disallowedTools', 'Bash', '--plugin-dir', '/mine', *self.argv[4:]]
+        actual = session.compose_argv('not-invoked', argv, 'claude', self.snapshot, self.project, self.env,
+                                      state_root=self.store.state_root, own=6)
+        folder = Path(actual[-3]).parent
+        self.assertEqual(['--model', 'test-model', '--permission-mode', 'plan', '--disallowedTools', 'Bash',
+                          '--plugin-dir', '/mine', '--plugin-dir', str(folder / 'tier'),
+                          '--disallowedTools', 'Agent(sweep)',
+                          '--append-system-prompt-file', str(folder / 'system-prompt.md'), '--', 'user prompt'], actual)
         for forwarded in (['--append-system-prompt-file', '/not-read/mine.md'],
                           ['--append-system-prompt-file=/not-read/mine.md']):
             with self.subTest(forwarded=forwarded):
@@ -905,17 +938,144 @@ class GlobalInstructionFilesTests(unittest.TestCase):
                 session.launch('claude', [], self.store.state_root, 'claude', {}, env=self.env, resume_id='file-session')
         native.assert_not_called()
 
-    def test_a_launch_writes_a_changed_launch_folder_again(self):
+    def test_a_new_session_is_pinned_with_its_launch_files_and_resumed_with_them(self):
+        # The whole path on a host that leaves what Claude leaves: a session started by id writes
+        # its transcript, the launch pins it, and a resume starts the host with the arguments the
+        # pin recorded, the files of the first start among them.
+        calls = self.root / 'calls'
+        calls.mkdir()
+        fake = self.root / 'fake-claude'
+        fake.write_text('#!/bin/sh\n'
+                        'if [ "$1 $2" = "plugin validate" ]; then\n'
+                        """  echo '{"success":true,"manifest":{"errors":[],"warnings":[]}}'; exit 0\nfi\n"""
+                        'printf \'%s\\0\' "$@" > "$CALLS/$1"\n'
+                        'if [ "$1" = "--session-id" ]; then\n'
+                        '  mkdir -p "$CLAUDE_CONFIG_DIR/projects/project"\n'
+                        '  printf \'{"sessionId":"%s","cwd":"%s"}\\n\' "$2" "$TRACE_CWD" '
+                        '> "$CLAUDE_CONFIG_DIR/projects/project/$2.jsonl"\nfi\n')
+        fake.chmod(0o755)
+        env = {**self.env, 'CLAUDE_CONFIG_DIR': str(self.root / 'native'), 'PATH': os.environ.get('PATH', ''),
+               'TRACE_CWD': str(self.project), 'CALLS': str(calls)}
+        agents = json.dumps({'sweep': {'description': 'SWEEP', 'model': 'model-s', 'prompt': 'role'}})
+        mine = json.dumps({'mine': {'description': 'd', 'prompt': 'p'}})
+        argv = [*self.argv[:4], '--agents', agents, *self.argv[4:6], '--agents', mine, *self.argv[6:]]
+        with contextlib.redirect_stderr(io.StringIO()):
+            status = session.launch(str(fake), argv, self.store.state_root, 'claude', self.snapshot,
+                                    self.project, env, own=8)
+        self.assertEqual(0, status)
+        started = (calls / '--session-id').read_text().split('\0')[:-1]
+        folder = session.launch_folder(self.store.state_root, started[2:])
+        self.assertEqual(['--model', 'test-model', '--permission-mode', 'plan', '--agents', mine,
+                          '--plugin-dir', str(folder / 'tier'), '--disallowedTools', 'Agent(sweep)',
+                          '--append-system-prompt-file', str(folder / 'system-prompt.md'), '--', 'user prompt'],
+                         started[2:])
+        self.assertEqual([started[1] + '.json'],
+                         [pin.name for pin in (self.store.state_root / 'sessions/pins/claude').iterdir()])
+        with contextlib.redirect_stderr(io.StringIO()):
+            status = session.launch(str(fake), [], self.store.state_root, 'claude', {}, env=env,
+                                    resume_id=started[1])
+        self.assertEqual(0, status)
+        self.assertEqual(['--resume', started[1], *started[2:]],
+                         (calls / '--resume').read_text().split('\0')[:-1])
+        (calls / '--resume').unlink()
+        (folder / 'tier/agents/sweep.md').write_text('another prompt\n')
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(session.SessionError, 'launch files were changed'):
+                session.launch(str(fake), [], self.store.state_root, 'claude', {}, env=env, resume_id=started[1])
+        self.assertFalse((calls / '--resume').exists())
+
+    def test_launch_files_changed_while_claude_validated_the_plugin_do_not_start_the_session(self):
+        _, argv = self.delegating_argv()
+        folder = session.launch_folder(self.store.state_root, argv)
+        record = session.prepare(self.store.state_root, 'claude', self.snapshot, argv, self.project, self.env)
+        session.observe_and_pin(self.store.state_root, record, 'late-change', {'method': 'test-control'})
+
+        def validator(*unused, **also_unused):
+            (folder / 'system-prompt.md').write_text('written while the plugin was validated\n')
+            return subprocess.CompletedProcess([], 0, '{"success":true,"manifest":{"errors":[],"warnings":[]}}', '')
+
+        with mock.patch.object(session.subprocess, 'run', side_effect=validator), \
+                mock.patch.object(session.subprocess, 'call') as native:
+            with self.assertRaisesRegex(session.SessionError, 'launch files were changed'):
+                session.launch('claude', [], self.store.state_root, 'claude', {}, env=self.env, resume_id='late-change')
+        native.assert_not_called()
+
+    def test_a_session_without_child_tiers_is_resumed_with_its_prompt_file_as_written(self):
+        argv = session.compose_argv('not-invoked', self.argv, 'claude', self.snapshot, self.project, self.env,
+                                    state_root=self.store.state_root)
+        folder = session.launch_folder(self.store.state_root, argv)
+        record = session.prepare(self.store.state_root, 'claude', self.snapshot, argv, self.project, self.env)
+        session.observe_and_pin(self.store.state_root, record, 'solo-session', {'method': 'test-control'})
+        with mock.patch.object(session.subprocess, 'run') as validated, \
+                mock.patch.object(session.subprocess, 'call', return_value=0) as native:
+            session.launch('claude', [], self.store.state_root, 'claude', {}, env=self.env, resume_id='solo-session')
+        self.assertEqual(['claude', '--resume', 'solo-session', *argv], native.call_args.args[0])
+        validated.assert_not_called()
+        for change in ('edited', 'renamed', 'an empty plugin folder beside it'):
+            with self.subTest(change=change):
+                if change == 'edited':
+                    (folder / 'system-prompt.md').write_text('another prompt\n')
+                elif change == 'renamed':
+                    session.launch_files(self.store.state_root, {'system-prompt.md': self.snapshot['instruction_text']
+                                                                 + '\n\nlaunch contract'})
+                    (folder / 'system-prompt.md').rename(folder / 'prompt.md')
+                else:
+                    session.launch_files(self.store.state_root, {'system-prompt.md': self.snapshot['instruction_text']
+                                                                 + '\n\nlaunch contract'})
+                    (folder / 'tier').mkdir()
+                with contextlib.redirect_stderr(io.StringIO()), \
+                        mock.patch.object(session.subprocess, 'run') as validated, \
+                        mock.patch.object(session.subprocess, 'call') as native:
+                    with self.assertRaisesRegex(session.SessionError, 'launch files (were changed|of this session are missing)'):
+                        session.launch('claude', [], self.store.state_root, 'claude', {}, env=self.env,
+                                       resume_id='solo-session')
+                native.assert_not_called()
+                validated.assert_not_called()
+
+    def test_a_launch_writes_a_changed_launch_folder_again_and_keeps_what_stood_there(self):
         # The folder's name is the digest of what it holds, so a launch that composes the same files
         # knows what belongs there; a resumed session has the name alone and is refused instead.
+        # What the launch finds in the folder's place is moved beside it, never removed.
         agents, actual = self.delegating_argv()
         folder = session.launch_folder(self.store.state_root, actual)
         (folder / 'tier/agents/sweep.md').write_text('another prompt\n')
         (folder / 'left-behind.md').write_text('not of this launch\n')
-        self.assertEqual(actual, self.delegating_argv()[1])
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(actual, self.delegating_argv()[1])
         self.assertEqual(folder, session._verified_launch_files(self.store.state_root, folder))
         self.assertEqual('Act as the bounded SWEEP role.',
                          (folder / 'tier/agents/sweep.md').read_text().split('---\n\n')[1].strip())
+        kept = [path for path in folder.parent.iterdir() if path != folder]
+        self.assertEqual(1, len(kept))
+        self.assertEqual('not of this launch\n', (kept[0] / 'left-behind.md').read_text())
+        self.assertEqual('another prompt\n', (kept[0] / 'tier/agents/sweep.md').read_text())
+        self.assertIn(str(kept[0]), said.getvalue())
+        outside = self.root / 'outside'
+        outside.mkdir()
+        (outside / 'notes.md').write_text('mine\n')
+        for standing in ('a file', 'a link to nowhere', 'a link to a folder', 'a file nobody can read'):
+            with self.subTest(standing=standing):
+                before = set(folder.parent.iterdir())
+                if standing == 'a file nobody can read':
+                    os.chmod(folder / 'system-prompt.md', 0)
+                    if os.access(folder / 'system-prompt.md', os.R_OK):
+                        self.skipTest('this user reads every file')
+                    with self.assertRaisesRegex(session.SessionError, 'launch files were changed'):
+                        session._verified_launch_files(self.store.state_root, folder)
+                else:
+                    shutil.rmtree(folder)
+                    if standing == 'a file':
+                        folder.write_text('a file where the folder goes\n')
+                    else:
+                        folder.symlink_to(outside if standing == 'a link to a folder' else self.root / 'nowhere',
+                                          target_is_directory=True)
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(actual, self.delegating_argv()[1])
+                self.assertFalse(folder.is_symlink())
+                self.assertEqual(folder, session._verified_launch_files(self.store.state_root, folder))
+                self.assertEqual(1, len(set(folder.parent.iterdir()) - before - {folder}))
+        self.assertEqual('mine\n', (outside / 'notes.md').read_text())
+        self.assertEqual(['notes.md'], [path.name for path in outside.iterdir()])
 
     def test_a_child_definition_with_a_field_no_file_carries_is_refused(self):
         argv = self.argv[:4] + ['--agents', json.dumps({'sweep': {
@@ -949,6 +1109,18 @@ class GlobalInstructionFilesTests(unittest.TestCase):
         self.assertRegex(session.start_refusal(shim, ['an "open quote', 'what & why'], windows=True),
                          "reads '&' in argument 2 ")
         self.assertRegex(session.start_refusal('C:\\R&D\\claude.cmd', [], windows=True), 'in its own path')
+        # The shim names its own directory on a line without quotation marks.
+        self.assertRegex(session.start_refusal('C:\\R & D\\claude.cmd', [], windows=True), 'in its own path')
+        # Windows counts UTF-16 units: a character outside the Basic Multilingual Plane is two.
+        self.assertIsNone(session.start_refusal(shim, ['\U0001F600' * 3000], windows=True))
+        self.assertRegex(session.start_refusal(shim, ['\U0001F600' * 4200], windows=True), 'and this one has 84\\d\\d')
+        self.assertRegex(session.start_refusal(program, ['\U0001F600' * 17000], windows=True), 'at most 32766')
+        # The shim's last line holds its directory twice before the arguments, and cmd.exe takes
+        # 8,191 for that line as well.
+        deep = 'C:\\' + 'd' * 200 + '\\claude.cmd'
+        self.assertIsNone(session.start_refusal(shim, ['x' * 7400], windows=True))
+        self.assertRegex(session.start_refusal(deep, ['x' * 7400], windows=True),
+                         'takes a command line of 8191 characters, 6\\d\\d of them for the shim')
         self.assertEqual([shim, *fits], session.host_command(shim, fits))
         # A preview and a launch are refused alike, and nothing is written for either.
         started = []
@@ -960,6 +1132,33 @@ class GlobalInstructionFilesTests(unittest.TestCase):
         self.assertEqual(['--session-id', '00000000-0000-0000-0000-000000000000', '--model'], started[0][:3])
         self.assertEqual(started[0], started[1])
         self.assertFalse((self.store.state_root / 'sessions/launches').exists())
+        # A preview is held to every host command the launch runs, the plugin validation among them.
+        started.clear()
+        with mock.patch.object(session, 'start_refusal',
+                               side_effect=lambda command, arguments: started.append(arguments)):
+            _, previewed = self.delegating_argv(materialize=False)
+        tier = previewed[previewed.index('--plugin-dir') + 1]
+        self.assertEqual([['--session-id', '00000000-0000-0000-0000-000000000000', *previewed],
+                          ['plugin', 'validate', '--json', tier]], started)
+        # A Codex composition is held to the same rule, on the line that holds its instruction text.
+        server = mock.MagicMock()
+        server.return_value.__enter__.return_value.protocol = types.SimpleNamespace(
+            ProtocolError=RuntimeError, developer_instructions=lambda config: 'n' * 9000)
+        real = session.start_refusal
+        for command, refused in (('C:\\tools\\codex.exe', False), ('C:\\tools\\codex.cmd', True)):
+            with self.subTest(command=command), mock.patch.object(session, 'CodexServer', server), \
+                    mock.patch.object(session, '_codex_hook_config', return_value={}), \
+                    mock.patch.object(session, '_with_codex_hooks', side_effect=lambda result, hooks, config: result), \
+                    mock.patch.object(session, 'start_refusal',
+                                      side_effect=lambda command, arguments: real(command, arguments, windows=True)):
+                argv = ['--model', 'm', '-c', 'developer_instructions="contract"']
+                if refused:
+                    with self.assertRaisesRegex(session.SessionError, 'takes a command line of 8191 .*--instructions-domains'):
+                        session.compose_argv(command, argv, 'codex', self.store.snapshot('codex'), self.project, self.env)
+                else:
+                    composed = session.compose_argv(command, argv, 'codex', self.store.snapshot('codex'),
+                                                    self.project, self.env)
+                    self.assertGreater(len(composed[-1]), 9000)
         # A Codex launch holds its text on the command line, and its refusal says what shortens it.
         with mock.patch.object(session, 'start_refusal', return_value='cannot start'):
             with self.assertRaisesRegex(session.SessionError, 'cannot start. A Codex launch .*--instructions-domains'):
