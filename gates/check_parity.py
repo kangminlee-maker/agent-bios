@@ -13004,6 +13004,33 @@ def tui_picker(fx):
         mark_fail(f"agent-launch final confirmation q executed the backend: {fired} "
                   f"(picker exit {picker_status})")
 
+    # A terminal that reports in-band window resize, as Ghostty and kitty do. That report makes
+    # Textual turn SGR-Pixels mouse reporting on, and Textual resets every mouse mode but that one
+    # when it stops. The host a launch starts reads the mouse on the same terminal, so the picker
+    # hands it on with the mode off, before anything that follows the picker is written.
+    pixels_on, pixels_off, asked = b"\x1b[?1016h", b"\x1b[?1016l", b"Launch? [Y/n/q]:"
+    transcript, picker_status = run_picker_scenario(
+        "pixel mouse reporting handed back off",
+        (
+            (b"\x1b[?2048$p", b"\x1b[?2048;2$y"),
+            (ROOT, b"\r"),
+            (description_marker("preset.balanced.description"), b"\r"),
+            (asked, b"q\r"),
+        ),
+        dry_run=False,
+        env_overrides={"LC_TERMINAL": "", "TERM_PROGRAM": "", "TEXTUAL_SMOOTH_SCROLL": "1"},
+    )
+    turned_on, turned_off = transcript.rfind(pixels_on), transcript.rfind(pixels_off)
+    fired = conditions_that_held(
+        picker_exit_not_130=picker_status != 130,
+        pixel_reporting_never_turned_on=turned_on < 0,
+        pixel_reporting_left_on=turned_off < turned_on,
+        turned_off_only_after_the_launch_question=not turned_off < transcript.find(asked),
+    )
+    if fired:
+        mark_fail(f"agent-launch picker did not hand its terminal on with pixel mouse reporting "
+                  f"off: {fired} (picker exit {picker_status})")
+
     if argv_log.exists():
         argv_log.unlink()
     transcript, picker_status = run_picker_scenario(

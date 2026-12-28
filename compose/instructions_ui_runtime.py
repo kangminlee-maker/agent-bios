@@ -235,6 +235,35 @@ def release_ui_runtime() -> None:
         _cleanup_runtime()
 
 
+MOUSE_PIXELS_OFF = "\x1b[?1016l"
+
+
+def mouse_pixels_off(stream=None) -> None:
+    """Turn SGR-Pixels mouse reporting off on the terminal the UI wrote to.
+
+    The bundled Textual turns it on (`ESC[?1016h`) on a terminal that reports in-band window resize
+    and, when it stops, resets every mouse mode but that one. Whatever reads the mouse on that
+    terminal next, the host session a launch starts or a program run from the shell afterwards, is
+    then given positions in pixels where it expects cells."""
+    stream = sys.__stderr__ if stream is None else stream  # the stream Textual's driver writes to
+    if os.name == "nt" or stream is None:
+        return
+    try:
+        if stream.isatty():
+            stream.write(MOUSE_PIXELS_OFF)
+            stream.flush()
+    except (OSError, ValueError):
+        pass  # a terminal that has gone has no mode left to reset
+
+
+def run_app(app: Any, *args: Any, **kwargs: Any) -> Any:
+    """Run a terminal UI app and hand its terminal back with pixel mouse reporting off."""
+    try:
+        return app.run(*args, **kwargs)
+    finally:
+        mouse_pixels_off()
+
+
 def activate_ui_runtime(repo: Path) -> Path:
     """Activate only verified shipped modules; imports must follow this call."""
     global _ACTIVE

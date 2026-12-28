@@ -6886,6 +6886,23 @@ def _activate_cli_ui_runtime() -> bool:
     return True
 
 
+def _mouse_pixels_off() -> None:
+    """Turn SGR-Pixels mouse reporting off on the terminal the picker wrote to. Textual turns it on
+    (`ESC[?1016h`) on a terminal that reports in-band window resize and, when it stops, resets every
+    mouse mode but that one, so the host session started next would be given mouse positions in pixels
+    where it expects cells. This is compose/instructions_ui_runtime.py's reset, kept here as well
+    because a standalone copy of the launcher runs its picker with no package beside it."""
+    stream = sys.__stderr__  # the stream Textual's driver writes to
+    if os.name == "nt" or stream is None:
+        return
+    try:
+        if stream.isatty():
+            stream.write("\x1b[?1016l")
+            stream.flush()
+    except (OSError, ValueError):
+        pass  # a terminal that has gone has no mode left to reset
+
+
 def _textual_api() -> tuple[Any, ...]:
     """Import the public UI APIs used by this launcher without starting an app."""
     from textual import work
@@ -7405,7 +7422,10 @@ def run_textual_flow(
     shell_dry_run: bool = False,
 ) -> dict[str, Any]:
     app = _build_app_class()(config, host, preset_name, custom_requested, config_path, shell_dry_run)
-    app.run()
+    try:
+        app.run()
+    finally:
+        _mouse_pixels_off()
     if app.outcome is None:
         raise KeyboardInterrupt
     kind, value = app.outcome
