@@ -470,7 +470,9 @@ REVIEW_SETUPS = {
         # The session asks the choice command which review a change gets, at the same two
         # moments the deep setup names. `{choice}` is that command of this launcher up to
         # the change and `{forms}` the ways it names one. The built-in review is the
-        # host's own, so its sentence is the host's; the deep steps are the ones the
+        # host's own, so its sentence is the host's, and it covers each way the choice
+        # names a change: `codex review` takes a change in a git repository, so a Codex
+        # session reads a change named with files itself. The deep steps are the ones the
         # choice prints, one text with the deep setup's procedure.
         "contract": {
             "claude": (
@@ -480,8 +482,8 @@ REVIEW_SETUPS = {
                 "read from the change and asks four more; answer those as it says, and it "
                 "names the review this change gets. Where the user named the review, add "
                 "--asked deep or --asked built-in. For the built-in review, use Claude "
-                "Code's built-in /code-review on the change. For the deep review, take "
-                "the steps the output gives."
+                "Code's built-in /code-review, giving it that same change as its target. "
+                "For the deep review, take the steps the output gives."
             ),
             "codex": (
                 "Use the review each change calls for when review gates fire and when the "
@@ -491,7 +493,8 @@ REVIEW_SETUPS = {
                 "names the review this change gets. Where the user named the review, add "
                 "--asked deep or --asked built-in. For the built-in review, run {command} "
                 "review on the change, naming it with --uncommitted, --base BRANCH or "
-                "--commit SHA. For the deep review, take the steps the output gives."
+                "--commit SHA; review a change named with files by reading those files in "
+                "this session. For the deep review, take the steps the output gives."
             ),
         },
     },
@@ -6514,8 +6517,10 @@ def deep_seat_command(plan: dict[str, Any], seat: str) -> str | None:
 def deep_review_seat(plan: dict[str, Any]) -> str:
     """The host the deep route's reviewers run on: the review host when review runs
     cross-family and that host's CLI resolves here, the launch host otherwise. A CLI that
-    is missing at launch is a cause that stays, so the reviewers start where the
-    procedure sends such a cause: the family of this session."""
+    does not resolve is a cause that stays for the run that reads it, so the reviewers
+    start where the procedure sends such a cause: the family of this session. A launch
+    reads it for what it tells its session, and the review entry reads it again when a
+    review runs, so a CLI installed in between is used from the next review on."""
     if plan.get("review_family", "cross") == "same":
         return plan["host"]
     review_host = plan["review_host"]
@@ -9819,14 +9824,16 @@ def review_setup_options(plan: dict[str, Any]) -> list[MenuOption]:
         sendable = [route for route in routes if route not in SAME_FAMILY_ROUTES]
         if refusal:
             description = f"Stops at launch: {refusal}. {description}"
+        elif setup_chooses(name) and available_routes["deep"]:
+            # The built-in review is the session's own under either family, so the seat
+            # of the deep reviewers is what the entry has to say, with the cause where
+            # they run somewhere other than asked.
+            where = f"Its deep reviewers run on {deep_review_seat(plan)} models"
+            description = f"{where}{f': {deep_cause}' if deep_cause else ''}. {description}"
         elif "deep" in routes and available_routes["deep"] and deep_cause:
             description = f"Runs on this session's family: {deep_cause}. {description}"
         elif cross and any(available_routes[route] for route in sendable):
-            description = (
-                f"Its deep reviewers run on {plan['review_host']} models. {description}"
-                if setup_chooses(name) else
-                f"Runs cross-family on {plan['review_host']} models. {description}"
-            )
+            description = f"Runs cross-family on {plan['review_host']} models. {description}"
         missing = [
             route
             for route in (sendable if cross else routes)
@@ -13276,12 +13283,14 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
     if args.instructions_native and not private_instructions_enabled():
         raise LaunchError("--instructions-native requires a private installation; run agent-bios install first")
     if private_instructions_enabled():
-        # Private templates retain the native host's config home and registrations.
+        # Private templates retain the native host's config home and registrations. They
+        # are the Codex host's, so a profile that configures Claude alone has none to fill.
         private_root = instructions_package_root()
         os.environ["AGENT_BIOS_PACKAGE_ROOT"] = str(private_root)
-        config["hosts"]["codex"]["agent_templates"] = {
-            tier: str(private_root / "codex/agents" / f"{tier}.toml") for tier in SPAWNABLE_TIERS
-        }
+        if "codex" in config["hosts"]:
+            config["hosts"]["codex"]["agent_templates"] = {
+                tier: str(private_root / "codex/agents" / f"{tier}.toml") for tier in SPAWNABLE_TIERS
+            }
     if args.resume_session:
         if (
             args.instructions_native

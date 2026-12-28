@@ -16204,10 +16204,15 @@ def builtin_review_surface(fx):
             f"when review gates fire: run {shlex.quote(str(spaced))} review on the change, "
             "naming it with --uncommitted, --base BRANCH or --commit SHA.",
         ),
+        # Each way the choice names a change has a built-in review a session can start:
+        # `codex review` takes a change in a git repository, so a Codex session reads a
+        # change named with files itself.
         "balanced": (
-            "For the built-in review, use Claude Code's built-in /code-review on the change.",
+            "For the built-in review, use Claude Code's built-in /code-review, giving it "
+            "that same change as its target.",
             f"For the built-in review, run {shlex.quote(str(spaced))} review on the change, "
-            "naming it with --uncommitted, --base BRANCH or --commit SHA.",
+            "naming it with --uncommitted, --base BRANCH or --commit SHA; review a change "
+            "named with files by reading those files in this session.",
         ),
     }
     for preset, (want_claude, want_codex) in wanted.items():
@@ -16260,73 +16265,185 @@ def review_by_target_surface(fx):
     )
     closing = "For the deep review, take the steps the output gives."
 
-    def surfaces(profile_config, host, preset="balanced"):
-        """The contract, the settings its session carries, the review line of the launch
-        summary and the menu entry of the setup, for one launch."""
-        plan = launcher_module.build_plan(profile_config, host, preset)
+    def surfaces(profile, host, preset="balanced"):
+        """One launch that read the file `profile`: its contract, the settings its session
+        carries, the review line of its summary, the menu entry of the setup, and the seat
+        with its cause that the review entry settles from those settings alone, which is
+        where the reviewers of that session start."""
+        plan = launcher_module.build_plan(launcher_module.load_config(profile), host, preset)
         summary = io.StringIO()
         launcher_module.print_summary(plan, host, [], summary)
+        carried = launcher_module.review_settings_value(plan, profile)
+        entry_plan = launcher_module.settings_review_plan(
+            launcher_module.read_review_settings(carried, "gate")
+        )
         return (
             launcher_module.run_contract(plan),
-            json.loads(launcher_module.review_settings_value(plan, fake_profile)),
+            json.loads(carried),
             next((row.strip() for row in summary.getvalue().splitlines() if "Review setup" in row), ""),
             {
                 option.value: option.description
                 for option in launcher_module.review_setup_options(plan)
             }.get("by-target", ""),
+            (launcher_module.deep_review_seat(entry_plan), launcher_module.deep_review_cause(entry_plan)),
         )
 
-    same_family = copy.deepcopy(config)
-    same_family["presets"]["gate-by-target-same"] = {
-        **copy.deepcopy(config["presets"]["balanced"]), "review_family": "same",
-    }
-    launcher_module.PINNED_CONFIG = pathlib.Path(os.path.abspath(fake_profile))
+    # The setup under the session's own family, on a HELM main and on a WORKHORSE main.
+    variants = tmp / "by-target-variants.toml"
+    variants.write_text(
+        profile_text + legacy_preset_toml("gate-by-target-same", "by-target", family="same")
+        + legacy_preset_toml("gate-by-target-workhorse", "by-target", family="same").replace(
+            'main_tier = "helm"', 'main_tier = "workhorse"'
+        )
+        + legacy_preset_toml("gate-by-target-alone", "by-target", delegation=False)
+    )
+    needle = f"command = {json.dumps(str(fx.backend))}"
+
+    def without_cli(missing):
+        """The fixture profile with the CLI of host `missing` gone from this machine."""
+        head = profile_text.index(f"[backends.{missing}]")
+        at = profile_text.index(needle, head)
+        path = tmp / f"by-target-no-{missing}-cli.toml"
+        path.write_text(
+            profile_text[:at] + f"command = {json.dumps(str(tmp / ('absent-' + missing)))}"
+            + profile_text[at + len(needle):]
+        )
+        return path
+
+    def without_host(missing):
+        """The fixture profile with host `missing` not configured: its backend table gone."""
+        head = profile_text.index(f"[backends.{missing}]")
+        tail = profile_text.index("\n[", head + 1)
+        path = tmp / f"by-target-no-{missing}-host.toml"
+        path.write_text(profile_text[:head] + profile_text[tail + 1:])
+        return path
+
+    def pinned_to(profile):
+        launcher_module.PINNED_CONFIG = pathlib.Path(os.path.abspath(profile))
+        return shlex.join([
+            sys.executable, str(launcher.resolve()), "--config", os.path.abspath(profile), flag,
+        ])
+
     try:
         for host, seat in (("claude", "codex"), ("codex", "claude")):
+            label = f"agent-launch shipped balanced on {host}"
             try:
-                contract, settings, line, entry = surfaces(config, host)
-                control = surfaces(same_family, host, "gate-by-target-same")
+                pinned_to(fake_profile)
+                contract, settings, line, entry, started = surfaces(fake_profile, host)
+                variant_choice = pinned_to(variants)
+                control = surfaces(variants, host, "gate-by-target-same")
+                workhorse = surfaces(variants, host, "gate-by-target-workhorse")
+                undelegated = surfaces(variants, host, "gate-by-target-alone")
+                pinned_to(without_cli(seat))
+                alone = surfaces(without_cli(seat), host)
+                pinned_to(without_host(seat))
+                unconfigured = surfaces(without_host(seat), host)
             except Exception as exc:  # noqa: BLE001 — a preset that will not build is the finding
-                mark_fail(f"agent-launch shipped balanced on {host} did not build: {exc!r}")
+                mark_fail(f"{label} did not build: {exc!r}")
                 continue
             if f"Review family=cross. {opening}" not in contract or closing not in contract:
                 mark_fail(
-                    f"agent-launch shipped balanced on {host} does not tell its session to ask "
-                    f"the choice command as it is typed: want {opening!r} … {closing!r}"
+                    f"{label} does not tell its session to ask the choice command as it is "
+                    f"typed: want {opening!r} … {closing!r}"
                 )
             if launcher_module.DEEP_REVIEW_LEAD in contract:
                 mark_fail(
-                    f"agent-launch shipped balanced on {host} states the deep procedure in its "
-                    "contract; the choice command prints it for a change that gets it"
+                    f"{label} states the deep procedure in its contract; the choice command "
+                    "prints it for a change that gets it"
                 )
-            if settings.get("family") != "cross":
+            if settings.get("family") != "cross" or started != (seat, None):
                 mark_fail(
-                    f"agent-launch shipped balanced on {host} settles its deep reviewers on "
-                    f"family {settings.get('family')!r}, want cross"
+                    f"{label} hands the review entry family {settings.get('family')!r}, and "
+                    f"the entry starts its reviewers on {started!r}; want cross and {seat}"
                 )
             want_line = f"by-target · built-in review on {host}, deep reviewers on {seat} ·"
             if want_line not in line:
-                mark_fail(
-                    f"agent-launch shipped balanced on {host} does not say where its two "
-                    f"reviews run: want {want_line!r} in {line!r}"
-                )
+                mark_fail(f"{label} does not say where its two reviews run: want {want_line!r} in {line!r}")
             if not entry.startswith(f"Its deep reviewers run on {seat} models. "):
                 mark_fail(
                     f"agent-launch setup menu on {host} does not say where the By target "
                     f"entry's deep reviewers run: {entry[:160]!r}"
                 )
-            # The control: the same preset under the session's own family says that family on
-            # every surface, so none of the four states the other family as a constant.
-            contract, settings, line, entry = control
+            # The same preset under the session's own family says that family on every
+            # surface, on a HELM main and on a WORKHORSE main: none of them states the
+            # other family as a constant, and the main tier changes nothing a session reads.
+            variant_opening = opening.replace(choice, variant_choice)
+            for named, (contract, settings, line, entry, started) in (
+                ("the session's own family", control), ("a WORKHORSE main", workhorse),
+            ):
+                if (
+                    f"Review family=same. {variant_opening}" not in contract
+                    or launcher_module.DEEP_REVIEW_LEAD in contract
+                    or settings.get("family") != "same" or started != (host, None)
+                    or f"deep reviewers on {host} ·" not in line
+                    or not entry.startswith(f"Its deep reviewers run on {host} models. ")
+                ):
+                    mark_fail(
+                        f"agent-launch by-target under {named} on {host} does not read as a "
+                        f"choice between two reviews of that family: {settings!r}, {started!r}, "
+                        f"{line!r}, {entry[:120]!r}"
+                    )
+            # A session that delegates nothing still hands the entry the other family's
+            # frontier model, so its reviewers start where its summary says.
+            _, settings, line, _, started = undelegated
+            if started != (seat, None) or f"deep reviewers on {seat} ·" not in line:
+                mark_fail(
+                    f"agent-launch by-target with delegation off on {host} says {line!r} and "
+                    f"the entry starts its reviewers on {started!r}: {settings!r}"
+                )
+            # With the other CLI gone, or the other host not configured, the launch starts,
+            # the reviewers move to the session's own family, and the summary, the menu and
+            # the entry give one cause. The settings keep the family the preset asked for,
+            # which is how the entry tells either cause from a launch that asked for the
+            # session's own family.
+            for named, read, cause, disclosed in (
+                (f"the {seat} CLI missing", alone,
+                 f"the {seat} reviewer is unavailable on this machine",
+                 f"deep reviewers on {host} (the {seat} reviewer is unavailable on this machine) ·"),
+                (f"the {seat} host not configured", unconfigured,
+                 f"the {seat} host is not configured on this machine",
+                 f"configured cross, {seat} not configured → same-family · built-in review on "
+                 f"{host}, deep reviewers on {host} ·"),
+            ):
+                contract, settings, line, entry, started = read
+                if (
+                    "Review setup=by-target: Use the review each change calls for" not in contract
+                    or settings.get("family") != "cross" or started != (host, cause)
+                    or disclosed not in line
+                    or not entry.startswith(f"Its deep reviewers run on {host} models: {cause}. ")
+                ):
+                    mark_fail(
+                        f"{label} with {named} does not move its deep reviewers to {host} "
+                        f"with one cause on every surface: {settings!r}, {started!r}, "
+                        f"{line!r}, {entry[:160]!r}"
+                    )
+            # The Custom menu applies the entry a user selects: from a preset of another
+            # setup, By target becomes the setup of the plan and of the preset it saves.
+            pinned_to(variants)
+            variants_config = launcher_module.load_config(variants)
+            customized = launcher_module.build_plan(variants_config, host, "fast-batch")
+            answers = iter(["review", "by-target", "start"])
+            globals_ = launcher_module.customize.__globals__
+            real_choose = globals_["choose"]
+            globals_["choose"] = lambda *a, **k: next(answers)
+            try:
+                launcher_module.customize(customized, variants_config, variants)
+                saved = launcher_module.preset_from_plan(customized, variants_config, "saved")[0]
+                selected_contract = launcher_module.run_contract(customized)
+            except Exception as exc:  # noqa: BLE001 — a crash here is the finding
+                mark_fail(f"agent-launch customize did not select By target on {host}: {exc!r}")
+                continue
+            finally:
+                globals_["choose"] = real_choose
             if (
-                f"Review family=same. {opening}" not in contract
-                or settings.get("family") != "same"
-                or f"deep reviewers on {host} ·" not in line
-                or entry.startswith("Its deep reviewers run on ")
+                customized["review_setup"] != "by-target" or saved.get("review_setup") != "by-target"
+                or saved.get("review_family") != "same"
+                or f"Review family=same. {variant_opening}" not in selected_contract
             ):
                 mark_fail(
-                    f"agent-launch by-target under the session's own family on {host} still "
-                    f"names the other one: {settings!r}, {line!r}, {entry[:120]!r}"
+                    f"agent-launch Custom menu on {host}: selecting By target from fast-batch "
+                    f"left the plan on {customized['review_setup']!r} and saves "
+                    f"{saved.get('review_setup')!r}/{saved.get('review_family')!r}"
                 )
     finally:
         launcher_module.PINNED_CONFIG = None
@@ -17204,6 +17321,36 @@ def review_entry(fx):
             f"agent-launch, a launch that takes an instruction snapshot: handed {handed!r}, "
             f"want {expected} for the session and the same value for its record: exit "
             f"{ran.returncode} {ran.stderr[-300:]!r}"
+        )
+
+    # The same launch on a machine whose profile configures this session's host alone. The
+    # launch path of a private installation fills the Codex child templates where that host
+    # is configured, so `balanced` starts there, with its deep reviewers on the session's
+    # own family, and hands the entry the family the preset asked for.
+    alone = work / "claude-alone.toml"
+    alone.write_text("".join(
+        section for section in re.split(r"(?m)^(?=\[)", launching.read_text())
+        if not section.startswith(("[backends.codex]", "[hosts.codex"))
+    ))
+    ran = invoke(
+        [sys.executable, "-c", driver, str(launcher), "--config", str(alone),
+         "--preset", "balanced", "--yes", "claude"],
+        env={**plain, "AGENT_BIOS_PRIVATE_INSTRUCTIONS": "1"},
+    )
+    handed = next((line[7:] for line in ran.stdout.splitlines() if line.startswith("HANDED ")), None)
+    try:
+        session_value = json.loads(json.loads(handed or "")["session"])
+    except (ValueError, KeyError, TypeError):
+        session_value = None
+    expected = {
+        "schema": 1, "host": "claude", "config": str(alone), "family": "cross",
+        "frontier": {"claude": frontier["claude"]},
+    }
+    if ran.returncode != 0 or session_value != expected:
+        mark_fail(
+            "agent-launch, balanced on a private installation whose profile configures "
+            f"claude alone: handed {handed!r}, want {expected}: exit {ran.returncode} "
+            f"{ran.stderr[-300:]!r}"
         )
 
     # A review folder can sit where a reviewer may write (a Codex reviewer writes under the

@@ -2530,8 +2530,16 @@ What changed:
   deep steps from the command's output, so the procedure keeps the one home C55 gave it.
 - Under `cross` the deep route is the effective one and its seat is settled as the deep setup's
   is: the other family where that CLI resolves, the session's own otherwise, with the cause on
-  the launch summary and the setup menu. The built-in review runs on the session's own CLI
-  either way. The settings a session hands the entry carry that family.
+  the launch summary and the setup menu, which states the seat under either family. The
+  built-in review runs on the session's own CLI either way. The settings a session hands the
+  entry carry the family the launch asked for; the entry resolves the other CLI again when a
+  review runs, and its Reviewers line states the seat of that review.
+- The built-in sentence covers each way the choice names a change. Claude Code's
+  `/code-review` takes that change as its target. `codex review` takes a change in a git
+  repository (`--uncommitted`, `--base`, `--commit`), so a Codex session reads a change named
+  with `files` itself.
+- The launch path of a private installation fills the Codex child templates where the profile
+  configures that host, so `balanced` starts on a profile that configures Claude alone.
 - A `by-target` launch starts on a frontier model that takes no `DEEP_REVIEW_EFFORT`, where a
   deep-review launch stops: most changes need no deep reviewer, and the entry refuses such a
   model when a deep review runs.

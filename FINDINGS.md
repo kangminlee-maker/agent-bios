@@ -805,3 +805,72 @@ Alternatives:
 - The derivation writes the field each time it runs.
 - The field leaves the override rows.
 - It stays, as the table says it is not authority.
+
+## F-70 — a path with a character outside the Basic Multilingual Plane breaks the Codex launch values
+
+The Codex launch passes its contract, each child description and template path, and each server
+command as `-c KEY=VALUE` with the value written by `json.dumps`. A character outside the Basic
+Multilingual Plane, an emoji for one, is written as two `\uXXXX` halves, and TOML takes neither half
+as a character: `tomllib` refuses `"/x/\ud83d\udd2c lab"`. A `by-target` or `deep-review` contract
+carries the path of the launcher and of the profile, so an installation under such a folder hands
+Codex instructions whose command names a path that does not exist. Run at 231f0f06 for the value;
+the session side is a reviewer's run through the repository's own Codex decoder, without a live
+Codex session. The same value written with `ensure_ascii=False` parses.
+
+Writing every value that way changes the stored bytes of 42 of the 142 review cells, which hold an
+em dash as `\u2014`, so it is a change of its own.
+
+Alternatives:
+
+- One writer for a TOML string, used by every `-c` value and by the private instruction serializer,
+  with the stored cells regenerated in that change.
+- The launch refuses an installation or profile path that holds such a character and says why.
+- It stays.
+
+## F-71 — a removed public name kept in a trailing comment answers K3 no
+
+`--review-choice` reads a public name as removed when no added line holds it. A comment line of its
+own is left out of the added lines; a comment that trails code on an added line is read with the
+line. Changing `parser.add_argument("--old")` to `parser.add_argument("--new")  # replaces "--old"`
+answers `K3 no` and, with every other answer no, the built-in review; the same comment on the next
+line answers `K3 yes — --old`. `docs/advanced-launch.md` says a comment that mentions the removed
+name does not keep it. Run at 231f0f06.
+
+Alternatives:
+
+- The added lines are read without their trailing comment, per the comment form of the file's
+  language.
+- The documentation says a comment line of its own, and names the trailing form beside the other
+  limits of reading text.
+- It stays.
+
+## F-72 — a file named like an answer option stops the second run of the choice command
+
+With a file named `--yes-to` in the folder, `--review-choice files a.txt --yes-to none` exits 2 with
+"'--yes-to' is the name of a file here and reads as an option", for every target form; a file named
+`--asked` does the same to `--asked deep`. The check that guards a target path against reading as
+an option reads the answer options too. `--yes-to=none` and `--asked=deep` are accepted there. Run
+at 231f0f06.
+
+Alternatives:
+
+- The check reads the words of the target alone.
+- The refusal names the `=` spelling.
+- It stays.
+
+## F-73 — saving a Custom preset needs the Codex child templates on a machine without Codex
+
+On a standalone installation whose profile holds both host tables, with the Codex CLI missing and
+no templates under the Codex home, Save in the Custom menu of a Claude session with delegation on
+is refused: "would write a preset that no longer builds on codex (cannot load Codex agent template
+…)". Start from the same menu launches. Save rebuilds the plan for each configured host and
+projects its arguments, which reads the templates of the host that is not there. A reviewer's run,
+on 3ac92f56 and on its parent.
+
+Alternatives:
+
+- Save checks the inactive host as far as its plan builds and leaves what that host's machine
+  state decides to its own launch.
+- The refusal says which host's files are missing and that removing that host's table from the
+  profile lets the save through.
+- It stays.

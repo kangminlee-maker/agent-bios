@@ -90,10 +90,12 @@ reviewer만 시작한다. 한 폴더에는 한 번에 한 실행만 돌고, revi
 `by-target` 리뷰 설정의 세션(기본 제공 `balanced` preset, Custom 메뉴의 **By target**)은
 review gate가 걸릴 때와 사용자가 리뷰를 요청할 때 이 명령을 실행한다. 그 세션의 contract가
 이 설치의 경로가 담긴 명령과 host의 내장 리뷰 실행 방법(Claude는 `/code-review`, Codex는
-`codex review`)을 싣고, deep review 절차는 명령의 출력에서 받는다. 기본값인
+`codex review`)을 싣고, deep review 절차는 명령의 출력에서 받는다. `codex review`는 git
+저장소 안의 변경을 받으므로, Codex 세션은 `files`로 지정한 변경을 직접 읽어 리뷰한다. 기본값인
 `review_family = "cross"`에서 deep reviewer는 반대 계열 CLI가 있으면 그 계열에서, 없으면
-세션 자신의 계열에서 돌고 그 이유가 launch summary에 나온다. 내장 리뷰는 어느 경우든 세션
-자신의 CLI에서 돈다.
+세션 자신의 계열에서 돌고 그 이유가 launch summary와 설정 메뉴에 나온다. 내장 리뷰는 어느
+경우든 세션 자신의 CLI에서 돈다. 리뷰 entry는 리뷰를 실행할 때 반대 계열 CLI를 다시 확인하고,
+그 리뷰의 reviewer가 어디서 시작하는지를 Reviewers 줄에 적는다.
 변경 자체에서 답하는 질문 네 개(K1~K4)와 세션이 답하는 질문 네 개(L1~L4) 중 하나라도
 예이면 deep review, 모두 아니오이면 host의 내장 코드 리뷰이고, 사용자가 직접 정한
 경우(`--asked deep`, `--asked built-in`)가 모든 답에 우선한다. K 질문은 함께 일하는
