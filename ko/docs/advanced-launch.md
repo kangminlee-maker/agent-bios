@@ -63,8 +63,9 @@ Codex의 활성화·신뢰 검토는 별도로 적용된다. 새 정의나 바�
 리뷰는 기본적으로 반대 모델 계열을 요청한다. 이용할 수 없는 경로의 fallback과
 PROPOSED 판정은 독립 리뷰가 완료됐다는 뜻이 아니다. 내장 slash-review는 호스트
 자신의 코드 리뷰(Claude는 `/code-review`, Codex는 `codex review` 명령)이며, 다른 계열의
-native subagent로 바뀌는 것이 아니다. `balanced`와 `fast-batch`는 이 리뷰를 같은
-계열로 쓰고, `deep-review`와 `session-distill`은 반대 계열의 deep review를 쓴다.
+native subagent로 바뀌는 것이 아니다. `fast-batch`는 이 리뷰를 같은 계열로 쓰고,
+`deep-review`와 `session-distill`은 반대 계열의 deep review를 쓴다. `balanced`는 둘을
+모두 담은 `by-target` 설정을 쓰며, 세션이 변경마다 어느 리뷰를 돌릴지 묻는다.
 
 Deep review는 두 host에서 같은 절차로 실행한다. 세션이 reviewer마다 packet 하나를
 `NAME.md`로 새 폴더에 쓰고 `agent-launch --review FOLDER`를 한 번 실행한다. 이 명령이
@@ -86,6 +87,13 @@ reviewer만 시작한다. 한 폴더에는 한 번에 한 실행만 돌고, revi
 때다.
 
 어떤 변경이 deep review를 받는지는 `agent-launch --review-choice TARGET`이 정한다.
+`by-target` 리뷰 설정의 세션(기본 제공 `balanced` preset, Custom 메뉴의 **By target**)은
+review gate가 걸릴 때와 사용자가 리뷰를 요청할 때 이 명령을 실행한다. 그 세션의 contract가
+이 설치의 경로가 담긴 명령과 host의 내장 리뷰 실행 방법(Claude는 `/code-review`, Codex는
+`codex review`)을 싣고, deep review 절차는 명령의 출력에서 받는다. 기본값인
+`review_family = "cross"`에서 deep reviewer는 반대 계열 CLI가 있으면 그 계열에서, 없으면
+세션 자신의 계열에서 돌고 그 이유가 launch summary에 나온다. 내장 리뷰는 어느 경우든 세션
+자신의 CLI에서 돈다.
 변경 자체에서 답하는 질문 네 개(K1~K4)와 세션이 답하는 질문 네 개(L1~L4) 중 하나라도
 예이면 deep review, 모두 아니오이면 host의 내장 코드 리뷰이고, 사용자가 직접 정한
 경우(`--asked deep`, `--asked built-in`)가 모든 답에 우선한다. K 질문은 함께 일하는

@@ -36,7 +36,7 @@ GOLDEN_DIR = REPO / "gates" / "goldens"
 GOLDEN = GOLDEN_DIR / "review-matrix.json"
 
 # The matrix axes. Order is fixed: it determines cell ids, which are the golden's keys.
-SETUPS = ("none", "native-panel", "slash-review", "deep-review")
+SETUPS = ("none", "native-panel", "slash-review", "deep-review", "by-target")
 HOSTS = ("codex", "claude")
 FAMILIES = ("cross", "same")
 # Both shipped review capabilities are `${backend}`, so a reviewer is absent exactly

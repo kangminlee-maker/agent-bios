@@ -207,12 +207,14 @@ claude-desktop`이 preview나 use 때 식별자를 만든다. Desktop 2.16120.0(
   있지 않으면 contract가 그 사실을 밝히고, 실행 명령은 reviewer를 session 자신의 계열에서
   시작한다. `deep-review`와 `session-distill` preset은 이 절차를 contract에 담는다.
   `agent-launch --review-choice TARGET`은 deep review를 받는 변경에 이 절차를 출력하고,
-  `deep-review` skill은 그 skill을 가진 session에서 요청 시 거기서 절차를 읽는다.
+  `balanced` session은 review gate에서, `deep-review` skill은 그 skill을 가진 session에서
+  요청 시 거기서 절차를 읽는다.
   Session이 skill을 갖는 경우는 launcher가
   `builder-base` domain을 선택해 활성화했을 때이고, 그 session의 instructions가 요청 시
   절차 목록에 skill을 파일 경로와 함께 싣는다. 개인 reviewer는
   `review-methods.local.toml`에 등록한다.
-- **내장 코드 리뷰** — `balanced`와 `fast-batch` preset은 다른 도구 대신 host 자신의 코드
+- **내장 코드 리뷰** — `fast-batch` preset은 모든 변경을, `balanced` preset은
+  `agent-launch --review-choice`가 내장 리뷰로 정한 변경을 다른 도구 대신 host 자신의 코드
   리뷰로 리뷰한다. Claude Code는 `/code-review`, Codex는 `codex review` 명령이며, contract가
   해석된 경로와 변경을 고르는 옵션(`--uncommitted`, `--base`, `--commit`)을 함께 적는다.
   Host 자신의 설정으로 실행되므로 모델과 effort는 그 host에 설정된 값이다.

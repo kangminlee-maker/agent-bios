@@ -2515,6 +2515,33 @@ What changed:
 What stays: the named setups decide when a session reviews, and the choice command is run by a
 session, as its procedure or its user asks.
 
+**2026-12-28** — **C56: `balanced` reviews by the change, through a setup that names both routes.**
+
+C55 left the choice command to a session whose procedure or user asked for it, and no shipped
+setup asked. A `balanced` session reviewed every change with the built-in review, and a change
+the eight questions pick out got the deep review only where its user asked through the skill.
+
+What changed:
+
+- A fifth named setup, `by-target`, names the same-family route and the deep route. A setup
+  that holds both has its session ask `--review-choice` which one a change gets
+  (`setup_chooses`). Its contract, written per host, carries the choice command of this
+  launcher as the session types it and how this host runs its built-in review, and takes the
+  deep steps from the command's output, so the procedure keeps the one home C55 gave it.
+- Under `cross` the deep route is the effective one and its seat is settled as the deep setup's
+  is: the other family where that CLI resolves, the session's own otherwise, with the cause on
+  the launch summary and the setup menu. The built-in review runs on the session's own CLI
+  either way. The settings a session hands the entry carry that family.
+- A `by-target` launch starts on a frontier model that takes no `DEEP_REVIEW_EFFORT`, where a
+  deep-review launch stops: most changes need no deep reviewer, and the entry refuses such a
+  model when a deep review runs.
+- `balanced` names `by-target` and no family. `fast-batch` keeps `slash-review` under `same`;
+  `deep-review` and `session-distill` keep the deep setup for every change.
+
+What stays: the command decides which review a change gets, and the setup decides when a
+session asks. The four answers a session gives are its own judgment; the four the command
+reads and the user's word stand beside them.
+
 ## Related
 
 `~/Documents/onto-mcp/development-records/audit/20260727-llm-override-consumer-findings.md`
