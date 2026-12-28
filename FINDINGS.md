@@ -467,9 +467,12 @@ npm installs, takes 8,191: such a launch is refused before it starts, with the f
 was run on Windows. A Claude launch hands its text by file
 (`design/windows-install/2026-12-28T1418--92566056--a-claude-launch-hands-its-text-by-file.md`).
 
-Four things beside the length, read from the code and not run on Windows. With the smallest selection of
-instructions, `--instructions-domains none`, `solo` measured 5,981 units on macOS and fits the shim, and the
-presets that delegate measured 7,958 to 9,085 and do not: their child configuration stays on the line. The
+Four things beside the length, read from the code and not run on Windows. The length turns on the
+instructions installed and selected. On an installation in the default selection mode, a launch with
+`--instructions-domains none` measured 5,981 units for `solo` on macOS, which fits the shim, and 7,958 to
+9,085 for the presets that delegate, which do not: their child configuration stays on the line. A reviewer's
+measurement, not derived again here, has all four presets fit on an installation of selected instructions
+and on one of none. The
 questions a launch asks Codex first, its version and its protocol schema, are started by
 `wrappers/codex_protocol.py` with lines of their own that `start_refusal` does not see; the schema line holds
 a folder under the temporary directory, so a temporary directory with `&` or `%` in its path reaches `cmd.exe`
@@ -918,11 +921,19 @@ Alternatives:
 
 With `AGENT_BIOS_STATE_DIR` set to a relative path, a session's pin holds the snapshot's path relative, as
 the root was given (`compose/instructions_store.py` keeps the root as given; `compose/instructions_session.py`
-`prepare`). A resume reads that path from the folder the command is run in: run from another folder, the
-session is refused with `session pin names an unowned snapshot`. What the host reads is named by absolute
-path: the snapshot's plugin folders, which `_claude_plugin_paths` resolves, and the files of a launch. A
-reviewer's run on a31e48a4 and d26251ca had a resumed session read a prompt file left at the store's former
-place, while the launch files were still named relative. The default state directory is absolute.
+`prepare`). A resume finds the pin under the state directory as it is given then, and reads the snapshot's
+recorded path from the folder the command is run in. By where those two lead, no pin is found
+(`no instructions pin for claude session …`), the recorded path leads outside the store (`session pin names
+an unowned snapshot`), or both lead to the one store and the session is resumed, as from a sibling folder
+that names it `../state`.
+
+What the host is handed is absolute: the files of a launch, and the snapshot's plugin folders, which
+`_claude_plugin_paths` resolves when the session is composed. So where a store was moved and is found again
+under its relative name, a resume validates the plugin folders at the store's new place and hands the host
+the recorded ones at its former place. A reviewer's run showed that for a 0.21.5 session started with
+`--instructions-native`, on 0.21.5's code and on this one's; no changed plugin was run. The reviewer's
+earlier run on a31e48a4 and d26251ca had a resumed session read a prompt file left at the former place, while
+the launch files were still named relative. The default state directory is absolute.
 
 Alternatives:
 

@@ -17806,14 +17806,14 @@ def private_launch_delivery(fx):
             role = inline.get(path.stem, {}).get("prompt", "")
             if not role or body.strip("\n") != (role + "\n\n" + text).strip("\n"):
                 without_text.append(path.stem)
-        named = [name for name in want if f"tier:{name}" in parent[len(text):]]
+        named = re.findall(r"\btier:([\w-]+)", parent[len(text):])
         handed, denied = option(args, "--plugin-dir"), option(args, "--disallowedTools")
         plain_names = " ".join(f"Agent({name})" for name in want)
         # Every start of the host by the launch, in order: the question about the plugin it hands
         # over, then the session, and nothing else.
         starts = ([["plugin", "validate", "--json", handed]] if want else []) + [args]
         if (
-            got != want or without_text or misnamed or named != list(want) or "--agents" in args
+            got != want or without_text or misnamed or sorted(named) != sorted(want) or "--agents" in args
             or sorted(want) != sorted(tiers[preset])
             or ((handed, denied) != (str(folder / "tier"), plain_names) if want
                 else (handed, denied) != (None, None))
@@ -17835,11 +17835,14 @@ def private_launch_delivery(fx):
     ran = invoke([sys.executable, str(launcher.resolve()), "--config", str(profile), "--no-tui", "--preset",
                   "solo", "--yes", "claude", "--agents", mine], env=private, cwd=str(project))
     args = started.read_text().split("\0")[:-1] if started.is_file() else []
-    if option(args, "--agents") != mine or "--plugin-dir" in args or "--disallowedTools" in args:
+    launching = host_calls()
+    if (option(args, "--agents") != mine or "--plugin-dir" in args or "--disallowedTools" in args
+            or launching != [args]):
         mark_fail(
             f"private launch delivery: child definitions forwarded to a solo launch reach the host "
             f"as {option(args, '--agents')!r} among {len(args)} arguments, want {mine!r} and no "
-            f"child-tier plugin: exit {ran.returncode} {ran.stderr[-300:]!r}"
+            f"child-tier plugin, in one start of the host and not {[call[:4] for call in launching]}: "
+            f"exit {ran.returncode} {ran.stderr[-300:]!r}"
         )
 
 

@@ -575,20 +575,26 @@ def _verified_launch_files(state_root, root):
     if not root.is_dir():
         raise SessionError(f'the launch files of this session are missing: {root}; start a new session')
     files, folders = {}, set()
+
+    def changed(path):
+        # A launch stops at a changed folder as a resume does, so the folder goes first.
+        return SessionError(f'launch files were changed: {path}; move the launch folder away, then '
+                            'start a new session')
+
     try:
         for candidate in sorted(root.rglob('*')):
             name = candidate.relative_to(root).as_posix()
             if redirected(candidate) or not (candidate.is_dir() or candidate.is_file()):
-                raise SessionError(f'launch files were changed: {candidate}; start a new session')
+                raise changed(candidate)
             if candidate.is_dir():
                 folders.add(name)
             else:
                 files[name] = candidate.read_bytes().decode('utf-8')
     except (OSError, UnicodeDecodeError) as exc:
-        raise SessionError(f'launch files were changed: {root}; start a new session') from exc
+        raise changed(root) from exc
     held = {str(parent) for name in files for parent in pathlib.PurePosixPath(name).parents} - {'.'}
     if folders != held or _launch_ref(files) != root.name:
-        raise SessionError(f'launch files were changed: {root}; start a new session')
+        raise changed(root)
     return root
 
 
@@ -603,13 +609,22 @@ def launch_files(state_root, files, materialize=True):
     if not materialize:
         return root
     session_paths(state_root)
-    occupied = SessionError(f'the folder this launch keeps its files in holds something else: {root}; '
-                            'move it away, then start again')
-    try:
-        return _verified_launch_files(state_root, root)
-    except SessionError:
-        if os.path.lexists(root):
-            raise occupied from None
+
+    def found():
+        """The folder, where it stands under its name, and None where the name is free. The name
+        is looked at first and what stands there is read after: a folder is published whole, so
+        one that another launch publishes at any moment is either not seen or read complete."""
+        if not os.path.lexists(root):
+            return None
+        try:
+            return _verified_launch_files(state_root, root)
+        except SessionError:
+            raise SessionError(f'the folder this launch keeps its files in holds something else: {root}; '
+                               'move it away, then start again') from None
+
+    held = found()
+    if held is not None:
+        return held
     root.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     staging = root.with_name(f'.{root.name}.staging-{uuid.uuid4().hex}')
     try:
@@ -630,12 +645,10 @@ def launch_files(state_root, files, materialize=True):
         except OSError as refused:
             # The name was taken while this launch wrote. A folder another launch of the same
             # files published is the one this launch wanted; anything else stays as it is.
-            try:
-                return _verified_launch_files(state_root, root)
-            except SessionError:
-                if os.path.lexists(root):
-                    raise occupied from None
+            held = found()
+            if held is None:
                 raise SessionError(f'the launch files could not be written at {root}: {refused}') from refused
+            return held
         sync_directory(root.parent)
     finally:
         shutil.rmtree(staging, ignore_errors=True)

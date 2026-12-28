@@ -129,7 +129,7 @@
         {
           "override": "HOME",
           "class": "personal_layers",
-          "derived_at_line": 813
+          "derived_at_line": 826
         }
       ],
       "$comment": "Writes the per-session instruction selection under the owner's home.",

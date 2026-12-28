@@ -183,12 +183,20 @@ of both kinds to the shim to hold it.
   let the rename take the place of an empty folder that came to stand there; Windows
   refuses a rename onto anything.
 - A relative `AGENT_BIOS_STATE_DIR` (`FINDINGS.md` F-77): a session's pin holds the
-  snapshot's path as the root was given, and a resume from another folder is refused.
+  snapshot's path as the root was given, and whether a resume from another folder
+  finds the session turns on where that path leads from there.
+- A launcher beside a session module of another release. The launcher's own starts
+  end where that module has no rule; a private launch or resume is started by that
+  module, under the rules it has. A reviewer's simulation of Windows had a resume
+  start unchecked with the session module of 0.21.5 beside this launcher. No
+  installation of mixed releases was made.
 - What the checks leave open, each seen by planting the opposite in a copy: the
   gate does not tell whether Claude Code or the stand-in answered for a plugin, nor
   count the presets it runs; the Windows check takes the stub's record of its
-  arguments for what a host would act on, sees that a refused prompt started no
-  host and not which path refused it, and compares a launch with its own preview;
+  arguments for what a host would act on, holds a prompt forwarded to a preset to
+  the first and last of its arguments and not to the model between them, sees that
+  a refused prompt started no session, the version question aside, and not which
+  path refused it, and compares a launch with its own preview;
   the tests of the questions asked of a host hold that each is checked, not that the
   whole line is; a learning preview is held to the path it prints, not to the order
   it is checked in.

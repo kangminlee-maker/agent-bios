@@ -860,7 +860,9 @@ class GlobalInstructionFilesTests(unittest.TestCase):
         mine.write_text('MORE\n')
         for number, spelled in enumerate((['--append-system-prompt-file', './more.md'],
                                           ['--append-system-prompt-file', str(mine)],
-                                          ['--append-system-prompt-file=./more.md'])):
+                                          ['--append-system-prompt-file=./more.md'],
+                                          ['--append-system-prompt-file', './more.md',
+                                           '--append-system-prompt-file', str(mine)])):
             with self.subTest(spelled=spelled):
                 argv = ['--model', 'test-model', *spelled, '--append-system-prompt', 'inline text', '--', 'user prompt']
                 self.assertIsNone(session.launch_folder(self.store.state_root, argv))
@@ -916,6 +918,17 @@ class GlobalInstructionFilesTests(unittest.TestCase):
         elsewhere.mkdir(parents=True)
         with self.assertRaisesRegex(session.SessionError, 'not owned by this private store'):
             session.launch_folder(self.store.state_root, ['--append-system-prompt-file', named], elsewhere)
+        # A resume reads it from the folder the session recorded, whichever folder it is run from.
+        alone = session.launch_files(self.store.state_root, {'system-prompt.md': 'ALONE'})
+        recorded = ['--model', 'test-model', '--append-system-prompt-file',
+                    os.path.relpath(alone / 'system-prompt.md', self.project)]
+        record = session.prepare(self.store.state_root, 'claude', self.snapshot, recorded, self.project, self.env)
+        session.observe_and_pin(self.store.state_root, record, 'relative-pin', {'method': 'test-control'})
+        with contextlib.chdir(elsewhere), mock.patch.object(session.subprocess, 'run') as validated, \
+                mock.patch.object(session.subprocess, 'call', return_value=0) as native:
+            session.launch('claude', [], self.store.state_root, 'claude', {}, env=self.env, resume_id='relative-pin')
+        self.assertEqual(['claude', '--resume', 'relative-pin', *recorded], native.call_args.args[0])
+        validated.assert_not_called()
         # The files of another store, whole and under the name a launch gives them, are not this store's.
         other = self.root / 'other-state'
         theirs = session.launch_files(other, {'system-prompt.md': 'THEIRS'})
@@ -927,10 +940,9 @@ class GlobalInstructionFilesTests(unittest.TestCase):
                                               self.project, self.env)
         validated.assert_not_called()
 
-    def test_a_launch_folder_is_known_by_the_name_a_launch_gives_it_under_any_spelling_of_the_state_root(self):
-        # A launch names its prompt file `launches/<digest>/system-prompt.md`. A session that names
-        # one is held to that folder, however the state root is spelled when it is resumed and
-        # wherever the name leads by then.
+    def test_a_session_with_launch_files_is_held_to_its_folder_under_any_spelling_of_the_state_root(self):
+        # A session a launch composed with files is held to this state root's folder of them,
+        # however the state root is spelled when it is resumed and wherever the name leads by then.
         _, argv = self.delegating_argv()
         folder = session.launch_folder(self.store.state_root, argv)
         alias = self.root / 'another-name-for-the-state-root'
@@ -1230,53 +1242,95 @@ class GlobalInstructionFilesTests(unittest.TestCase):
         files = {path.relative_to(folder).as_posix(): path.read_text()
                  for path in folder.rglob('*') if path.is_file()}
         lexists, rename, write = os.path.lexists, os.rename, session.launch_files
-        # Another launch of the same files publishes the folder first: that folder is the one this
-        # launch wanted, at whichever point the other overtakes it.
-        for overtaken in ('before the last look', 'between the last look and the publication'):
-            with self.subTest(overtaken=overtaken):
+
+        def free():
+            if folder.is_dir() and not folder.is_symlink():
                 shutil.rmtree(folder)
-                looks, started, competing = [], [], []
+            elif lexists(folder):
+                folder.unlink()
 
-                def another_launch():
-                    if not started:
-                        started.append(True)
-                        competing.append(write(self.store.state_root, files))
+        def launch_while(arrives, at):
+            """One launch of the files, with `arrives` run once at a point of it: its first look at
+            the folder's name, its last look before it publishes, or the publication itself."""
+            looks, arrived = [], []
 
-                def looked(path):
-                    if Path(path) == folder:
-                        looks.append(path)
-                        if overtaken == 'before the last look' and len(looks) == 2:
-                            another_launch()
-                    return lexists(path)
+            def once():
+                if not arrived:
+                    arrived.append(True)
+                    arrives()
 
-                def published(source, target):
-                    if Path(target) == folder and overtaken != 'before the last look':
-                        another_launch()
-                    return rename(source, target)
+            def looked(path):
+                if Path(path) == folder:
+                    looks.append(path)
+                    if (at, len(looks)) in (('the first look', 1), ('the last look', 2)):
+                        once()
+                return lexists(path)
 
-                with mock.patch.object(os.path, 'lexists', side_effect=looked), \
-                        mock.patch.object(os, 'rename', side_effect=published), \
-                        contextlib.redirect_stderr(io.StringIO()) as said:
-                    self.assertEqual(actual, self.delegating_argv()[1])
+            def published(source, target):
+                if Path(target) == folder and at == 'the publication':
+                    once()
+                return rename(source, target)
+
+            with mock.patch.object(os.path, 'lexists', side_effect=looked), \
+                    mock.patch.object(os, 'rename', side_effect=published), \
+                    contextlib.redirect_stderr(io.StringIO()) as said:
+                try:
+                    return self.delegating_argv()[1]
+                finally:
+                    self.assertEqual([True], arrived)
+                    self.assertEqual('', said.getvalue())
+
+        points = ('the first look', 'the last look', 'the publication')
+        # Another launch of the same files publishes the folder: that folder is the one this
+        # launch wanted, at whichever point the other overtakes it.
+        for at in points:
+            with self.subTest(arrives='another launch of the same files', at=at):
+                free()
+                competing = []
+                self.assertEqual(actual, launch_while(lambda: competing.append(write(self.store.state_root, files)), at))
                 self.assertEqual([folder], competing)
                 self.assertEqual([str(folder)], [str(path) for path in folder.parent.iterdir()])
-                self.assertEqual('', said.getvalue())
                 self.assertEqual(folder, session._verified_launch_files(self.store.state_root, folder))
-        # Something else takes the name meanwhile: the launch stops, and that stays as it is.
-        shutil.rmtree(folder)
 
-        def taken(source, target):
-            if Path(target) == folder and not lexists(folder):
-                folder.write_text('put here meanwhile\n')
-            return rename(source, target)
+        # Something else takes the name meanwhile: the launch stops and names it, and that stays
+        # as it is. An empty folder that arrives between the last look and the publication is
+        # the one case left out: macOS and Linux let the rename take its place.
+        def an_empty_folder():
+            folder.mkdir()
 
-        with mock.patch.object(os, 'rename', side_effect=taken):
-            with self.assertRaisesRegex(session.SessionError, 'holds something else'):
-                self.delegating_argv()
-        self.assertEqual('put here meanwhile\n', folder.read_text())
-        self.assertEqual([str(folder)], [str(path) for path in folder.parent.iterdir()])
-        # The folder cannot be written at all: the launch says so, and names no other folder.
-        folder.unlink()
+        def a_folder_of_other_files():
+            folder.mkdir()
+            (folder / 'system-prompt.md').write_text('mine\n')
+
+        def a_file():
+            folder.write_text('put here meanwhile\n')
+
+        def held():
+            if folder.is_file():
+                return folder.read_text()
+            return sorted((path.name, path.read_text()) for path in folder.iterdir())
+
+        for arrives, stays in ((an_empty_folder, []), (a_folder_of_other_files, [('system-prompt.md', 'mine\n')]),
+                               (a_file, 'put here meanwhile\n')):
+            for at in points:
+                if arrives is an_empty_folder and at == 'the publication':
+                    continue
+                with self.subTest(arrives=arrives.__name__, at=at):
+                    free()
+                    put = []
+
+                    def arrive():
+                        arrives()
+                        put.append(os.lstat(folder).st_ino)
+
+                    with self.assertRaisesRegex(session.SessionError, re.escape(
+                            f'holds something else: {folder}; move it away, then start again')):
+                        launch_while(arrive, at)
+                    self.assertEqual(put, [os.lstat(folder).st_ino])
+                    self.assertEqual(stays, held())
+                    self.assertEqual([str(folder)], [str(path) for path in folder.parent.iterdir()])
+        # The folder cannot be published: the launch says so, and names no other folder.
+        free()
         with mock.patch.object(os, 'rename', side_effect=PermissionError('not permitted')):
             with self.assertRaisesRegex(session.SessionError, 'could not be written at .*: not permitted'):
                 self.delegating_argv()

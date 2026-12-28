@@ -54,9 +54,10 @@ A Claude launch of a private installation hands its instructions by file, so its
 command line is a few hundred characters on both forms. A Codex launch holds its
 instructions on the command line, at 25,000 to 30,000 characters with the default
 selection of instructions. That fits a program and passes what a shim takes, so such a
-launch of a Codex installed through npm is refused (`FINDINGS.md` F-52). With the
-smallest selection, `--instructions-domains none`, `solo` measured 5,981 characters
-and starts, and the presets that delegate measured 7,958 to 9,085 and are refused. A
+launch of a Codex installed through npm is refused (`FINDINGS.md` F-52). The length
+turns on the instructions installed and selected: on an installation in the default
+selection mode, `--instructions-domains none` left `solo` at 5,981 characters, which
+starts, and the presets that delegate at 7,958 to 9,085, which are refused. A
 prompt forwarded to a shim may hold `&`, `|`, `<`, `>` or `^`
 where `cmd.exe` reads them inside quotation marks: in a prompt that holds a space,
 after an even number of the prompt's own quotation marks. `%` is refused in any
