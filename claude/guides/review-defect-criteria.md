@@ -54,7 +54,7 @@ not start the review on it.
 |---|---|
 | observer | whose eyes judge — client, caller, operator, a model reading the output |
 | defect | what the observer must experience |
-| classes | the enum, exactly ONE class stop-relevant; the others are relief valves that keep the stop class honest |
+| classes | the enum, exactly ONE class stop-relevant — the class holding what the materiality question in `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/guides/coding-staged-workflow.md` answers yes to for this work; the others are relief valves that keep the stop class honest |
 | evidence | what one finding must present |
 | non-defects | defect-lookalikes excluded by this criterion — named explicitly |
 | stop condition | what "0" means, counted over the stop class, and WHY it is reachable — how a growing surface is pinned |
@@ -134,11 +134,11 @@ Four system types. A starting set, not a census.
 ## Before any review
 
 1. Write one sentence: the system type and this work's goal. ("API surface — make the responses clients receive today match the contract." / "Harness — make this run's PASS signals trustworthy.")
-2. Pick a criterion from the catalog, or fill the schema fresh. A cell you cannot fill means the review does not start.
+2. Pick a criterion from the catalog, or fill the schema fresh. A cell you cannot fill means the review does not start. Pick by the work's success criteria: the stop-relevant class holds the findings that make one of them false or break something that runs, and every other kind of finding rides a relief class. Where a catalog entry counts more than that toward the stop — the library entry on a surface this work is growing — narrow its stop to what the success criteria name before dispatch.
 3. Paste the goldens into the packet verbatim. Never the definition alone.
 4. Declare the stop condition and why it is reachable — or how the scope was pinned to make it so.
 5. Put the classification on the accepting channel (next section).
-6. Audit every round: reported class vs the class confirmed after measurement. A repeated disagreement is the next golden.
+6. Audit every round: reported class vs the class confirmed after measurement. A repeated disagreement is the next golden. A stop-class finding that rests on a reading alone is measured before it is counted — reproduced, refuted, or reported to the user as an unverified risk — as the Review Loop in `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/guides/coding-staged-workflow.md` sets out.
 
 ## Enforcing the enum, by channel
 
@@ -210,5 +210,13 @@ finding `doc_gap` and `behavioral_defect`, both defensibly — one golden would 
 decided it. The non-convergence golden (8→9→10→5→12, every count true) is this
 environment's own launcher-review loop, 2026-08-16–17, run under an undeclared
 "material" criterion; the two series are two populations under two criteria and are
-cited separately for exactly the reason the migration section gives. Re-derive when
-the review routes or the bound models change.
+cited separately for exactly the reason the migration section gives. The materiality
+question and the settle-before-counting rule in the Review Loop of
+`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/guides/coding-staged-workflow.md`
+come from this environment's launcher-review loop of 2026-12-27: of 82 first-round findings, 42
+came from the two packets declared under the library criterion on a surface the change
+itself was growing, and a second round on the fixes returned four more, of which one
+made a result wrong and three left every result as it was. One first-round finding was
+read from source for a platform no reviewer could run, and it was set aside with no
+measurement — the case the settle-before-counting rule covers. Re-derive when the review
+routes or the bound models change.
