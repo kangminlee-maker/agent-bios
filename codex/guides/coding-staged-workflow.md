@@ -132,13 +132,18 @@ spent are not a reason to keep a design the evidence says is wrong.
 ## Review Loop
 
 - At each stage, run review loops as appropriate: self review, subagent review when available, and structured multi-lens review when the repository or domain supports one (concrete tool: Environment Binding below).
-- Iterate until material issues reach zero: review, identify material issues, fix them, and review again.
+- Count every round against the success criteria defined before the work started — a few sentences, each naming a result someone can observe. Work that has none gets them written before its first round.
+- Iterate until material issues reach zero: review, identify material issues, fix them, and review the fixes.
 - "Material issues reach zero" is counted over the declared defect criterion's stop-relevant class; choosing and declaring that criterion is owned by `${CODEX_HOME:-$HOME/.codex}/guides/review-defect-criteria.md`.
 - Use the severity contract for materiality — the canonical definition is the ladder below; external review tools map their levels onto it: blocker, high, and medium are material; low and info are non-material.
 - Treat blocker as primary happy-path or core-contract failure.
 - Treat high as supported user, environment, data, or execution path failure.
 - Treat medium as meaningful weakening of trust, auditability, reproducibility, completeness, or decision quality.
 - Treat low and info as non-blocking unless requested or promoted by new evidence.
+- One yes-or-no question places a finding on the material side of the ladder: when it happens in an environment the work supports, is a result wrong, is a command unable to finish, is something lost beyond recovery, is an authority boundary crossed, or does a success criterion become false? Yes is material, at the level the ladder gives it. No is low or info. A document that disagrees with the code, a statement no check protects, and a leftover file or process that changes no result are each material where a success criterion names them as a result the work owes, and low everywhere else. The answer holds under whatever class a finding was reported: a yes is counted in the stop-relevant class, and a criterion whose stop class leaves that kind of finding out is corrected before the next dispatch.
+- A material finding observed in a run is fixed. A material finding known only from reading is settled before its round closes, in one of three ways: reproduce it — run it, or build the condition it needs — and fix it; refute it with evidence and drop it; or, where the environment it needs cannot be run here, report it to the user as an unverified risk together with the check that would decide it. That report settles the finding for the loop; the user then chooses among running the check, accepting a stated limit, and a fix made from the reading, which stays marked unverified until the check runs. One check settles one finding.
+- Each fix closes with a check that fails before the fix and passes after it, and the round that follows reviews what the fixes changed; the rest of the work stands as the earlier round left it.
+- The loop ends at the first round that leaves no material finding to fix and none unsettled. Low and info findings are then handled once: a correction that leaves behaviour as it is — a document, a comment, an added check — is made in a single pass, every other one is recorded as a stated limit, and the repository's gates run after that pass.
 - When a document declares sections co-authoritative for a rule (fixture blocks, conformance appendices), treat every occurrence as one replicated value: propagate edits to all declared locations in the same pass and check propagation completeness explicitly in review.
 
 ## Verification
@@ -153,6 +158,7 @@ Run it at each stage's verification points, and use its Verification Menus to pi
 - Consider the boundary expanded when review reveals a broader affected purpose, failure condition, impact area, concept boundary, architecture boundary, or severity class.
 - When review rounds keep producing material findings, classify each before fixing: caused by the previous round's own fix, surfaced by it (the fix drew attention there, and the defect reproduces on a path the fix never touched), or a fresh instance of one pre-existing root cause. Reverting removes a caused defect and only hides a surfaced one, so reproduce on an untouched path before counting a revert as the fix.
 - Caused findings say tighten the increment and continue. A caused share that rises across rounds says the fixes are generating the work — a fix that adds a lasting concept (a field, a contract, a failure mode) is a design change whatever the size of its diff — and recurring instances with zero caused findings say instance-patching is a refilling queue: either one triggers the redesign-versus-continue stop above.
+- A second round in a row in which the review of fixes returns material findings triggers that stop as well: report the classification and ask the user to choose redesign/rework or one more round.
 - When the stop leads to redesign, keep the pure defect fixes, revert the design change, and record the open design question where the next reader will find it.
 - Before calling the work done, report the current stage, review results, remaining material issues, verification results, and any stop reason.
 

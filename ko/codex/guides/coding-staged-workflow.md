@@ -127,13 +127,18 @@ evidence로 분류를 정할 수 없으면, 그것을 정할 가장 작은 조�
 ## Review Loop
 
 - 각 단계에서 적절히 review loop을 돈다: self review, 가능하면 subagent review, 레포·도메인이 지원하면 structured multi-lens review(구체 tool은 아래 Environment Binding).
-- material 이슈가 0이 될 때까지 반복한다: review → material 이슈 식별 → 수정 → 재review.
+- 모든 라운드는 작업을 시작하기 전에 정한 성공 기준 위에서 센다 — 누군가 관찰할 수 있는 결과를 하나씩 적은 몇 문장이다. 성공 기준이 없는 작업은 첫 라운드 전에 그것부터 쓴다.
+- material 이슈가 0이 될 때까지 반복한다: review → material 이슈 식별 → 수정 → 수정한 곳 review.
 - "material 이슈 0"은 선언된 defect criterion의 stop-relevant class 위에서 센다; 그 criterion의 선택과 선언은 `${CODEX_HOME:-$HOME/.codex}/guides/review-defect-criteria.md`가 소유한다.
 - materiality는 severity 계약을 쓴다 — canonical 정의는 아래 사다리이며, 외부 review tool은 자기 level을 여기에 매핑한다: blocker·high·medium은 material, low·info는 non-material.
 - blocker는 주요 happy-path 또는 core-contract 실패로 다룬다.
 - high는 지원되는 사용자·환경·데이터·실행 경로 실패로 다룬다.
 - medium은 신뢰·auditability·재현성·완전성·결정 품질의 의미 있는 약화로 다룬다.
 - low·info는 요청되거나 새 evidence로 승격되지 않는 한 non-blocking으로 다룬다.
+- finding이 사다리의 material 쪽인지는 예/아니오로 답하는 질문 하나가 정한다: 작업이 지원하는 환경에서 그 일이 일어나면 결과가 틀리는가, 명령이 끝나지 못하는가, 복구할 수 없게 무언가를 잃는가, authority 경계를 넘는가, 성공 기준 하나가 거짓이 되는가? 예이면 material이고 등급은 사다리가 정한다. 아니오이면 low 또는 info다. 코드와 어긋난 문서, 어떤 check도 지키지 않는 문장, 결과를 바꾸지 않는 남은 파일이나 프로세스는 성공 기준이 그것을 작업이 내야 할 결과로 적은 곳에서 material이고, 그 밖의 모든 곳에서 low다. 이 답은 finding이 어떤 class로 보고됐든 그대로다: 예이면 stop-relevant class에 세고, stop class가 그런 finding을 빠뜨리는 criterion은 다음 dispatch 전에 바로잡는다.
+- 실행에서 관찰된 material finding은 고친다. 읽어서만 알게 된 material finding은 그 라운드를 닫기 전에 세 가지 중 하나로 정리한다: 재현해서 — 실행하거나, 필요한 조건을 만들어서 — 고친다; evidence로 반증해서 버린다; 필요한 환경을 여기서 돌릴 수 없으면 판정할 check와 함께 미확인 위험으로 사용자에게 보고한다. 그 보고로 loop 안에서는 그 finding이 정리된다; 그다음 사용자가 그 check를 돌릴지, 명시된 한계로 받아들일지, 읽은 것을 근거로 고칠지 고르고, 읽은 것을 근거로 한 수정은 그 check가 돌 때까지 미확인으로 표시해 둔다. finding 하나는 check 하나로 정리한다.
+- 수정은 수정 전에는 실패하고 수정 후에는 통과하는 check로 닫고, 뒤따르는 라운드는 수정이 바꾼 곳을 review한다; 작업의 나머지는 앞 라운드가 남긴 그대로 둔다.
+- 고칠 material finding이 없고 정리되지 않은 것도 없는 첫 라운드에서 loop이 끝난다. low·info finding은 그때 한 번에 다룬다: 동작을 그대로 두는 바로잡기 — 문서, 주석, 추가하는 check — 는 한 번의 pass로 하고, 그 밖의 것은 명시된 한계로 기록하고, 그 pass 뒤에 레포의 gate를 돌린다.
 - 문서가 어떤 규칙에 대해 여러 섹션을 co-authoritative로 선언하면(fixture block, conformance appendix), 모든 occurrence를 하나의 replicated value로 취급한다: 같은 pass에서 선언된 모든 위치에 편집을 전파하고, review에서 전파 완전성을 명시적으로 확인한다.
 
 ## Verification
@@ -148,6 +153,7 @@ verification은 그 자체로 하나의 주제다 — 깊이, 도메인별 메�
 - review가 더 넓은 영향 목적, 실패 조건, 영향 영역, concept 경계, architecture 경계, severity 계급을 드러내면 경계가 넓어진 것으로 본다.
 - review 라운드가 계속 material 발견을 낼 때는 고치기 전에 분류한다: 직전 라운드의 수정이 만든 것인지, 그 수정이 드러낸 것인지(수정 때문에 그곳을 보게 됐고, 결함은 수정이 건드리지 않은 경로에서도 재현된다), 사전 존재하던 하나의 근본원인의 새 사례인지. 되돌리면 수정이 만든 결함은 사라지고 드러난 결함은 가려질 뿐이므로, 되돌림을 수정으로 세기 전에 건드리지 않은 경로에서 재현해 본다.
 - 수정이 만든 발견이면 증분을 조이고 계속한다. 그 비중이 라운드를 거치며 커지면 수정이 일을 만들어 내고 있다는 뜻이고 — 오래 남는 concept(field, contract, failure mode)를 더하는 수정은 diff 크기와 무관하게 설계 변경이다 — 수정이 만든 발견 0건에 사례만 재발하면 인스턴스별 패치는 다시 차는 큐다: 어느 쪽이든 위의 재설계-vs-지속 정지를 발동한다.
+- 수정에 대한 review가 두 라운드 연속으로 material finding을 내면 그것도 같은 정지를 발동한다: 분류를 보고하고, 재설계/재작업과 한 라운드 더 중 무엇을 할지 사용자에게 묻는다.
 - 정지가 재설계로 이어지면 순수한 결함 수정은 남기고, 설계 변경은 되돌리고, 열린 설계 질문을 다음 독자가 읽을 곳에 기록한다.
 - 작업 완료를 선언하기 전에 현재 단계, review 결과, 남은 material 이슈, verification 결과, 정지 사유를 보고한다.
 

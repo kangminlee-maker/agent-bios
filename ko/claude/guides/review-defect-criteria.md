@@ -54,7 +54,7 @@ review를 시작하지 않는다.
 |---|---|
 | 관찰자 | 누구의 눈으로 판정하나 — 클라이언트, 호출자, 운영자, 출력을 읽는 모델 |
 | 결함 | 관찰자가 무엇을 겪어야 하나 |
-| class | 분류 enum, 정확히 하나만 stop-relevant; 나머지는 stop class를 정직하게 유지하는 배출구다 |
+| class | 분류 enum, 정확히 하나만 stop-relevant — `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/guides/coding-staged-workflow.md`의 materiality 질문이 이 작업에서 예라고 답하는 것을 담는 class다; 나머지는 stop class를 정직하게 유지하는 배출구다 |
 | 증거 | finding 하나가 무엇을 제시해야 하나 |
 | 비결함 | 결함처럼 보이지만 이 기준에서 제외되는 것 — 명시적으로 |
 | 종료 조건 | "0"이 무엇을 뜻하나 — stop class 위에서 세고, 왜 도달 가능한지(성장하는 표면을 어떻게 고정했는지) |
@@ -134,11 +134,11 @@ review를 시작하지 않는다.
 ## Review 시작 전에
 
 1. 한 문장을 쓴다: 시스템 유형과 이번 작업의 목표. ("API 표면 — 오늘 클라이언트가 받는 응답을 계약에 맞춘다." / "하네스 — 이번 실행의 PASS 신호를 신뢰 가능하게 한다.")
-2. 카탈로그에서 criterion을 고르거나 스키마를 새로 채운다. 못 채우는 칸이 있으면 review를 시작하지 않는다.
+2. 카탈로그에서 criterion을 고르거나 스키마를 새로 채운다. 못 채우는 칸이 있으면 review를 시작하지 않는다. 작업의 성공 기준으로 고른다: stop-relevant class는 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/guides/coding-staged-workflow.md`의 materiality 질문이 이 작업에서 예라고 답하는 finding을 담는다. 카탈로그 항목이 그보다 많은 것을 종료에 세는 곳에서는 — 이 작업이 키우고 있는 표면 위의 라이브러리 항목이 그렇다 — dispatch 전에 그 종료 조건을 성공 기준이 적은 것으로 좁힌다.
 3. golden을 packet에 그대로 붙인다. 정의만 넣지 않는다.
 4. 종료 조건과 그것이 도달 가능한 이유 — 또는 스코프를 어떻게 고정해 도달 가능하게 만들었는지 — 를 선언한다.
 5. 분류를 수용 채널에 둔다(다음 절).
-6. 라운드마다 감사한다: 보고된 class vs 실측 후 확정 class. 반복되는 불일치가 다음 golden이다.
+6. 라운드마다 감사한다: 보고된 class vs 실측 후 확정 class. 반복되는 불일치가 다음 golden이다. 읽은 것에만 근거한 stop-class finding은 세기 전에 실측한다 — 재현하거나, 반증하거나, 미확인 위험으로 사용자에게 보고한다 — `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/guides/coding-staged-workflow.md`의 Review Loop이 정한 대로다. 그 가이드의 materiality 질문이 예라고 답하는 finding은 어떤 class로 보고됐든 stop-relevant class로 확정한다.
 
 ## Enum 강제 — 채널별
 
@@ -205,5 +205,12 @@ adapter, 2026-08-13–15)에서 파생: 같은 codebase가 자기보충 criterio
 `behavioral_defect`로 — 둘 다 근거 있게 — 분류했다; golden 하나면 갈렸다. 비수렴
 golden(8→9→10→5→12, 모든 수가 참)은 이 환경 자신의 launcher-review loop다
 (2026-08-16–17, 선언되지 않은 "material" criterion 아래). 두 계열은 두 criterion
-아래의 두 모집단이고, 정확히 위 전환 규칙의 이유로 따로 인용한다. review route나
-바인딩된 모델이 바뀌면 재도출한다.
+아래의 두 모집단이고, 정확히 위 전환 규칙의 이유로 따로 인용한다.
+`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/guides/coding-staged-workflow.md`의
+Review Loop에 있는 materiality 질문과 세기 전에 정리하는 규칙은 이 환경의
+2026-12-27 launcher-review loop에서 나왔다: 첫 라운드 finding 82건 중 42건이, 변경
+자신이 키우고 있던 표면에 라이브러리 criterion으로 선언한 두 packet에서 나왔고, 수정에
+대한 둘째 라운드가 4건을 더 냈는데 그중 1건이 결과를 틀리게 했고 3건은 모든 결과를
+그대로 두었다. 첫 라운드의 finding 하나는 어떤 reviewer도 돌릴 수 없는 플랫폼에 대해
+소스를 읽어서 나온 것이었고 실측 없이 제쳐졌다 — 세기 전에 정리하는 규칙이 다루는
+경우다. review route나 바인딩된 모델이 바뀌면 재도출한다.
