@@ -4,15 +4,20 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import datetime
+import fnmatch
 import hashlib
 import json
 import os
 import pathlib
+import re
+import select
 import shlex
 import shutil
 import signal
+import stat
 import string
 import subprocess
 import sys
@@ -455,27 +460,25 @@ DEEP_REVIEW_LEAD = (
     "Deep review: where the instructions of this session name the review-request "
     "guide, choose the perspectives and write the packets as it describes;"
 )
-# The deep review procedure, one text for every surface that states it: the deep-review
-# setup's contract, the output of `--print-deep-review` that the deep-review skill reads,
-# and the two shipped method descriptors, which a gate holds equal to it. The slots are
-# the method slots of the same names; `{command}` is the whole start of one reviewer, the
-# runner with its host, model and effort.
+# The deep review procedure of a session, one text for every surface that states it: the
+# deep-review setup's contract, and what `--review-choice` prints for a change that gets
+# the deep review, which is what the deep-review skill reads. It says what the session
+# does itself. Which family the reviewers run on, their model and what a failed one leads
+# to are the entry's to settle and to say (`run_review_command`), so the text names none
+# of them. `{command}` is the entry as the session types it, up to the folder.
 DEEP_REVIEW_PROCEDURE = (
     "one reviewer covers what the material states, and each further reviewer derives one "
-    "side the material leaves unstated. Start each reviewer by running {command} as a "
-    "fresh process, with a self-contained packet of its own on stdin and its "
-    "report on stdout. Write every path in a packet as an absolute path: a reviewer starts "
-    "in an empty folder of its own. When a reviewer exits with an error or an empty report, "
-    "read the cause its CLI states and act on it. A cause the user can clear, such as a "
-    "missing sign-in, goes to the user as a request, and the same reviewer runs again once "
-    "it is cleared. A cause that stays, such as a usage limit or a sign-in the user is "
-    "unable to complete, sends that perspective to the backup, the family of this session, "
-    "where the reviewer ran on the other one — the same command with the host and "
-    "frontier model of this session in place of {host} and {model} — and otherwise to "
-    "the report as uncovered. A failure with an unclear cause is run once more unchanged. "
-    "Name in the report each perspective that ran on the family of this session and each "
-    "uncovered one, with its cause. Require every finding to carry one of {severities}. "
-    "Re-check both sides of every finding and report coverage and uncertainty"
+    "side the material leaves unstated. Write one self-contained packet per reviewer as "
+    "NAME.md, the name in lowercase letters, digits and hyphens, into a new folder that "
+    "holds nothing else. Write every path in a packet as an absolute path: a reviewer "
+    "starts in an empty folder of its own. Require in each packet that every finding "
+    "carry one of {severities}. Then run {command} followed by the path of that folder, "
+    "in the background or with a time limit of an hour, and wait for it to end: it starts "
+    "every reviewer together, each a fresh process on a frontier-tier model at {effort} "
+    "effort, and one reviewer often takes ten minutes or more. "
+    "Its output says which settings it used, where the reviewers ran and how each one "
+    "ended, names the file that holds each report, and ends with the step that follows; "
+    "take that step"
 )
 
 # Each review setup decomposes into review routes. "native" is same-model
@@ -1560,6 +1563,26 @@ def reviewer_runner_command(host: str, model: str, effort: str) -> str:
     return shell_words([*parts, RUN_REVIEWER_FLAG, host, model, effort])
 
 
+def review_entry_command() -> str:
+    """What a session types to run the review entry, up to the folder: this launcher, named
+    as `reviewer_runner_command` names it, so the entry a session calls is the code that
+    described it, reading the profile that process read."""
+    parts = [sys.executable, str(pathlib.Path(__file__).resolve())]
+    if PINNED_CONFIG is not None:
+        parts += ["--config", str(PINNED_CONFIG)]
+    return shell_words([*parts, REVIEW_FLAG])
+
+
+def deep_review_text() -> str:
+    """The deep review procedure as a session reads it: the opening and the procedure,
+    with the entry of this launcher. It is one text for every session, because the entry
+    settles where the reviewers run."""
+    return f"{DEEP_REVIEW_LEAD} " + DEEP_REVIEW_PROCEDURE.format(
+        command=review_entry_command(), effort=DEEP_REVIEW_EFFORT,
+        severities=", ".join(SEVERITY_LADDER),
+    ) + "."
+
+
 def reviewer_argv(host: str, executable: str, model: str, effort: str, folder: str) -> list[str]:
     """The whole command line of one reviewer on `host`, working in `folder`.
 
@@ -1599,16 +1622,170 @@ def reviewer_argv(host: str, executable: str, model: str, effort: str, folder: s
     )
 
 
+class TerminationSignals:
+    """SIGTERM, SIGHUP and an interrupt, for a command that owns the processes it starts.
+    Each one ends the command through SystemExit, so its `finally` runs and ends what it
+    started. Inside `held()` a signal waits for the block to end, so a process the command
+    has just started is on its record before the command leaves. `stoppable()` marks the
+    part of the command a signal may stop: however that part ends, a signal that arrives
+    afterwards changes nothing, so the `finally` that follows runs whole.
+
+    A caller that ignores SIGCHLD hands that on, and the system then reaps each child as
+    it ends: its exit status reads as 0 and its number is free to name another process
+    while the command still signals it. The command reads the status of what it starts,
+    so it takes the default handling of SIGCHLD until `restore()`."""
+
+    def __init__(self) -> None:
+        self.pending: int | None = None
+        self.holding = False
+        # The command is on its way out: a signal has stopped it, or its stoppable part
+        # has ended.
+        self.leaving = False
+        self.previous: dict[int, Any] = {}
+        self.reaped_by_system: int | None = None
+        number = getattr(signal, "SIGCHLD", None)
+        if number is not None and signal.getsignal(number) == signal.SIG_IGN:
+            try:
+                signal.signal(number, signal.SIG_DFL)
+                self.reaped_by_system = number
+            except ValueError:
+                # Not the main thread: the caller owns signals.
+                pass
+        for name in ("SIGTERM", "SIGHUP", "SIGINT"):
+            number = getattr(signal, name, None)
+            if number is None:
+                continue
+            try:
+                self.previous[number] = signal.signal(number, self._stop)
+            except ValueError:
+                # Not the main thread: the caller owns signals, and `finally` still runs
+                # on every exit the command can see.
+                pass
+
+    def _stop(self, signum: int, _frame: Any) -> None:
+        if self.leaving:
+            return
+        if self.holding:
+            self.pending = self.pending or signum
+            return
+        self.leaving = True
+        raise SystemExit(128 + signum)
+
+    @contextlib.contextmanager
+    def held(self):
+        self.holding = True
+        try:
+            yield
+        finally:
+            self.holding = False
+        if self.pending is not None and not self.leaving:
+            self.leaving = True
+            raise SystemExit(128 + self.pending)
+
+    @contextlib.contextmanager
+    def stoppable(self):
+        try:
+            yield
+        except BaseException:
+            self.leaving = True
+            raise
+        self.leaving = True
+
+    def restore(self) -> None:
+        for number, handler in self.previous.items():
+            signal.signal(number, handler)
+        if self.reaped_by_system is not None:
+            signal.signal(self.reaped_by_system, signal.SIG_IGN)
+
+
+def ended_unreaped(process: subprocess.Popen, seconds: float | None) -> bool | None:
+    """Wait for a child to end, for `seconds` at most or without limit for None, and leave
+    it unreaped: until it is reaped its number names it and its process group and nothing
+    else. True once it has ended, False when the time ran out, and None where the platform
+    has no way to wait without reaping (native Windows)."""
+    if os.name == "nt" or not hasattr(os, "killpg"):
+        return None
+    if hasattr(os, "waitid"):
+        ended = os.WEXITED | os.WNOWAIT
+        if seconds is None:
+            os.waitid(os.P_PID, process.pid, ended)
+            return True
+        deadline = time.monotonic() + seconds
+        while os.waitid(os.P_PID, process.pid, ended | os.WNOHANG) is None:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+        return True
+    if hasattr(select, "kqueue"):
+        # macOS has `waitid` from Python 3.13 on; before that the kernel's queue says when
+        # the child has ended, and says so at once for one that already has.
+        queue = select.kqueue()
+        try:
+            exit_of_child = select.kevent(
+                process.pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                select.KQ_NOTE_EXIT,
+            )
+            return bool(queue.control([exit_of_child], 1, seconds))
+        finally:
+            queue.close()
+    return None
+
+
+def end_process_group(process: subprocess.Popen) -> int:
+    """End a process that was started as the leader of a session of its own, with every
+    process still in its group, and return its exit status. What a reviewer's CLI started
+    and left running holds the report file open, so it goes with the CLI.
+
+    The group is signalled only while its leader is not yet reaped: until then the
+    leader's number names this group and nothing else. Where the platform has no way to
+    wait for a process without reaping it (native Windows), the leader alone is ended and
+    what it started stays as it is."""
+    if process.returncode is not None:
+        return process.returncode
+
+    def signal_group(number: int) -> bool:
+        try:
+            os.killpg(process.pid, number)
+        except (ProcessLookupError, PermissionError):
+            # No member this user can signal is left: macOS answers with the second for a
+            # group whose members have all ended.
+            return False
+        return True
+
+    if ended_unreaped(process, 0) is None:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        return process.wait()
+    signal_group(signal.SIGTERM)
+    ended_unreaped(process, 10)
+    # macOS signals a group member by member, and a child whose parent was in the middle
+    # of fork gets none of it. macOS also answers that no member is left once all have
+    # ended, so there the kill is repeated until that answer.
+    deadline = time.monotonic() + 5
+    while (
+        signal_group(signal.SIGKILL) and sys.platform == "darwin"
+        and time.monotonic() < deadline
+    ):
+        time.sleep(0.01)
+    return process.wait()
+
+
 def run_reviewer_command(host: str, model: str, effort: str, config_path: pathlib.Path) -> int:
     """Run one reviewer to completion: packet on stdin, report on stdout, the CLI's exit
     status returned.
 
-    The runner makes the reviewer's folder, starts the host's CLI inside it, and removes
-    the folder when the CLI exits or a signal it handles (SIGTERM, SIGHUP) stops the
-    runner, so the report reaches the caller through stdout. A folder it cannot remove,
-    such as one holding a directory the reviewer made read-only, stays, and one line on
-    stderr names it. A stop that gives the process no turn, such as SIGKILL or the
-    process termination of native Windows, leaves the folder and the CLI as they were."""
+    The runner makes the reviewer's folder, starts the host's CLI inside it as the leader
+    of a session of its own, and when the CLI exits or a signal it handles (SIGTERM,
+    SIGHUP, an interrupt) stops the runner, it ends what is left of that process group and
+    removes the folder, so the report reaches the caller through stdout and nothing the
+    reviewer started writes to it afterwards. A folder it cannot remove, such as one
+    holding a directory the reviewer made read-only, stays, and one line on stderr names
+    it. A stop that gives the process no turn, such as SIGKILL or the process termination
+    of native Windows, leaves the folder and the CLI as they were."""
     if host not in LAUNCH_HOSTS:
         raise LaunchError(
             f"no reviewer runs on host {host!r}; known hosts: {', '.join(LAUNCH_HOSTS)}"
@@ -1621,84 +1798,1434 @@ def run_reviewer_command(host: str, model: str, effort: str, config_path: pathli
             "reviewer runs under its tool list alone",
             file=sys.stderr,
         )
-
-    def stop(signum: int, _frame: Any) -> NoReturn:
-        raise SystemExit(128 + signum)
-
-    restore = {}
-    for name in ("SIGTERM", "SIGHUP"):
-        number = getattr(signal, name, None)
-        if number is not None:
-            try:
-                restore[number] = signal.signal(number, stop)
-            except ValueError:
-                # Not the main thread: the caller owns signals, and `finally` still runs
-                # on every exit this function can see.
-                pass
-    folder = tempfile.mkdtemp(prefix="reviewer-")
+    signals = TerminationSignals()
+    folder = None
     process = None
+    status = 1
     try:
-        process = subprocess.Popen(
-            reviewer_argv(host, executable, model, effort, folder), cwd=folder
-        )
-        return process.wait()
-    finally:
-        if process is not None and process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
+        with signals.stoppable():
+            with signals.held():
+                folder = tempfile.mkdtemp(prefix="reviewer-")
+                process = subprocess.Popen(
+                    reviewer_argv(host, executable, model, effort, folder), cwd=folder,
+                    env=environment_without_review_settings(),
+                    start_new_session=os.name != "nt",
+                )
+            # Wait for the CLI and leave it unreaped: `end_process_group` reaps it once
+            # what it left running is gone.
+            if ended_unreaped(process, None) is None:
                 process.wait()
-        shutil.rmtree(folder, ignore_errors=True)
-        if os.path.lexists(folder):
-            print(
-                f"agent-launch: the reviewer's folder could not be removed: {folder}",
-                file=sys.stderr,
-            )
-        for number, handler in restore.items():
-            signal.signal(number, handler)
+    finally:
+        if process is not None:
+            status = end_process_group(process)
+        if folder is not None:
+            shutil.rmtree(folder, ignore_errors=True)
+            if os.path.lexists(folder):
+                print(
+                    f"agent-launch: the reviewer's folder could not be removed: {folder}",
+                    file=sys.stderr,
+                )
+        signals.restore()
+    return status
 
 
-PRINT_DEEP_REVIEW_FLAG = "--print-deep-review"
+REVIEW_FLAG = "--review"
+BACKUP_FLAG = "--backup"
+# The entry's own files in a review folder, beside the packets. A packet is NAME.md; its
+# report is NAME.report.md and what its reviewer wrote on stderr is NAME.stderr.
+REVIEW_STATUS_NAME = "status.json"
+REVIEW_STATUS_SCHEMA = 1
+# The file whose lock one run holds while it works on the folder.
+REVIEW_LOCK_NAME = "status.json.lock"
+REVIEW_REPORT_SUFFIX = ".report.md"
+REVIEW_STDERR_SUFFIX = ".stderr"
+REVIEW_PACKET_SUFFIX = ".md"
+REVIEW_NAME_CHARACTERS = frozenset(string.ascii_lowercase + string.digits + "-")
+# What each host puts in the environment of the shell its tools run. A command a session
+# runs reads it to know which host that session is on.
+SESSION_HOST_SIGNS = {"claude": "CLAUDE_CODE_SESSION_ID", "codex": "CODEX_THREAD_ID"}
+# What the entry prints after the reviewers' rows: the step that follows for the session.
+REVIEW_NEXT_COMPLETE = (
+    "Re-check both sides of every finding against the sources, then report the findings "
+    "that stand, what was covered, what stays uncertain, and the Settings and Reviewers "
+    "lines above."
+)
+REVIEW_NEXT_MISSING = (
+    "For each reviewer without a report, read the cause in its stderr file. A cause the "
+    "user can clear, such as a missing sign-in: ask the user, and run the same command "
+    "again once it is cleared. A cause that stays, such as a usage limit or a sign-in the "
+    f"user is unable to complete: run the same command with {BACKUP_FLAG} NAME added for "
+    "that reviewer, which moves it to the family of this session; a reviewer whose row "
+    "already names the host of this session stays uncovered. An unclear cause: run the "
+    "same command once more. Report each reviewer that ran on the family of this session "
+    "and each uncovered one, with its cause."
+)
+REVIEW_NEXT_MOVED = (
+    "{folder} was moved or replaced while the reviewers ran, so the reports are in the "
+    "folder this command opened, wherever it is now. Put that folder back at that path "
+    "and run the same command again: it starts no reviewer whose report is there."
+)
 
 
-def print_deep_review_command(host: str, config_path: pathlib.Path) -> int:
-    """Print the deep review procedure for a session on `host`, with the reviewer command
-    this installation resolves. It is what the deep-review skill reads. It reads the
-    profile's tiers for the host and asks for the other family, so it equals what a
-    launch carries after the sentence that says when where the launch does the same, as
-    the shipped deep presets do; a launch that asks for the same family, or binds other
-    tiers, carries its own procedure."""
-    if host not in LAUNCH_HOSTS:
+# The review settings of a launch, carried in the environment of its session and in its
+# pin, so the entry starts the reviewers that launch settled on.
+REVIEW_SETTINGS_ENV = "AGENT_LAUNCH_REVIEW"
+REVIEW_SETTINGS_SCHEMA = 1
+
+
+def review_settings_value(plan: dict[str, Any], config_path: pathlib.Path) -> str:
+    """REVIEW_SETTINGS_ENV for a launch: its host, the profile it read, the family its deep
+    reviewers run on and the frontier model bound on each host. The family is the one the
+    launch asked for where its setup has the deep route, and the other family elsewhere:
+    a setup without that route asks nothing about deep reviewers, and its session reaches
+    them when its user asks for the deep review. Whether the other host's CLI is there is
+    read when a review runs."""
+    frontier = {}
+    for host, tiers in (
+        (plan["host"], plan.get("tiers")), (REVIEW_HOST[plan["host"]], plan.get("review_tiers")),
+    ):
+        model = (tiers or {}).get("frontier", {}).get("model")
+        if isinstance(model, str) and model:
+            frontier[host] = model
+    family = "cross"
+    if "deep" in REVIEW_ROUTES.get(plan.get("review_setup"), ()):
+        family = plan.get("review_family_requested", plan.get("review_family", "cross"))
+    return json.dumps({
+        "schema": REVIEW_SETTINGS_SCHEMA, "host": plan["host"],
+        "config": str(config_path.expanduser().absolute()), "family": family, "frontier": frontier,
+    }, separators=(",", ":"))
+
+
+def environment_without_review_settings() -> dict[str, str]:
+    """This process's environment for a session that carries no review settings of its
+    own: a bare launch, and a resume before its pin's values are set."""
+    return {name: value for name, value in os.environ.items() if name != REVIEW_SETTINGS_ENV}
+
+
+def read_review_settings(value: str, source: str) -> dict[str, Any]:
+    """The settings one REVIEW_SETTINGS_ENV value holds. A value this launcher does not
+    read, such as one written under another schema, is refused as it stands."""
+    try:
+        settings = json.loads(value)
+    except ValueError:
+        settings = None
+    frontier = settings.get("frontier") if isinstance(settings, dict) else None
+    sound = (
+        isinstance(frontier, dict) and settings.get("schema") == REVIEW_SETTINGS_SCHEMA
+        and settings.get("host") in LAUNCH_HOSTS and settings.get("family") in ("cross", "same")
+        and isinstance(settings.get("config"), str)
+        and pathlib.Path(settings["config"]).is_absolute()
+        and all(host in LAUNCH_HOSTS and isinstance(model, str) and model
+                for host, model in frontier.items())
+    )
+    if not sound:
         raise LaunchError(
-            f"no session runs on host {host!r}; known hosts: {', '.join(LAUNCH_HOSTS)}"
+            f"the review settings in the {source} are not ones this launcher reads; start "
+            f"the session with this launcher again, or unset {REVIEW_SETTINGS_ENV} to "
+            f"review with the installed profile"
         )
-    config = load_config(config_path)
+    return settings
+
+
+def settings_review_plan(settings: dict[str, Any]) -> dict[str, Any]:
+    """The review part of a plan from a launch's settings: its host and family, the
+    frontier models it bound, and the backends of the profile it read."""
+    host = settings["host"]
+    config = load_config(pathlib.Path(settings["config"]))
+    family, _, _ = effective_review_family(config, host, settings["family"])
+    tiers = {
+        name: {"frontier": {"model": model}} for name, model in settings["frontier"].items()
+    }
+    if host not in tiers:
+        raise LaunchError(f"the launch of this session bound no frontier tier on {host}")
+    if REVIEW_HOST[host] not in tiers:
+        # The launch bound no model there, so no reviewer of this session starts there,
+        # whatever the profile holds by now.
+        family = "same"
+    return {
+        "host": host, "review_host": REVIEW_HOST[host], "review_family": family,
+        "review_family_requested": settings["family"],
+        "tiers": tiers[host], "review_tiers": tiers.get(REVIEW_HOST[host], {}),
+        "backends": config.get("backends", {}),
+    }
+
+
+def calling_session_review(
+    named_host: str | None, config_path: pathlib.Path, env: dict[str, str]
+) -> tuple[str, pathlib.Path, dict[str, Any]]:
+    """Where the review settings of the calling session came from, the profile they read,
+    and the review part of its plan. Three places, in this order:
+
+    the session's environment, which a launch fills and a resume through the launcher
+    fills again; the pin of the session the shell's host sign names, for a session whose
+    environment reaches its shell filtered or that was resumed by the host alone; the
+    profile at `config_path` with the other family asked for, for a session no launch of
+    this launcher started. The first one that holds settings for the host this session is
+    known to run on decides, and the caller prints which it was."""
+    signed = [host for host, sign in SESSION_HOST_SIGNS.items() if env.get(sign)]
+    if named_host is None and len(signed) > 1:
+        # Two signs settle nothing, and settings found in such a shell may be either
+        # session's: the command asks for the host before it reads them.
+        calling_session_host(named_host, env)
+    known = named_host or (signed[0] if len(signed) == 1 else None)
+    carried = env.get(REVIEW_SETTINGS_ENV)
+    if carried:
+        settings = read_review_settings(carried, "environment of this session")
+        if known in (None, settings["host"]):
+            return "launch environment", pathlib.Path(settings["config"]), settings_review_plan(settings)
+    host = calling_session_host(named_host, env)
+    if host in signed and private_instructions_enabled():
+        session_id = env[SESSION_HOST_SIGNS[host]]
+        store = instructions_store()
+        import instructions_session
+        instructions_session.raise_on_termination()
+        try:
+            recorded = instructions_session.pinned_launch_environment(
+                store.state_root, host, session_id
+            ).get(REVIEW_SETTINGS_ENV)
+        except instructions_session.SessionError:
+            recorded = None
+        if recorded:
+            settings = read_review_settings(recorded, f"pin of {host} session {session_id}")
+            if settings["host"] == host:
+                return (
+                    f"launch record of {host} session {session_id}",
+                    pathlib.Path(settings["config"]), settings_review_plan(settings),
+                )
+    profile = PINNED_CONFIG or config_path
+    return f"installed profile {profile}", profile, profile_review_plan(host, load_config(config_path))
+
+
+def calling_session_host(named: str | None, env: dict[str, str]) -> str:
+    """The host of the session that runs this command: the one it names, or the one whose
+    sign its shell carries. A shell that carries both signs or neither settles nothing,
+    and the command asks for the name."""
+    if named:
+        return named
+    signed = [host for host, sign in SESSION_HOST_SIGNS.items() if env.get(sign)]
+    if len(signed) != 1:
+        raise LaunchError(
+            f"name the host of this session after the folder, {' or '.join(LAUNCH_HOSTS)}: "
+            f"its environment carries {'the signs of both hosts' if signed else 'no host sign'}"
+        )
+    return signed[0]
+
+
+def profile_review_plan(host: str, config: dict[str, Any]) -> dict[str, Any]:
+    """The review part of a plan for a session on `host`, from the profile alone: the
+    profile's tiers for the host and the other family asked for. It is what a session
+    that carries no launch settings reviews with."""
     tiers = config.get("hosts", {}).get(host, {}).get("tiers")
     if not isinstance(tiers, dict):
         raise LaunchError(f"host {host!r} is not configured in this profile")
     validate_host_tiers(host, tiers)
     family, review_tiers, _ = effective_review_family(config, host, "cross")
-    plan = {
+    return {
         "host": host, "review_host": REVIEW_HOST[host], "review_family": family,
         "review_family_requested": "cross",
         "tiers": tiers, "review_tiers": review_tiers,
         "backends": config.get("backends", {}),
     }
-    if deep_review_command(plan) is None:
+
+
+class ReviewFolder:
+    """A review folder, held open. A reviewer can write wherever its sandbox lets it, which
+    on Codex includes the temporary folders, so a review folder made there is within a
+    reviewer's reach: it could put a link among the entries, or put a link where the
+    folder was. Every read, removal and write of the entry therefore happens inside the
+    folder as it was opened and follows no link. An entry that is a link reads as absent,
+    and a file of the entry's own is removed and then made exclusively, so nothing is
+    written through what someone else put there. Where the platform has no calls
+    relative to an open folder (native Windows), the same steps go by path."""
+
+    def __init__(self, path: pathlib.Path) -> None:
+        self.path = path
+        if path.is_symlink() or not path.is_dir():
+            raise LaunchError(
+                f"{path} is not a folder of its own: write one packet per reviewer as NAME"
+                f"{REVIEW_PACKET_SUFFIX} in a new folder and name that folder"
+            )
+        self.descriptor: int | None = None
+        self.claimed: int | None = None
+        relative = {os.open, os.unlink, os.rename, os.stat} <= os.supports_dir_fd
+        if relative and os.listdir in os.supports_fd:
+            flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+            try:
+                self.descriptor = os.open(path, flags)
+            except OSError as exc:
+                raise LaunchError(f"cannot open the folder {path}: {exc.strerror or exc}") from exc
+
+    def _at(self, name: str) -> tuple[str, dict[str, int]]:
+        if self.descriptor is None:
+            return str(self.path / name), {}
+        return name, {"dir_fd": self.descriptor}
+
+    def names(self) -> list[str]:
+        return sorted(os.listdir(self.path if self.descriptor is None else self.descriptor))
+
+    def kind(self, name: str) -> str:
+        """`file`, `link`, `absent` or `other`: the entry itself, not what a link names."""
+        where, at = self._at(name)
+        try:
+            mode = os.lstat(where, **at).st_mode
+        except OSError:
+            return "absent"
+        return "link" if stat.S_ISLNK(mode) else "file" if stat.S_ISREG(mode) else "other"
+
+    def read(self, name: str) -> bytes | None:
+        """What a file of the folder holds, or None for an entry that is absent or is not
+        a file of its own."""
+        if self.kind(name) != "file":
+            return None
+        where, at = self._at(name)
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        try:
+            descriptor = os.open(where, flags | getattr(os, "O_BINARY", 0), **at)
+        except OSError:
+            return None
+        with os.fdopen(descriptor, "rb") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                return None
+            return source.read()
+
+    def own(self, name: str) -> int:
+        """A new, empty file of the entry's own, as a descriptor open for writing. What was
+        there is removed and the file is then made exclusively: a link is removed as a
+        link, and one put back before the file is made fails the call."""
+        where, at = self._at(name)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            try:
+                os.unlink(where, **at)
+            except FileNotFoundError:
+                pass
+            return os.open(where, flags | getattr(os, "O_BINARY", 0), 0o600, **at)
+        except OSError as exc:
+            raise LaunchError(
+                f"cannot make {self.path / name} as a new file ({exc.strerror or exc}); "
+                f"remove what is there and run this command again"
+            ) from exc
+
+    def replace(self, source: str, target: str) -> None:
+        if self.descriptor is None:
+            os.replace(self.path / source, self.path / target)
+        else:
+            os.replace(
+                source, target, src_dir_fd=self.descriptor, dst_dir_fd=self.descriptor
+            )
+
+    def claim(self, config_path: pathlib.Path) -> None:
+        """Take the folder for this run, until the process ends. Two runs on one folder
+        would each write the other's reports and status, so the second is refused while
+        the first is at work."""
+        where, at = self._at(REVIEW_LOCK_NAME)
+        flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            self.claimed = os.open(where, flags | getattr(os, "O_BINARY", 0), 0o600, **at)
+        except OSError as exc:
+            raise LaunchError(
+                f"cannot open {self.path / REVIEW_LOCK_NAME} ({exc.strerror or exc}); remove "
+                f"what is there and run this command again"
+            ) from exc
+        locks = lock_platform(config_path).file_locks
+        try:
+            locks.flock(self.claimed, locks.LOCK_EX | locks.LOCK_NB)
+        except BlockingIOError as exc:
+            raise LaunchError(
+                f"another run of this command is at work on {self.path}; wait for it to "
+                f"end, then run this command again"
+            ) from exc
+        except OSError as exc:
+            raise LaunchError(
+                f"cannot lock {self.path / REVIEW_LOCK_NAME} ({exc.strerror or exc}); use a "
+                f"folder on a file system that takes file locks"
+            ) from exc
+
+    def in_place(self) -> bool:
+        """Whether the path this folder was opened by still names it."""
+        if self.descriptor is None:
+            return True
+        try:
+            there = os.lstat(self.path)
+        except OSError:
+            return False
+        here = os.fstat(self.descriptor)
+        return (there.st_dev, there.st_ino) == (here.st_dev, here.st_ino)
+
+    def close(self) -> None:
+        for name in ("descriptor", "claimed"):
+            if getattr(self, name) is not None:
+                os.close(getattr(self, name))
+                setattr(self, name, None)
+
+
+def review_packets(held: ReviewFolder) -> dict[str, bytes]:
+    """The packets of a review folder by reviewer name. Every entry of the folder is a
+    packet NAME.md, one of the entry's own files for a packet that is there, or the
+    reason nothing starts: a file that looks like a packet and is left out would be a
+    perspective nobody reviewed."""
+    folder = held.path
+    kinds = {name: held.kind(name) for name in held.names()}
+
+    def reviewer_name(name: str, suffix: str) -> str | None:
+        stem = name[: -len(suffix)] if name.endswith(suffix) else ""
+        valid = stem and stem[0] != "-" and set(stem) <= REVIEW_NAME_CHARACTERS
+        return stem if valid else None
+
+    links = [name for name, kind in kinds.items() if kind == "link"]
+    if links:
+        raise LaunchError(
+            f"{folder} holds links: {', '.join(links)}. Every entry of a review folder is "
+            f"a file of its own; remove each link, or put the file it names in its place"
+        )
+    packets: dict[str, bytes] = {}
+    own = []
+    strays = []
+    for name, kind in kinds.items():
+        own_names = (REVIEW_STATUS_NAME, REVIEW_STATUS_NAME + ".tmp", REVIEW_LOCK_NAME)
+        if name in own_names and kind == "file":
+            continue
+        produced = next(
+            (stem for suffix in (REVIEW_REPORT_SUFFIX, REVIEW_STDERR_SUFFIX)
+             if (stem := reviewer_name(name, suffix))),
+            None,
+        )
+        if produced and kind == "file":
+            own.append((name, produced))
+            continue
+        packet = reviewer_name(name, REVIEW_PACKET_SUFFIX)
+        body = held.read(name) if packet else None
+        if body is not None:
+            packets[packet] = body
+            continue
+        strays.append(name)
+    strays += [name for name, stem in own if stem not in packets]
+    if strays:
+        raise LaunchError(
+            f"{folder} holds entries that are neither a packet nor this command's output "
+            f"for a packet that is there: {', '.join(sorted(strays))}. A packet is NAME"
+            f"{REVIEW_PACKET_SUFFIX}, the name in lowercase letters, digits and hyphens"
+        )
+    if not packets:
+        raise LaunchError(f"{folder} holds no packet: write one NAME{REVIEW_PACKET_SUFFIX} per reviewer")
+    empty = sorted(name for name, body in packets.items() if not body.strip())
+    if empty:
+        raise LaunchError(f"empty packet in {folder}: {', '.join(empty)}")
+    return packets
+
+
+def read_review_status(held: ReviewFolder) -> dict[str, dict[str, Any]]:
+    """What earlier runs on this folder recorded for each reviewer, or nothing for a folder
+    run for the first time. A file this command did not write is refused as it stands."""
+    path = held.path / REVIEW_STATUS_NAME
+    if held.kind(REVIEW_STATUS_NAME) == "absent":
+        return {}
+    try:
+        data = json.loads((held.read(REVIEW_STATUS_NAME) or b"").decode("utf-8"))
+    except ValueError as exc:
+        raise LaunchError(f"cannot read {path}: {exc}; use a new folder") from exc
+    reviewers = data.get("reviewers") if isinstance(data, dict) else None
+
+    def sound_entry(entry: Any) -> bool:
+        if not (
+            isinstance(entry, dict) and isinstance(entry.get("packet_sha256"), str)
+            and entry.get("state") in ("ok", "failed")
+            and isinstance(entry.get("attempts"), list)
+            and all(
+                isinstance(attempt, dict) and isinstance(attempt.get("host"), str)
+                for attempt in entry["attempts"]
+            )
+        ):
+            return False
+        if entry["state"] != "ok":
+            return True
+        # This command writes `ok` with the attempt that earned it, and no other way.
+        last = entry["attempts"][-1] if entry["attempts"] else {}
+        return last.get("exit") == 0 and isinstance(last.get("report_sha256"), str)
+
+    sound = (
+        isinstance(reviewers, dict) and data.get("schema") == REVIEW_STATUS_SCHEMA
+        and all(sound_entry(entry) for entry in reviewers.values())
+    )
+    if not sound:
+        raise LaunchError(f"{path} is not a status file this command wrote; use a new folder")
+    return reviewers
+
+
+def write_review_status(held: ReviewFolder, reviewers: dict[str, dict[str, Any]]) -> None:
+    scratch = REVIEW_STATUS_NAME + ".tmp"
+    with os.fdopen(held.own(scratch), "w", encoding="utf-8") as out:
+        out.write(
+            json.dumps({"schema": REVIEW_STATUS_SCHEMA, "reviewers": reviewers}, indent=2) + "\n"
+        )
+    held.replace(scratch, REVIEW_STATUS_NAME)
+
+
+def review_row(name: str, entry: dict[str, Any], folder: pathlib.Path | None) -> str:
+    """One reviewer's line of the entry's output: its state, the seat and outcome of its
+    last attempt, and the file to read next. `folder` is None where the path the folder
+    was opened by names something else by now, and the row then names the file alone."""
+    def named(suffix: str) -> str:
+        return f"{name}{suffix}" if folder is None else str(folder / f"{name}{suffix}")
+
+    attempts = entry["attempts"]
+    if not attempts:
+        return f"{name}: {entry['state']} — no attempt yet"
+    last = attempts[-1]
+    seat = f"{last['host']} {last.get('model', '')} {last.get('effort', '')}".rstrip()
+    outcome = (
+        f"{seat}, exit {last.get('exit')}, report {last.get('report_bytes', 0)} bytes, "
+        f"attempt {len(attempts)}, {last.get('seconds', 0)} s"
+    )
+    # What the status file holds is shown as one line: a file in a folder a reviewer can
+    # reach is not the entry's alone.
+    if entry["state"] == "ok":
+        return review_shown(f"{name}: ok — {outcome} — {named(REVIEW_REPORT_SUFFIX)}")
+    return review_shown(f"{name}: failed — {outcome} — stderr {named(REVIEW_STDERR_SUFFIX)}")
+
+
+def reviewers_line(
+    reviewers: dict[str, dict[str, Any]], plan: dict[str, Any], seat: str, models: dict[str, str]
+) -> str:
+    """The Reviewers line of the entry's output: where the reviewers ran, from the last
+    attempt of each. One seat for all of them is named alone; where a backup moved some,
+    each seat is followed by the reviewers whose last attempt ran there."""
+    host = plan["host"]
+    cause = deep_review_cause(plan)
+
+    def where(on: str) -> str:
+        if on != host:
+            return "the other family"
+        if on != seat:
+            return f"the family of this session, moved there with {BACKUP_FLAG}"
+        if cause:
+            return f"the family of this session: {cause}"
+        return "the family of this session, as its launch asked"
+
+    ran: dict[tuple[str, str], list[str]] = {}
+    for name, entry in reviewers.items():
+        if entry["attempts"]:
+            last = entry["attempts"][-1]
+            ran.setdefault((last["host"], last.get("model", "")), []).append(name)
+    if not ran:
+        ran[(seat, models[seat])] = []
+    parts = [
+        f"{on} {model} {DEEP_REVIEW_EFFORT}, {where(on)}"
+        + (f": {', '.join(names)}" if len(ran) > 1 else "")
+        for (on, model), names in sorted(ran.items(), key=lambda item: item[0][0] != seat)
+    ]
+    return review_shown("Reviewers: " + "; ".join(parts))
+
+
+def run_review_command(
+    folder_name: str, backups: list[str], named_host: str | None, config_path: pathlib.Path
+) -> int:
+    """Run the deep review of one folder of packets: one reviewer per packet, every one a
+    fresh process of this launcher's runner at the frontier model of its seat and
+    DEEP_REVIEW_EFFORT, all started together. Each report lands beside its packet, and
+    stdout says which settings were used, where the reviewers ran, how each one ended,
+    and the step that follows.
+
+    A reviewer is done when its last attempt ended with status 0 and the report beside
+    its packet is the one that attempt wrote and says something, for the packet as it
+    reads now. Run again on the same folder, the entry starts the reviewers that are not
+    done, each on the seat of its last attempt where that seat still starts a reviewer;
+    one named with BACKUP_FLAG starts on the host of this session. One run works on a
+    folder at a time. The status is 0 when every packet has its report, 1 when one is
+    without, and a refusal (2) starts nothing."""
+    folder = pathlib.Path(folder_name).expanduser().absolute()
+    held = ReviewFolder(folder)
+    packets = review_packets(held)
+    source, profile, plan = calling_session_review(named_host, config_path, dict(os.environ))
+    host = plan["host"]
+    seat = deep_review_seat(plan)
+    if deep_seat_command(plan, seat) is None:
         raise LaunchError(
             f"this profile starts no deep reviewer for a session on {host}: neither host's "
             f"CLI resolves ({', '.join(LAUNCH_HOSTS)})"
         )
-    procedure = deep_review_procedure(plan)
-    cause = deep_review_cause(plan)
-    if cause:
-        procedure = (
-            f"{cause[0].upper()}{cause[1:]}, so the reviewers run on the family of this "
-            f"session. {procedure}"
+    # The seats a reviewer of this run can start on: the route's seat and, for a backup,
+    # the session's own host. A host outside them decides nothing here.
+    models = {
+        on: deep_reviewer_model(on, plan["tiers"] if on == host else plan["review_tiers"])
+        for on in dict.fromkeys((seat, host))
+    }
+    unknown = sorted(set(backups) - set(packets))
+    if unknown:
+        raise LaunchError(
+            f"{BACKUP_FLAG} names no packet of {folder}: {', '.join(unknown)}; its packets "
+            f"are {', '.join(sorted(packets))}"
         )
-    print(procedure)
+    # The folder is claimed once the command line and the settings are known to be ones
+    # this run can act on, so a refusal before this point leaves the folder as it was.
+    held.claim(config_path)
+    recorded = read_review_status(held)
+
+    reviewers: dict[str, dict[str, Any]] = {}
+    starts: dict[str, str] = {}
+    for name, body in sorted(packets.items()):
+        digest = hashlib.sha256(body).hexdigest()
+        entry = recorded.get(name)
+        if entry is None or entry["packet_sha256"] != digest:
+            entry = {"packet_sha256": digest, "state": "failed", "attempts": []}
+        reviewers[name] = entry
+        report = held.read(f"{name}{REVIEW_REPORT_SUFFIX}") or b""
+        last = entry["attempts"][-1] if entry["attempts"] else {}
+        done = (
+            entry["state"] == "ok" and bool(report.strip())
+            and hashlib.sha256(report).hexdigest() == last.get("report_sha256")
+        )
+        if done:
+            continue
+        entry["state"] = "failed"
+        if name in backups:
+            starts[name] = host
+        else:
+            starts[name] = last["host"] if last.get("host") in models else seat
+
+    signals = TerminationSignals()
+    runner = [sys.executable, str(pathlib.Path(__file__).resolve()), "--config", str(profile)]
+    running: dict[str, tuple[subprocess.Popen, float]] = {}
+    ended: set[str] = set()
+
+    def record(name: str) -> None:
+        """Enter a reviewer that has exited into the status file, as soon as it has: a
+        stop that gives this process no turn then leaves the finished ones recorded."""
+        with signals.held():
+            process, began = running[name]
+            report = held.read(f"{name}{REVIEW_REPORT_SUFFIX}") or b""
+            said = len(report.strip())
+            entry = reviewers[name]
+            entry["attempts"].append({
+                "host": starts[name], "model": models[starts[name]],
+                "effort": DEEP_REVIEW_EFFORT, "exit": process.returncode,
+                "report_bytes": said, "report_sha256": hashlib.sha256(report).hexdigest(),
+                "seconds": round(time.monotonic() - began),
+            })
+            entry["state"] = "ok" if process.returncode == 0 and said else "failed"
+            ended.add(name)
+            write_review_status(held, reviewers)
+
+    # Everything that can refuse happens before the first reviewer starts: each output
+    # file is made, and the status file says which reviewers are without a report, so a
+    # run that is cut off leaves no earlier `ok` standing beside a report it did not make.
+    outputs: dict[str, tuple[int, int]] = {}
+    try:
+        for name in starts:
+            report_file = held.own(f"{name}{REVIEW_REPORT_SUFFIX}")
+            try:
+                outputs[name] = (report_file, held.own(f"{name}{REVIEW_STDERR_SUFFIX}"))
+            except LaunchError:
+                os.close(report_file)
+                raise
+        write_review_status(held, reviewers)
+    except LaunchError:
+        for report_file, errors_file in outputs.values():
+            os.close(report_file)
+            os.close(errors_file)
+        signals.restore()
+        raise
+
+    try:
+        with signals.stoppable():
+            for name, on in starts.items():
+                report_file, errors_file = outputs.pop(name)
+                # The reviewer reads the packet as it was read above, through a file of the
+                # entry's own that is gone once the reviewer holds it.
+                with (
+                    tempfile.TemporaryFile() as packet,
+                    os.fdopen(report_file, "wb") as report,
+                    os.fdopen(errors_file, "wb") as errors,
+                ):
+                    packet.write(packets[name])
+                    packet.seek(0)
+                    with signals.held():
+                        running[name] = (
+                            subprocess.Popen(
+                                [*runner, RUN_REVIEWER_FLAG, on, models[on], DEEP_REVIEW_EFFORT],
+                                stdin=packet, stdout=report, stderr=errors,
+                            ),
+                            time.monotonic(),
+                        )
+            while len(ended) < len(running):
+                for name, (process, _) in running.items():
+                    if name not in ended and process.poll() is not None:
+                        record(name)
+                if len(ended) < len(running):
+                    time.sleep(0.2)
+    finally:
+        for report_file, errors_file in outputs.values():
+            os.close(report_file)
+            os.close(errors_file)
+        left = [name for name in running if name not in ended]
+        for name in left:
+            if running[name][0].poll() is None:
+                running[name][0].terminate()
+        for name in left:
+            try:
+                running[name][0].wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                running[name][0].kill()
+                running[name][0].wait()
+        for name in left:
+            record(name)
+        signals.restore()
+
+    # A packet that reads differently by now was reviewed as it read before: its reviewer
+    # is not done for the packet as it reads now.
+    changed = {
+        name for name, entry in reviewers.items()
+        if hashlib.sha256(held.read(f"{name}{REVIEW_PACKET_SUFFIX}") or b"").hexdigest()
+        != entry["packet_sha256"]
+    }
+    in_place = held.in_place()
+    print(f"Settings: {source}")
+    print(reviewers_line(reviewers, plan, seat, models))
+    for name, entry in reviewers.items():
+        if name in changed:
+            print(
+                f"{name}: changed — its packet reads differently from when its reviewer "
+                f"started; run the same command again to review it as it reads now"
+            )
+        else:
+            print(review_row(name, entry, folder if in_place else None))
+    if not in_place:
+        print(REVIEW_NEXT_MOVED.format(folder=folder))
+        return 1
+    complete = not changed and all(entry["state"] == "ok" for entry in reviewers.values())
+    print(REVIEW_NEXT_COMPLETE if complete else REVIEW_NEXT_MISSING)
+    return 0 if complete else 1
+
+
+REVIEW_CHOICE_FLAG = "--review-choice"
+REVIEW_ANSWERS_FLAG = "--yes-to"
+REVIEW_BUILTIN_STEPS = "Run the built-in code review of this CLI on the target."
+REVIEW_QUESTIONS = (
+    "Answer each with yes or no, and keep the fact each answer rests on for your report.\n"
+    "L1: reverting this change leaves someone affected in the changed state (a published "
+    "package, deleted user files, a changed stored format).\n"
+    "L2: whether the change is right depends on something the checks that ran leave "
+    "uncovered: ordering against another process, a real CLI or model that tests replace "
+    "with a stand-in, an operating system the checks ran without.\n"
+    "L3: a value that decides who may do what changes: permission, signing, "
+    "authentication.\n"
+    "L4: a fix for the same symptom already failed in this work.\n"
+    f"Then run this command again with {REVIEW_ANSWERS_FLAG} and the names of the answers "
+    f"that are yes, as in {REVIEW_ANSWERS_FLAG} L2,L4, or with {REVIEW_ANSWERS_FLAG} none."
+)
+REVIEW_SESSION_QUESTIONS = ("L1", "L2", "L3", "L4")
+REVIEW_CODE_QUESTIONS = ("K1", "K2", "K3", "K4")
+REVIEW_TARGET_FORMS = "`uncommitted`, `base REF`, `commit SHA` or `files PATH...`"
+# The optional file at the git top level that adds to what the code questions look for.
+REVIEW_DECLARATION_NAME = ".agent-launch.toml"
+REVIEW_DECLARATION_TABLE = "review_answers"
+REVIEW_TEST_PATH = re.compile(
+    r"(^|/)tests?/|(^|/)__tests__/|(^|/)test_[^/]*$|_test\.[A-Za-z0-9]+$"
+    r"|\.test\.[A-Za-z0-9]+$|(^|/)spec/|_spec\.[A-Za-z0-9]+$|\.spec\.[A-Za-z0-9]+$"
+)
+REVIEW_DOCUMENT_SUFFIXES = (
+    ".md", ".markdown", ".rst", ".txt", ".adoc", ".html", ".htm", ".svg", ".jsonl",
+    ".csv", ".tsv", ".lock",
+)
+# The calls K1 looks for, as text on a changed line: a file or folder removed, renamed,
+# moved or cut short, and the git commands that discard work. The list is what the
+# question means; a repository adds its own in its declaration.
+REVIEW_DESTRUCTIVE_CALLS = tuple(re.compile(pattern) for pattern in (
+    r"shutil\.rmtree", r"\.unlink\s*\(", r"os\.remove\s*\(", r"os\.removedirs\s*\(",
+    r"os\.rmdir\s*\(", r"os\.replace\s*\(", r"os\.rename\s*\(", r"shutil\.move\s*\(",
+    r"\.truncate\s*\(", r"\brm\s+[^=\s]", r"\bgit\s+push\b.*(--force|\s-f\b)",
+    r"\bpush\s+--force", r"\breset\s+--hard", r"\bgit\s+clean\s+-[A-Za-z]*f",
+    r"\bRemove-Item\b",
+    r"\bfs\.(rm|rmSync|unlink|unlinkSync|rmdir|rmdirSync|rename|renameSync)\s*\(",
+    r"\bos\.(Remove|RemoveAll|Rename)\s*\(",
+    r"\bfs::(remove_file|remove_dir|remove_dir_all|rename)\s*\(",
+))
+# A public name: a quoted option literal, or an environment name the line reads.
+REVIEW_PUBLIC_NAMES = tuple(re.compile(pattern) for pattern in (
+    r"""["'](--[A-Za-z0-9][A-Za-z0-9_-]*)["']""",
+    r"""os\.environ\.get\(\s*["']([A-Za-z_][A-Za-z0-9_]*)["']""",
+    r"""os\.environ\[\s*["']([A-Za-z_][A-Za-z0-9_]*)["']\s*\]""",
+    r"""os\.getenv\(\s*["']([A-Za-z_][A-Za-z0-9_]*)["']""",
+    r"""process\.env\.([A-Za-z_][A-Za-z0-9_]*)""",
+    r"""process\.env\[\s*["']([A-Za-z_][A-Za-z0-9_]*)["']\s*\]""",
+))
+# A line that is a comment from its first character on. A name such a line adds is a
+# mention, so it does not stand for the name a removed line of code held.
+REVIEW_COMMENT_LINE = re.compile(r"^\s*(#|//|/\*|\*|<!--|--\s)")
+# The keys a line of a declared K3 file sets: one at the start of the line, every quoted
+# one followed by a colon, and the name of a table.
+REVIEW_KEY_NAMES = tuple(re.compile(pattern) for pattern in (
+    r"""^\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*[:=]""",
+    r"""["']([A-Za-z_][A-Za-z0-9_.-]*)["']\s*:""",
+    r"""^\s*\[+\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\]+\s*$""",
+))
+REVIEW_HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+# The attributes through which git stores a file as other text than the checkout holds:
+# what the questions read of such a file is not what runs.
+REVIEW_CONVERTING_ATTRIBUTES = ("working-tree-encoding", "filter", "ident")
+# How long the command waits for its answers. The change under review supplies the files
+# git reads and can supply a K1 pattern, so the wait has an end wherever the platform has
+# an alarm.
+REVIEW_CHOICE_SECONDS = 120
+
+
+@dataclass
+class ReviewChange:
+    """One changed file of a review target."""
+
+    status: str  # git's letter: A, M, D, R or T
+    path: str  # repository-relative; for a `files` target, as given
+    old_path: str | None  # the name before a rename
+    lines: list[tuple[str, int, str]]  # ("+" or "-", line number, text), in diff order
+    repo_path: str  # repository-relative wherever there is a repository; globs match it
+    converted: str | None = None  # the attribute git stores the file through, where one applies
+
+
+def review_git(
+    arguments: list[str], cwd: pathlib.Path, given: bytes = b""
+) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(
+            ["git", "-c", "core.quotepath=off", *arguments], cwd=cwd,
+            input=given, capture_output=True,
+        )
+    except OSError as exc:
+        return subprocess.CompletedProcess(arguments, 127, b"", str(exc).encode())
+
+
+def review_git_output(arguments: list[str], cwd: pathlib.Path) -> bytes:
+    result = review_git(arguments, cwd)
+    if result.returncode:
+        said = result.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise LaunchError(
+            f"git {arguments[0]} failed ({said[-1] if said else result.returncode}); "
+            f"repair the repository, or type `{REVIEW_CHOICE_FLAG} files PATH...`"
+        )
+    return result.stdout
+
+
+def review_git_top(cwd: pathlib.Path) -> pathlib.Path | None:
+    """The top level of the work tree `cwd` is in, or None outside one. Under a `.git`
+    for which git names no top level this is a refusal: a git that fails there says
+    nothing about the declaration of that repository."""
+    result = review_git(["rev-parse", "--show-toplevel"], cwd)
+    top = os.fsdecode(result.stdout).removesuffix("\n")
+    if result.returncode == 0 and top:
+        return pathlib.Path(top)
+    if "GIT_DIR" not in os.environ and not any(
+        os.path.lexists(folder / ".git") for folder in (cwd, *cwd.parents)
+    ):
+        return None
+    said = result.stderr.decode("utf-8", "replace").strip().splitlines()
+    raise LaunchError(
+        f"git gave no top level for {str(cwd)!r} "
+        f"({said[0] if said else result.returncode}); repair the repository and run this again"
+    )
+
+
+def review_git_commit(root: pathlib.Path, ref: str) -> str | None:
+    """The commit `ref` names, or None where git knows no such commit. A git that fails
+    for another reason is a refusal: it says nothing about the commit."""
+    result = review_git(
+        ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}"], root
+    )
+    if result.returncode == 0:
+        return result.stdout.decode("ascii").strip()
+    if result.returncode == 1:
+        return None
+    said = result.stderr.decode("utf-8", "replace").strip().splitlines()
+    raise LaunchError(
+        f"git rev-parse failed ({said[-1] if said else result.returncode}); repair the "
+        f"repository, or type `{REVIEW_CHOICE_FLAG} files PATH...`"
+    )
+
+
+def review_empty_tree(root: pathlib.Path) -> str:
+    """The tree that holds nothing, which a commit without a parent is compared with."""
+    return review_git_output(["hash-object", "-t", "tree", "--stdin"], root).decode("ascii").strip()
+
+
+def review_file_lines(path: pathlib.Path, follow_links: bool) -> list[tuple[str, int, str]]:
+    """Every line of one file as an added line. A link that is not followed reads as its
+    target's name, which is what git stores for it."""
+    try:
+        if path.is_symlink() and not follow_links:
+            data = os.fsencode(os.readlink(path))
+        else:
+            data = path.read_bytes()
+    except OSError as exc:
+        raise LaunchError(
+            f"{str(path)!r} cannot be read ({exc.strerror}); make it readable and run this "
+            "command again"
+        ) from exc
+    rows = review_text(data).split("\n")
+    if rows[-1] == "":
+        rows.pop()
+    return [("+", number, row.rstrip("\r")) for number, row in enumerate(rows, 1)]
+
+
+def review_text(data: bytes) -> str:
+    """Bytes of a file or a patch as the text the questions read. The NUL bytes are left
+    out: text stored two or four bytes to a character then reads as its characters, so a
+    file's encoding keeps none of its lines from the questions."""
+    return data.decode("utf-8", "replace").replace("\0", "")
+
+
+def review_patch_lines(section: str) -> list[tuple[str, int, str]]:
+    """The added and removed lines of one file's `-U0` patch."""
+    lines: list[tuple[str, int, str]] = []
+    in_hunk = False
+    old = new = 0
+    for row in section.split("\n"):
+        hunk = REVIEW_HUNK.match(row)
+        if hunk:
+            old, new, in_hunk = int(hunk[1]), int(hunk[2]), True
+        elif not in_hunk:
+            continue
+        elif row.startswith("+"):
+            lines.append(("+", new, row[1:].rstrip("\r")))
+            new += 1
+        elif row.startswith("-"):
+            lines.append(("-", old, row[1:].rstrip("\r")))
+            old += 1
+    return lines
+
+
+def review_tracked_changes(root: pathlib.Path, revisions: list[str]) -> list[ReviewChange]:
+    """The tracked files that differ between two commits, or between one commit and the
+    working tree. One git call gives the NUL-separated list of names and then the patch,
+    whose file sections come in the order of the list. The patch is asked for as text and
+    every submodule is listed: what a file is called by git, or a setting the tree under
+    review carries, keeps no changed path and none of its lines from the questions."""
+    out = review_git_output(
+        ["diff", "--text", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short",
+         "--ignore-submodules=none", "--find-renames", "--inter-hunk-context=0", "-U0",
+         "--raw", "-z", "--patch", *revisions, "--"],
+        root,
+    )
+    listing, _, patch = out.partition(b"\0\0")
+    sections = iter(re.split(r"(?m)^diff --git ", review_text(patch))[1:])
+    fields = iter(listing.split(b"\0"))
+    changes = []
+    for header in fields:
+        if not header.startswith(b":"):
+            break
+        status = header.split()[-1][:1].decode("ascii")
+        path = os.fsdecode(next(fields))
+        old_path = None
+        if status == "R":
+            old_path, path = path, os.fsdecode(next(fields))
+        lines: list[tuple[str, int, str]] = []
+        # A change of file type is written as a deletion and then a creation.
+        for _ in range(2 if status == "T" else 1):
+            section = next(sections, None)
+            if section is None:
+                raise LaunchError(
+                    "the files changed while git was reading them; run this command again"
+                )
+            lines += review_patch_lines(section)
+        changes.append(ReviewChange(status, path, old_path, lines, path))
+    return changes
+
+
+def review_mark_converted(
+    root: pathlib.Path, changes: list[ReviewChange], source: str | None
+) -> None:
+    """Set `converted` on each change whose file git stores through a converting attribute,
+    read at the commit `source` or, for None, as the working tree has them. A git too old
+    to read attributes at a commit reads them as the working tree has them."""
+    paths = sorted({change.repo_path for change in changes})
+    if not paths:
+        return
+    words = ["check-attr", "--stdin", "-z", *REVIEW_CONVERTING_ATTRIBUTES]
+    given = b"".join(os.fsencode(path) + b"\0" for path in paths)
+    listed = review_git([words[0], f"--source={source}", *words[1:]], root, given) if source else None
+    if listed is None or listed.returncode:
+        listed = review_git(words, root, given)
+    if listed.returncode:
+        said = listed.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise LaunchError(
+            f"git check-attr failed ({said[-1] if said else listed.returncode}); repair the "
+            f"repository, or type `{REVIEW_CHOICE_FLAG} files PATH...`"
+        )
+    fields = listed.stdout.split(b"\0")
+    found: dict[str, str] = {}
+    for index in range(0, len(fields) - 2, 3):
+        name, attribute, value = (os.fsdecode(field) for field in fields[index:index + 3])
+        if value not in ("unspecified", "unset"):
+            found.setdefault(name, attribute)
+    for change in changes:
+        change.converted = found.get(change.repo_path)
+
+
+def review_present_files(root: pathlib.Path, selectors: list[str]) -> list[ReviewChange]:
+    """The files of the working tree that `git ls-files` selects, each wholly added. A
+    directory in the answer (another repository inside this one) is left out."""
+    listing = review_git_output(["ls-files", "-z", *selectors, "--exclude-standard"], root)
+    changes = []
+    for raw in listing.split(b"\0"):
+        name = os.fsdecode(raw)
+        path = root / name
+        if not name or not os.path.lexists(path) or (path.is_dir() and not path.is_symlink()):
+            continue
+        lines = review_file_lines(path, follow_links=False)
+        changes.append(ReviewChange("A", name, None, lines, name))
+    return changes
+
+
+def review_named_files(
+    names: list[str], cwd: pathlib.Path
+) -> tuple[pathlib.Path | None, list[ReviewChange]]:
+    """The named files, each wholly added, and the git top level they are in (None for
+    files outside a work tree). The repository is the files' own, wherever the command
+    runs, so its declaration is the one that answers for them; files of more than one
+    repository are named one repository at a time."""
+    tops: dict[str, pathlib.Path | None] = {}
+    found = []
+    for name in names:
+        path = cwd / name
+        if not path.is_file():
+            raise LaunchError(
+                f"{name!r} is not a file that can be read; type `files` followed by the "
+                "paths of existing files"
+            )
+        folder = os.path.realpath(path.parent)
+        if folder not in tops:
+            tops[folder] = review_git_top(pathlib.Path(folder))
+        found.append((name, path, folder))
+    roots = set(tops.values())
+    if len(roots) > 1:
+        raise LaunchError(
+            "the named files are in more than one repository; type `files` followed by "
+            "the files of one repository, once for each"
+        )
+    root = roots.pop()
+    changes = []
+    for name, path, folder in found:
+        shown = name.replace(os.sep, "/")
+        if root is None:
+            # Outside a repository a file is judged by its place under the folder the
+            # command runs in, and one from elsewhere by its own name.
+            under = os.path.relpath(os.path.join(folder, path.name), os.path.realpath(cwd))
+            inside = not under.startswith(os.pardir) and not os.path.isabs(under)
+            repo_path = (under if inside else path.name).replace(os.sep, "/")
+        else:
+            real = os.path.join(folder, path.name)
+            repo_path = os.path.relpath(real, os.path.realpath(root)).replace(os.sep, "/")
+        lines = review_file_lines(path, follow_links=True)
+        changes.append(ReviewChange("A", shown, None, lines, repo_path))
+    return root, changes
+
+
+@dataclass
+class ReviewTarget:
+    """What a review target reads."""
+
+    root: pathlib.Path | None  # the git top level, None outside a work tree
+    changes: list[ReviewChange]  # the changed files, as the working tree or the commit holds them
+    staged: list[ReviewChange]  # the changed files as the index holds them, where that differs
+    # Where the declaration is read, each place adding to the one before: "worktree", ""
+    # for the index, or a commit. The first is the one the output names as the file.
+    declared_at: list[str]
+
+
+def review_target(target: list[str], cwd: pathlib.Path) -> ReviewTarget:
+    """The changed files the target words name, and where their declaration is read.
+
+    A target that takes in the working tree is read twice where the index holds something
+    else: as the files are, and as they are staged. What is staged is what a commit would
+    take, so a change that is staged and then undone in the working tree is still read."""
+    form, rest = target[0], target[1:]
+    if form == "files" and rest:
+        root, changes = review_named_files(rest, cwd)
+        head = review_git_commit(root, "HEAD") if root is not None else None
+        return ReviewTarget(root, changes, [], ["worktree", *([head] if head else [])])
+    if not (form == "uncommitted" and not rest or form in ("base", "commit") and len(rest) == 1):
+        raise LaunchError(
+            f"{' '.join(target)!r} is not a review target; type {REVIEW_TARGET_FORMS} after "
+            f"{REVIEW_CHOICE_FLAG}"
+        )
+    root = review_git_top(cwd)
+    if root is None:
+        raise LaunchError(
+            f"`{form}` needs a git work tree; run this inside one, or type "
+            f"`{REVIEW_CHOICE_FLAG} files PATH...`"
+        )
+    head = review_git_commit(root, "HEAD")
+
+    def with_working_tree(base: str | None, earlier: list[str]) -> ReviewTarget:
+        # A file read from the working tree is read as it runs, so no attribute applies.
+        untracked = review_present_files(
+            root, ["--cached", "--others"] if base is None else ["--others"]
+        )
+        tracked = [] if base is None else review_tracked_changes(root, [base])
+        staged = review_tracked_changes(root, ["--cached", base or review_empty_tree(root)])
+        review_mark_converted(root, [*tracked, *staged], None)
+        changes = tracked + untracked
+        if all(change in changes for change in staged):
+            staged = []
+        return ReviewTarget(root, changes, staged, ["worktree", "", *earlier])
+
+    if form == "uncommitted":
+        return with_working_tree(head, [head] if head else [])
+    named = review_git_commit(root, rest[0])
+    if named is None:
+        raise LaunchError(
+            f"git knows no commit {rest[0]!r}; type `{form}` followed by a commit that "
+            "`git log --all` lists, or a branch name"
+        )
+    if form == "commit":
+        parent = review_git_commit(root, f"{named}^1")
+        if parent is None:
+            header = review_git_output(["cat-file", "commit", named], root).split(b"\n\n", 1)[0]
+            if any(line.startswith(b"parent ") for line in header.split(b"\n")):
+                raise LaunchError(
+                    f"the parent of {named[:12]} is not in this clone, so what the commit "
+                    "removed cannot be read; fetch it (`git fetch --deepen=1`), or run "
+                    "this in a full clone"
+                )
+        changes = review_tracked_changes(root, [parent or review_empty_tree(root), named])
+        review_mark_converted(root, changes, named)
+        return ReviewTarget(root, changes, [], [named, *([parent] if parent else [])])
+    merged = review_git(["merge-base", named, "HEAD"], root)
+    if merged.returncode:
+        raise LaunchError(
+            f"{rest[0]!r} shares no commit with HEAD; type `base` followed by a branch this "
+            "one started from"
+        )
+    base = merged.stdout.decode("ascii").strip()
+    return with_working_tree(base, [*([head] if head else []), base])
+
+
+def review_declared_rules(text: str, where: str) -> dict[str, list[str]]:
+    """The lists one declaration's [review_answers] table adds to the code questions."""
+    try:
+        data = tomllib.loads(text)
+    except ValueError as exc:
+        raise LaunchError(
+            f"{where} could not be read ({exc}); fix the file and run this command again"
+        ) from exc
+    table = data.get(REVIEW_DECLARATION_TABLE, {})
+    allowed = ", ".join(REVIEW_CODE_QUESTIONS)
+    if not isinstance(table, dict):
+        raise LaunchError(
+            f"{where}: {REVIEW_DECLARATION_TABLE} must be a table with the keys {allowed}"
+        )
+    rules: dict[str, list[str]] = {key: [] for key in REVIEW_CODE_QUESTIONS}
+    for key, value in table.items():
+        named = f"{where}: [{REVIEW_DECLARATION_TABLE}] {key}"
+        if key not in rules:
+            raise LaunchError(f"{named} is not a key of this table; use only {allowed}")
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            raise LaunchError(f"{named} must be a list of strings")
+        if key == "K1":
+            for item in value:
+                try:
+                    re.compile(item)
+                except (re.error, OverflowError) as exc:
+                    raise LaunchError(
+                        f"{named} holds {item!r}, which is not a regular expression ({exc}); "
+                        "correct it"
+                    ) from exc
+        rules[key] = value
+    return rules
+
+
+def review_declaration_text(root: pathlib.Path, place: str) -> tuple[str, str | None]:
+    """How the declaration is named at one place it is read, and its text there, or None
+    where there is none. A link is refused wherever it stands: git stores the name a link
+    points at, so the file read through one in the working tree is another file in a
+    commit, and the rules would differ by where they are read."""
+    name = REVIEW_DECLARATION_NAME
+    if place == "worktree":
+        path = root / name
+        if path.is_symlink():
+            raise LaunchError(
+                f"{path} is a link; the declaration is read as a file of its own, so put "
+                "the file it names in its place"
+            )
+        if not os.path.lexists(path):
+            return str(path), None
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            raise LaunchError(
+                f"{path} is not a file; the declaration is read as a file of its own, so "
+                "put a file there or remove what is there"
+            )
+        try:
+            return str(path), path.read_text(encoding="utf-8")
+        except (OSError, ValueError) as exc:
+            raise LaunchError(
+                f"{path} could not be read ({exc}); fix the file and run this command again"
+            ) from exc
+    where = f"{name} in the index" if place == "" else f"{name} at {place[:12]}"
+    if place == "":
+        listed = review_git_output(["ls-files", "-s", "-z", "--", name], root)
+    else:
+        listed = review_git_output(["ls-tree", "-z", place, "--", name], root)
+    record = listed.split(b"\0")[0]
+    if not record:
+        return where, None
+    fields = record.split(b"\t")[0].split()
+    mode, blob = fields[0], fields[1] if place == "" else fields[2]
+    if mode == b"120000":
+        raise LaunchError(
+            f"{where} is a link; the declaration is read as a file of its own, so the "
+            "rules it named there cannot be read"
+        )
+    body = review_git_output(["cat-file", "blob", blob.decode("ascii")], root)
+    return where, body.decode("utf-8", "replace")
+
+
+def read_review_declaration(target: ReviewTarget) -> tuple[str, dict[str, list[str]]]:
+    """What the output says about the declaration, and the lists it adds to each code
+    question. The file is part of what a change can alter, so it is read at every place
+    the target names (`ReviewTarget.declared_at`) and the lists add up: a change adds to
+    what the questions look for and takes nothing away from it. The first place is the
+    file itself; each further place is named where it added a rule, and where its file
+    could not be read, in which case it adds nothing."""
+    rules: dict[str, list[str]] = {key: [] for key in REVIEW_CODE_QUESTIONS}
+    if target.root is None:
+        return "none", rules
+    said = "none"
+    notes = []
+    for index, place in enumerate(target.declared_at):
+        where, body = review_declaration_text(target.root, place)
+        if body is None:
+            continue
+        short = "in the index" if place == "" else f"at {place[:12]}"
+        try:
+            earlier = review_declared_rules(body, where)
+        except LaunchError:
+            # The file as it is can be fixed, so it is refused; one a commit holds cannot.
+            if place == "worktree":
+                raise
+            notes.append(f"the one {short} could not be read and adds nothing")
+            continue
+        if index == 0:
+            said, rules = where, earlier
+            continue
+        added = False
+        for key, items in earlier.items():
+            new = [item for item in items if item not in rules[key]]
+            rules[key] = rules[key] + new
+            added = added or bool(new)
+        if added:
+            notes.append(f"with what it declared {short}")
+    return ", ".join([said, *notes]), rules
+
+
+def review_is_code(path: str) -> bool:
+    """Decided by the name alone: a file's content, and what git calls the file, set none
+    of its lines aside."""
+    return not (REVIEW_TEST_PATH.search(path) or path.endswith(REVIEW_DOCUMENT_SUFFIXES))
+
+
+def review_public_names(text: str) -> list[str]:
+    found = [match for pattern in REVIEW_PUBLIC_NAMES for match in pattern.finditer(text)]
+    return [match[1] for match in sorted(found, key=lambda match: match.start())]
+
+
+def review_line_side(change: ReviewChange, sign: str) -> str:
+    """The name the file had on the side of the diff a line is on, as the output shows it."""
+    return change.old_path if sign == "-" and change.old_path else change.path
+
+
+def review_line_is_code(change: ReviewChange, sign: str) -> bool:
+    """Whether a line is in a code file, by the file's name in its repository on the side
+    of the diff the line is on: the spelling a file was named by decides nothing."""
+    return review_is_code(change.old_path if sign == "-" and change.old_path else change.repo_path)
+
+
+def review_answer(hits: list[str]) -> tuple[str, int] | None:
+    return (hits[0], len(hits)) if hits else None
+
+
+def review_path_answer(
+    changes: list[ReviewChange], matches: Callable[[str], bool]
+) -> tuple[str, int] | None:
+    """Yes when a changed file has a matching name, before or after the change."""
+    hits = []
+    for change in changes:
+        if matches(change.repo_path):
+            hits.append(change.path)
+        elif change.old_path and matches(change.old_path):
+            hits.append(change.old_path)
+    return review_answer(hits)
+
+
+def review_code_answers(
+    changes: list[ReviewChange], rules: dict[str, list[str]]
+) -> dict[str, tuple[str, int] | None]:
+    """The four questions the changed files answer: for each, None for no, or the first
+    piece of evidence and the number of matches."""
+    def declared(key: str, path: str) -> bool:
+        return any(fnmatch.fnmatchcase(path, glob) for glob in rules[key])
+
+    calls = [*REVIEW_DESTRUCTIVE_CALLS, *(re.compile(item) for item in rules["K1"])]
+    destructive = []
+    added_names: set[str] = set()
+    for change in changes:
+        if change.converted and change.status != "D" and review_is_code(change.repo_path):
+            destructive.append(
+                f"{change.path} is stored through {change.converted}, so the lines git "
+                "holds are not the lines that run"
+            )
+        for sign, number, text in change.lines:
+            if not review_line_is_code(change, sign):
+                continue
+            if any(call.search(text) for call in calls):
+                destructive.append(f"{review_line_side(change, sign)}:{number} {text.strip()[:80]}")
+            if sign == "+" and not REVIEW_COMMENT_LINE.match(text):
+                added_names.update(review_public_names(text))
+
+    # Keyed by what went away, so a name removed in two places counts once.
+    gone: dict[tuple[str, str], str] = {}
+    for change in changes:
+        before = change.old_path or change.repo_path
+        if change.status in ("D", "R") and declared("K3", before):
+            gone.setdefault(("path", before), before)
+        for sign, number, text in change.lines:
+            if sign == "-" and review_line_is_code(change, sign):
+                side = review_line_side(change, sign)
+                for name in review_public_names(text):
+                    if name not in added_names:
+                        gone.setdefault(("name", name), f"{name} {side}:{number}")
+        if change.status not in ("A", "D") and declared("K3", change.repo_path):
+            keys: dict[str, dict[str, int]] = {"+": {}, "-": {}}
+            for sign, number, text in change.lines:
+                for pattern in REVIEW_KEY_NAMES:
+                    for key in pattern.finditer(text):
+                        keys[sign].setdefault(key[1], number)
+            for name, number in keys["-"].items():
+                if name not in keys["+"]:
+                    side = review_line_side(change, "-")
+                    gone.setdefault(("name", name), f"{name} {side}:{number}")
+
+    def reference_output(path: str) -> bool:
+        return bool(
+            {"golden", "goldens", "snapshot", "snapshots", "__snapshots__"} & set(path.split("/"))
+            or path.endswith((".snap", ".snapshot", ".golden"))
+            or declared("K2", path)
+        )
+
+    def always_read(path: str) -> bool:
+        return bool(
+            path.split("/")[-1] in ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md")
+            or "/.claude/rules/" in f"/{path}/"
+            or declared("K4", path)
+        )
+
+    return {
+        "K1": review_answer(destructive),
+        "K2": review_path_answer(changes, reference_output),
+        "K3": review_answer(list(gone.values())),
+        "K4": review_path_answer(changes, always_read),
+    }
+
+
+def parse_review_yes(names: str) -> list[str]:
+    if names == "none":
+        return []
+    given = names.split(",")
+    if len(set(given)) != len(given) or not set(given) <= set(REVIEW_SESSION_QUESTIONS):
+        raise LaunchError(
+            f"{REVIEW_ANSWERS_FLAG} does not take {names!r}; type `{REVIEW_ANSWERS_FLAG} "
+            f"none`, or distinct names from {', '.join(REVIEW_SESSION_QUESTIONS)} joined by "
+            f"commas, as in `{REVIEW_ANSWERS_FLAG} L2,L4`"
+        )
+    return given
+
+
+def review_shown(text: str) -> str:
+    """Text from a repository, kept to one printable line."""
+    return "".join(character if character.isprintable() else " " for character in text)
+
+
+def render_review_choice(
+    words: list[str], target: ReviewTarget, declared_line: str,
+    answers: dict[str, tuple[str, int] | None], yes: list[str] | None, asked: str | None,
+    deep_steps: str, builtin_steps: str,
+) -> str:
+    """The command's whole answer: the facts and then either the session's questions or
+    the decision and its next step."""
+    def counted(changes: list[ReviewChange]) -> str:
+        signs = [sign for change in changes for sign, _, _ in change.lines]
+        return (
+            f"{len(changes)} files, {signs.count('+')} lines added, {signs.count('-')} removed"
+        )
+
+    size = counted(target.changes)
+    if target.staged:
+        size += f"; as staged: {counted(target.staged)}"
+    out = [f"Target: {review_shown(' '.join(words))} ({size})", f"Declaration: {declared_line}"]
+    for question, answer in answers.items():
+        if answer is None:
+            out.append(f"{question} no")
+        else:
+            out.append(f"{question} yes — {review_shown(answer[0])} ({answer[1]} matches)")
+    if asked is not None:
+        choice, reason = asked, "the user asked"
+    elif yes is not None:
+        out.append("  ".join(
+            f"{question} {'yes' if question in yes else 'no'}"
+            for question in REVIEW_SESSION_QUESTIONS
+        ))
+        named = [question for question, answer in answers.items() if answer]
+        named += [question for question in REVIEW_SESSION_QUESTIONS if question in yes]
+        choice = "deep" if named else "built-in"
+        reason = ", ".join(named) if named else "every answer was no"
+    else:
+        return "\n".join([*out, "", REVIEW_QUESTIONS])
+    steps = deep_steps if choice == "deep" else builtin_steps
+    return "\n".join([*out, f"Review: {choice} — {reason}", "", steps])
+
+
+class ReviewChoiceLate(BaseException):
+    """The choice ran out of time. It is no LaunchError, so no step on the way out reads
+    it as that step's own failure."""
+
+
+def review_choice_command(
+    words: list[str], yes: str | None, asked: str | None,
+    deep_steps: str, builtin_steps: str,
+) -> int:
+    """Answer which review a change gets, from the changed files and the session's
+    answers. The user's word, `asked`, decides over both; answers given beside it are
+    still read, so a name that is no question is refused either way. A signal that stops
+    the command stops the git it is waiting for."""
+    session = None if yes is None else parse_review_yes(yes)
+
+    def late(_signum: int, _frame: Any) -> NoReturn:
+        raise ReviewChoiceLate(
+            f"{REVIEW_CHOICE_FLAG} found no answer in {REVIEW_CHOICE_SECONDS} s: git, or a K1 "
+            "pattern of the declaration, takes that long on this change; correct the "
+            "pattern, or name a smaller target"
+        )
+
+    signals = TerminationSignals()
+    alarm = getattr(signal, "SIGALRM", None)
+    previous = signal.signal(alarm, late) if alarm is not None else None
+    try:
+        if alarm is not None:
+            signal.setitimer(signal.ITIMER_REAL, REVIEW_CHOICE_SECONDS)
+        target = review_target(words, pathlib.Path.cwd())
+        declared_line, rules = read_review_declaration(target)
+        answers = review_code_answers(target.changes, rules)
+        if target.staged:
+            # A yes from the files as staged stands where the files as they are say no.
+            for question, answer in review_code_answers(target.staged, rules).items():
+                if answer and not answers[question]:
+                    answers[question] = (f"staged: {answer[0]}", answer[1])
+    except ReviewChoiceLate as exc:
+        raise LaunchError(str(exc)) from None
+    finally:
+        if alarm is not None:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(alarm, previous)
+        signals.restore()
+    print(render_review_choice(
+        words, target, declared_line, answers, session, asked, deep_steps, builtin_steps,
+    ))
     return 0
 
 
@@ -4935,8 +6462,8 @@ def deep_review_command(plan: dict[str, Any]) -> str | None:
 
 def deep_reviewer_model(host: str, tiers: dict[str, Any]) -> str:
     """The frontier model a deep reviewer on `host` runs on. A model that does not accept
-    DEEP_REVIEW_EFFORT is refused here, for the seat and for the backup alike, before a
-    procedure names a start its CLI rejects."""
+    DEEP_REVIEW_EFFORT is refused here, for the seat and for the backup alike, before the
+    entry starts a CLI that rejects it."""
     model = tiers.get("frontier", {}).get("model", "<frontier-tier model>")
     if "frontier" in tiers and (
         not model_requires_effort(host, model)
@@ -4950,46 +6477,32 @@ def deep_reviewer_model(host: str, tiers: dict[str, Any]) -> str:
     return model
 
 
-def deep_reviewer_clause(plan: dict[str, Any]) -> str:
-    """DEEP_REVIEW_PROCEDURE for the route's seat: this launcher's runner for that host,
-    the seat's frontier model and DEEP_REVIEW_EFFORT. One shape on either host, in either
-    family and with delegation on or off, so the reviewers are the same wherever they
-    run. Where the seat is the other family, the session's own host and frontier model
-    follow, because they are what the backup command is built from."""
-    seat = deep_review_seat(plan)
-    model = deep_reviewer_model(
-        seat, plan["tiers"] if seat == plan["host"] else plan["review_tiers"]
-    )
-    clause = DEEP_REVIEW_PROCEDURE.format(
-        command=reviewer_runner_command(seat, model, DEEP_REVIEW_EFFORT), model=model,
-        effort=DEEP_REVIEW_EFFORT, host=seat, severities=", ".join(SEVERITY_LADDER),
-    ) + "."
-    if seat != plan["host"]:
-        own = deep_reviewer_model(plan["host"], plan["tiers"])
-        clause += f" This session runs on {plan['host']}; its frontier model is {own}."
-    return clause
-
-
 def deep_review_procedure(plan: dict[str, Any]) -> str:
-    """The deep review procedure as a session reads it: the opening and the procedure for
-    the seat. It is what `--print-deep-review` prints, for a session that runs it because
-    the user asked."""
-    return f"{DEEP_REVIEW_LEAD} {deep_reviewer_clause(plan)}"
+    """`deep_review_text()` for a launch, once the frontier model of every seat its
+    reviewers can start on takes DEEP_REVIEW_EFFORT: the route's seat and, where that is
+    the other family, the session's own host, which the backup runs on. A model that
+    refuses the effort stops the launch here, before a session is told to run the entry."""
+    seat = deep_review_seat(plan)
+    deep_reviewer_model(seat, plan["tiers"] if seat == plan["host"] else plan["review_tiers"])
+    if seat != plan["host"]:
+        deep_reviewer_model(plan["host"], plan["tiers"])
+    return deep_review_text()
 
 
 def deep_review_route(plan: dict[str, Any]) -> str:
     """The deep setup's review section of a contract: when the session runs the route,
     then the procedure. A session launched under the setup is told when; a session that
-    reads the printed procedure is not, so its own setup keeps deciding its review gates."""
+    reads the procedure from `--review-choice` is not, so its own setup keeps deciding its
+    review gates."""
     return f"{REVIEW_SETUPS['deep-review']['contract']} {deep_review_procedure(plan)}"
 
 
 def deep_review_cause(plan: dict[str, Any]) -> str | None:
     """Why the deep reviewers run on the session's own family where the other one was
-    asked for, or None where they run as asked. The setup menu, the printed procedure and
-    the contract's family line for a missing CLI read it. The family line for a host that
-    is not configured and the launch summary word the same two causes themselves; a gate
-    reads all four surfaces for both."""
+    asked for, or None where they run as asked. The setup menu, the Reviewers line of the
+    entry and the contract's family line for a missing CLI read it. The family line for a
+    host that is not configured and the launch summary word the same two causes
+    themselves; gates read all four surfaces for both."""
     review_host = plan["review_host"]
     family = plan.get("review_family", "cross")
     if plan.get("review_family_requested", family) == "same":
@@ -11286,9 +12799,33 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
              "status returned",
     )
     parser.add_argument(
-        PRINT_DEEP_REVIEW_FLAG, metavar="SESSION_HOST",
-        help="print the deep review procedure for a session on SESSION_HOST, with the "
-             "reviewer command this installation resolves",
+        REVIEW_FLAG, metavar="FOLDER",
+        help="run the deep review of a folder of packets, one NAME.md per reviewer: "
+             "every reviewer starts at once as a fresh process, its report lands beside "
+             "its packet as NAME.report.md, and stdout says how each one ended. Run "
+             "again, it starts the reviewers that are without a report. The host of the "
+             "calling session may follow the folder",
+    )
+    parser.add_argument(
+        BACKUP_FLAG, action="append", metavar="NAME", default=[],
+        help=f"with {REVIEW_FLAG}: start this reviewer on the calling session's own "
+             "family; repeatable",
+    )
+    parser.add_argument(
+        REVIEW_CHOICE_FLAG, nargs="+", metavar="TARGET",
+        help="say which review a change gets; TARGET is uncommitted, base REF, commit SHA "
+             f"or files PATH...; {REVIEW_ANSWERS_FLAG} NAMES then gives the session's "
+             "answers, as in L2,L4 or none",
+    )
+    parser.add_argument(
+        REVIEW_ANSWERS_FLAG, metavar="NAMES", action="append",
+        help=f"with {REVIEW_CHOICE_FLAG}: the session's questions answered yes, as in "
+             "L2,L4, or none",
+    )
+    parser.add_argument(
+        "--asked", choices=("deep", "built-in"),
+        help=f"with {REVIEW_CHOICE_FLAG}: the review the user asked for, which decides "
+             "over the answers",
     )
     # REMAINDER and not "+": the adapter's own command line carries flags, and "+" stops
     # at the first token starting with a dash — which handed `--model` to the host
@@ -11302,16 +12839,37 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     # on; every other invocation still requires it, enforced below rather than by argparse.
     parser.add_argument("host", nargs="?", choices=LAUNCH_HOSTS)
     parser.add_argument("forward", nargs=argparse.REMAINDER)
+    if REVIEW_CHOICE_FLAG in argv:
+        # A changed file can be named like an option, and argparse would read it as one:
+        # the change would then choose the profile, or answer for the user.
+        after = argv[argv.index(REVIEW_CHOICE_FLAG) + 1:]
+        named = [word for word in after if word.startswith("-") and os.path.lexists(word)]
+        if named:
+            parser.error(
+                f"{named[0]!r} is the name of a file here and reads as an option; write the "
+                f"file as ./{named[0]}"
+            )
     args = parser.parse_args(argv)
     pin_config(args.config)
     hostless = (
         args.verify_receipts or args.emit_receipt or args.fold_receipts
         or args.check_adapter or args.compile_criterion or args.check_findings
         or args.check_schema_flag or args.run_reviewer or args.instructions
-        or args.print_deep_review
+        or args.review is not None or args.review_choice
     )
     if args.host is None and not hostless:
         parser.error("the following arguments are required: host")
+    if args.review is not None and not args.review:
+        parser.error(f"{REVIEW_FLAG} takes the path of a folder")
+    if args.backup and not args.review:
+        parser.error(f"{BACKUP_FLAG} only applies to {REVIEW_FLAG}")
+    if args.yes_to is not None and len(args.yes_to) > 1:
+        parser.error(
+            f"{REVIEW_ANSWERS_FLAG} is given once, with every yes in it, as in "
+            f"{REVIEW_ANSWERS_FLAG} L2,L4"
+        )
+    if args.review and args.forward:
+        parser.error(f"{REVIEW_FLAG} takes a folder and, after it, the host of the session")
     if args.understand and (args.preset or args.custom or args.instructions or args.resume_session
                            or args.instructions_native or args.instructions_domains is not None
                            or args.exclude_global_instructions or args.forward):
@@ -11320,6 +12878,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         parser.error("--evidence only applies to --emit-receipt")
     if args.packet and not args.verify_receipts:
         parser.error("--packet only applies to --verify-receipts")
+    if (args.asked or args.yes_to is not None) and not args.review_choice:
+        parser.error(f"--asked and {REVIEW_ANSWERS_FLAG} only apply to {REVIEW_CHOICE_FLAG}")
     if args.forward[:1] == ["--"]:
         args.forward = args.forward[1:]
     return args
@@ -11574,8 +13134,15 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         )
     if args.run_reviewer:
         return run_reviewer_command(*args.run_reviewer, config_path=args.config.expanduser())
-    if args.print_deep_review:
-        return print_deep_review_command(args.print_deep_review, args.config.expanduser())
+    if args.review:
+        return run_review_command(
+            args.review, args.backup, args.host, args.config.expanduser()
+        )
+    if args.review_choice:
+        return review_choice_command(
+            args.review_choice, args.yes_to[0] if args.yes_to else None, args.asked,
+            deep_review_text(), REVIEW_BUILTIN_STEPS,
+        )
     if args.check_adapter:
         if len(args.check_adapter) < 2:
             raise LaunchError("--check-adapter takes a seat and then the adapter command")
@@ -11633,7 +13200,10 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         store = instructions_store()
         import instructions_session
         instructions_session.raise_on_termination()
+        # The resumed session's review settings are the ones its pin recorded, so a value
+        # this process inherited from another session stays out.
         return instructions_session.launch(command, [], store.state_root, args.host, {},
+                                     env=environment_without_review_settings(),
                                      resume_id=args.resume_session)
     nudge = session_distill_nudge(config)
     if nudge:
@@ -11658,7 +13228,7 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
             raise LaunchError("instructions launch options require --preset NAME or an interactive configured launch")
         # The bare launch: nothing decides policy but the backend's own bare-launch
         # arguments. Every other path below projects the preset's policy instead.
-        exec_backend(command, [*bare_args, *args.forward])
+        exec_backend(command, [*bare_args, *args.forward], environment_without_review_settings())
 
     interactive_setup = (not args.preset and not args.understand) or args.custom
     if interactive_setup:
@@ -11824,6 +13394,7 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
             print("Answer y to launch, n or q to cancel.", file=sys.stderr)
     env = os.environ.copy()
     env["AGENT_LAUNCH_ACTIVE"] = "1"
+    env[REVIEW_SETTINGS_ENV] = review_settings_value(plan, config_path)
     if learning is not None:
         session = understand_manager().start(plan["understand_bundle"], host=args.host,
                                              expected_source_ref=learning["source_ref"])
@@ -11835,7 +13406,8 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         instructions_session.raise_on_termination()
         return instructions_session.launch(command, projected, store.state_root, args.host,
                                      snapshot, env=env,
-                                     include_global_instructions=plan["include_global_instructions"])
+                                     include_global_instructions=plan["include_global_instructions"],
+                                     launch_environment={REVIEW_SETTINGS_ENV: env[REVIEW_SETTINGS_ENV]})
     exec_backend(command, projected, env)
 
 

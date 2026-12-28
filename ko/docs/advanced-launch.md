@@ -66,16 +66,33 @@ PROPOSED 판정은 독립 리뷰가 완료됐다는 뜻이 아니다. 내장 sla
 native subagent로 바뀌는 것이 아니다. `balanced`와 `fast-batch`는 이 리뷰를 같은
 계열로 쓰고, `deep-review`와 `session-distill`은 반대 계열의 deep review를 쓴다.
 
-Deep review는 두 host에서 같은 절차로 실행한다. Reviewer마다 자기 packet만 받고
-시작한다. 세션이 `agent-launch --run-reviewer`를 reviewer마다 한 번 실행하면, 실행기가
-빈 폴더를 만들어 그 안에서 Codex 자리는 `codex exec`, Claude 자리는 `claude -p`
-process를 띄우고 끝나면 폴더를 지운다. 같은 계열이든 반대 계열이든 방식은 같다.
-Reviewer가 실패하면 CLI가 밝힌 원인에 따라 처리한다. 로그인처럼 사용자가 풀 수 있는
-원인은 사용자에게 요청한 뒤 같은 reviewer를 다시 실행하고, 사용량 한도처럼 남는 원인은
-그 관점을 세션 자신의 계열로 보내며, 원인이 불분명한 실패는 한 번 더 실행한다. 같은
-절차를 `deep-review` skill을 가진 세션에서 요청하면 그 skill로 쓸 수 있고, skill은 그 절차를
-`agent-launch --print-deep-review <host>`에서 읽는다. 세션이 skill을 갖는 경우는 launcher가
-`builder-base` domain을 선택해 활성화했을 때다.
+Deep review는 두 host에서 같은 절차로 실행한다. 세션이 reviewer마다 packet 하나를
+`NAME.md`로 새 폴더에 쓰고 `agent-launch --review FOLDER`를 한 번 실행한다. 이 명령이
+모든 reviewer를 함께 시작한다. 각 reviewer는 launcher의 실행기
+(`agent-launch --run-reviewer`)가 만든 빈 폴더에서 자기 packet만 받고 돌며, Codex 자리는
+`codex exec`, Claude 자리는 `claude -p` process다. 사용자가 조합한 preset의 review 행은
+reviewer 하나에 같은 실행기를 직접 쓴다. 보고서는 packet 옆에
+`NAME.report.md`로 남고, 명령은 어떤 설정을 썼는지, reviewer가 어디서 돌았는지, 각자
+어떻게 끝났는지, 다음에 할 일을 출력한다. 같은 계열이든 반대 계열이든 방식은 같다.
+Reviewer가 보고서 없이 끝나면 명령이 CLI가 밝힌 원인에 따라 다음 할 일을 알려 준다.
+로그인처럼 사용자가 풀 수 있는 원인은 사용자에게 요청한 뒤 같은 명령을 다시 실행하고,
+사용량 한도처럼 남는 원인은 `--backup NAME`을 붙여 다시 실행해 그 reviewer를 세션 자신의
+계열로 옮기며, 원인이 불분명한 실패는 한 번 더 실행한다. 다시 실행하면 보고서가 없는
+reviewer만 시작한다. 한 폴더에는 한 번에 한 실행만 돌고, reviewer 하나가 10분 넘게 걸리는
+일이 흔하므로 세션은 이 명령을 백그라운드로 실행하거나 제한 시간을 한 시간으로 두고
+실행한다. 같은 절차를 `deep-review` skill을 가진 세션에서 요청하면 그 skill로
+쓸 수 있고, skill은 그 절차를 `agent-launch --review-choice TARGET --asked deep`에서
+읽는다. 세션이 skill을 갖는 경우는 launcher가 `builder-base` domain을 선택해 활성화했을
+때다.
+
+어떤 변경이 deep review를 받는지는 `agent-launch --review-choice TARGET`이 정한다.
+변경 자체에서 답하는 질문 네 개(K1~K4)와 세션이 답하는 질문 네 개(L1~L4) 중 하나라도
+예이면 deep review, 모두 아니오이면 host의 내장 코드 리뷰이고, 사용자가 직접 정한
+경우(`--asked deep`, `--asked built-in`)가 모든 답에 우선한다. K 질문은 함께 일하는
+변경의 리뷰 깊이를 고르는 텍스트 대조이며, 질문을 피하도록 쓴 변경은 아니오로 답하므로
+세션의 답과 사용자의 말이 함께 판정한다. 질문 목록, 각 K 질문이 대조하는 내용, 저장소 선언
+파일 `.agent-launch.toml`, target마다 읽는 범위, 실행 명령이 설정을 읽는 순서는
+[영문 리뷰 안내](../../docs/advanced-launch.md#which-review-a-change-gets)에 있다.
 가용성·receipt·내부 wrapper 권한은
 [영문 리뷰 안내](../../docs/advanced-launch.md#review-routing)에 있다.
 

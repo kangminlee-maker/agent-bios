@@ -220,28 +220,40 @@ Agent-bios does not install credentials or infer a model account from dependency
   pdf-lib 1.17.1 and browser 152.0.7977.83; it is separate from the current host Node report.
 - **Deep review** — uses the configured host CLI rather than another core tool, and
   follows one procedure on either host: one reviewer covers what the material states and
-  each further reviewer derives one side it leaves unstated. Each reviewer starts from a
-  self-contained packet alone, as a fresh process the launcher's runner starts
+  each further reviewer derives one side it leaves unstated. The session writes one
+  self-contained packet per reviewer into a folder and runs the launcher's review entry on
+  it once (`agent-launch --review FOLDER`). The entry starts every reviewer together, each
+  from its packet alone as a fresh process of the launcher's runner
   (`agent-launch --run-reviewer`): `codex exec` on a Codex seat, `claude -p` on a Claude
-  seat, each in an empty folder of its own that the runner removes afterwards. A reviewer
+  seat, each in an empty folder of its own that the runner removes afterwards. A review
+  row of a preset a user composes names the same runner for one reviewer. The entry writes
+  each report beside its packet and prints which settings it used, where the reviewers
+  ran, how each one ended and the step that follows. A reviewer
   reads files anywhere, writes inside that folder and the CLI's temp area, and reads the
   public web; it has no connected tool servers or apps, runs no session hooks and starts
   no further agents. The confinement is the CLI's own sandbox: Codex `workspace-write`,
   where a request to run outside it is refused because a person is named as approvals
   reviewer and `codex exec` has nobody to ask; the Claude Code shell sandbox (absent on
-  native Windows, where the tool list stands alone). The frontier model
-  and effort come from the launch binding. The user-level instructions and sign-in stay
-  inherited. When a reviewer fails, the procedure has the session act on the cause
-  its CLI states: a cause the user can clear, such as a missing sign-in, is put to the user
-  and the same reviewer runs again afterwards; a cause that stays, such as a usage limit or
-  a sign-in the user is unable to complete, moves that perspective to the backup, the
-  session's own family, through the same runner (a reviewer already on that family is
-  reported as uncovered); a failure with an unclear cause is run once more. Where the
-  other family's CLI is not installed at launch, the contract says so and the reviewers
-  start on the session's own family. The `deep-review` and `session-distill` presets
-  carry the procedure in their contract; the `deep-review` skill gives it on request to
-  another session that carries the skill, reading it from
-  `agent-launch --print-deep-review`. A session carries the skill where the launcher
+  native Windows, where the tool list stands alone). The family, the frontier model
+  and the effort come from the settings the session's launch settled, which the entry
+  reads from the session's environment (`AGENT_LAUNCH_REVIEW`), from the launch record of
+  the session, or from the installed profile for a session no launch started. The
+  user-level instructions and sign-in stay inherited. When a reviewer ends without a
+  report, the entry prints the step by the cause its CLI states: a cause the user can
+  clear, such as a missing sign-in, is put to the user and the same command runs again
+  afterwards; a cause that stays, such as a usage limit or a sign-in the user is unable to
+  complete, is run again with `--backup NAME`, which moves that reviewer to the session's
+  own family (where the cause stays on that family as well, the session reports the
+  reviewer as uncovered); a failure with an unclear cause is run once more. A rerun starts
+  only the reviewers that are without a report, one run works on a folder at a time, and
+  one reviewer often takes ten minutes or more, so the session runs the entry in the
+  background or with a time limit of an hour. Where the other family's CLI is not
+  installed, the contract says so and the
+  entry starts the reviewers on the session's own family. The `deep-review` and
+  `session-distill` presets carry the procedure in their contract;
+  `agent-launch --review-choice TARGET` prints it for a change that gets the deep review,
+  and the `deep-review` skill reads it there on request, in any session that carries the
+  skill. A session carries the skill where the launcher
   activated it with the `builder-base` domain selected; its instructions then list the
   skill among the requested procedures with the path of its file. Personal reviewers
   register in

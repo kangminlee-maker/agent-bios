@@ -594,7 +594,38 @@ def restore_environment(record, env):
     return restored
 
 
-def prepare(state_root, host, snapshot, argv, cwd=None, env=None, include_global_instructions=True):
+def recorded_launch_environment(record):
+    """The environment values a launch asked to have again whenever its session is resumed,
+    as names and values; none for a record that carries none."""
+    carried = record.get('launch_environment', {})
+    if not isinstance(carried, dict) or not all(
+            isinstance(name, str) and name and isinstance(value, str) for name, value in carried.items()):
+        raise SessionError('session pin has invalid launch environment entries')
+    return dict(carried)
+
+
+def pinned_launch_environment(state_root, host, session_id):
+    """The launch environment recorded for one host session, or none where the session has
+    no pin. It reads the pin's identity and that one entry, for a command the session runs
+    to learn what its launch settled; a resume reads the whole pin through `read_pin`."""
+    if host not in ('codex', 'claude'):
+        raise SessionError('unknown host')
+    session_id = validate_session_id(session_id)
+    _, pins = session_paths(state_root)
+    path = pins / host / f'{session_id}.json'
+    if path.is_symlink() or not path.is_file():
+        return {}
+    try:
+        record = json.loads(path.read_text())
+    except (OSError, ValueError) as exc:
+        raise SessionError(f'cannot read the pin of {host} session {session_id}: {exc}') from exc
+    if not isinstance(record, dict) or record.get('host') != host or record.get('session_id') != session_id:
+        raise SessionError('session pin identity mismatch')
+    return recorded_launch_environment(record)
+
+
+def prepare(state_root, host, snapshot, argv, cwd=None, env=None, include_global_instructions=True,
+            launch_environment=None):
     if host not in ('codex', 'claude'):
         raise SessionError('unknown host')
     _global_instruction_choice(host, include_global_instructions)
@@ -607,6 +638,8 @@ def prepare(state_root, host, snapshot, argv, cwd=None, env=None, include_global
               'environment': environment_provenance(host, os.environ if env is None else env),
               'include_global_instructions': include_global_instructions,
               'argv': list(argv), 'cwd': str(cwd or pathlib.Path.cwd()), 'created': time.time()}
+    if launch_environment:
+        record['launch_environment'] = recorded_launch_environment({'launch_environment': launch_environment})
     _record_instruction_choice(record, dict(os.environ if env is None else env))
     atomic_json(intents / intent_id / 'journal.json', record)
     return record
@@ -1016,8 +1049,10 @@ def create_codex_session(command, argv, state_root, record, cwd, env):
 
 
 def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume_id=None,
-           include_global_instructions=True):
-    """Start a pinned native session, returning its exit status."""
+           include_global_instructions=True, launch_environment=None):
+    """Start a pinned native session, returning its exit status. `launch_environment` holds
+    values of `env` the caller wants the session to have again whenever it is resumed: a
+    new session records them, and a resume sets what its pin recorded."""
     validate_working_directory_argv(host, argv)
     cwd = pathlib.Path(cwd or pathlib.Path.cwd()).resolve()
     env = dict(os.environ if env is None else env)
@@ -1037,6 +1072,7 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
     if resume_id:
         record = read_pin(state_root, host, resume_id)
         env = restore_environment(record, env)
+        env.update(recorded_launch_environment(record))
         if not _record_instruction_choice(record, env):
             _claude_exclusion_version(command, record['cwd'], env)
         pinned = _verified_launch_snapshot(state_root, {'path': record['snapshot_path'], 'content_ref': record['content_ref']})
@@ -1054,7 +1090,8 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
         validate_codex_hooks(command, snapshot, argv, cwd, env, state_root)
     if host == 'claude':
         validate_claude_plugins(command, snapshot, cwd, env)
-    record = prepare(state_root, host, snapshot, argv, cwd, env, include_global_instructions)
+    record = prepare(state_root, host, snapshot, argv, cwd, env, include_global_instructions,
+                     launch_environment)
     if host == 'codex':
         # Create the durable thread before opening the native resume UI. The returned
         # id comes from the real host and is pinned before any user turn is possible.
