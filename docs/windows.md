@@ -29,7 +29,8 @@ file's form sets what the command line may hold. A program takes 32,766 characte
 `.cmd` shim, the form npm installs, runs under `cmd.exe`, which takes 8,191, for the
 command line and again for the shim's own last line, and reads `& | < > ^` outside
 quotation marks, and `%` anywhere, as its own syntax. The shim's last line holds more
-than the arguments: its folder twice and the values of `COMSPEC` and `PATHEXT`. The
+than the arguments: in the longest form npm writes, its folder twice and the values
+of `COMSPEC` and `PATHEXT`. The
 check allows twice the folder's length and 500 characters for that, which is an
 estimate with room to spare for the values Windows ships; a line that passes it and
 still exceeds what `cmd.exe` takes ends with `cmd.exe`'s own message. Every start of a
@@ -53,9 +54,10 @@ A Claude launch of a private installation hands its instructions by file, so its
 command line is a few hundred characters on both forms. A Codex launch holds its
 instructions on the command line, at 25,000 to 30,000 characters with the default
 selection of instructions. That fits a program and passes what a shim takes, so such a
-launch of a Codex installed through npm is refused (`FINDINGS.md` F-52); a selection
-short enough for the shim, as `--instructions-domains none` gives, starts. A prompt
-forwarded to a shim may hold `&`, `|`, `<`, `>` or `^`
+launch of a Codex installed through npm is refused (`FINDINGS.md` F-52). With the
+smallest selection, `--instructions-domains none`, `solo` measured 5,981 characters
+and starts, and the presets that delegate measured 7,958 to 9,085 and are refused. A
+prompt forwarded to a shim may hold `&`, `|`, `<`, `>` or `^`
 where `cmd.exe` reads them inside quotation marks: in a prompt that holds a space,
 after an even number of the prompt's own quotation marks. `%` is refused in any
 position.

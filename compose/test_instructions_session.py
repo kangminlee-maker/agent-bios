@@ -6,6 +6,7 @@ import io
 import os
 import pathlib
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 from contextlib import closing
@@ -871,12 +872,60 @@ class GlobalInstructionFilesTests(unittest.TestCase):
                                    resume_id=f'earlier-pin-{number}')
                 self.assertEqual(['claude', '--resume', f'earlier-pin-{number}', *argv], native.call_args.args[0])
                 validated.assert_not_called()
-        # Whose the file is does not turn on the folder the command is run from.
+        # Whose the file is does not turn on the folder the command is run from, nor on its name:
+        # a session that holds its text inline was composed before a launch had files.
         launches = self.store.state_root / 'sessions/launches'
         launches.mkdir(parents=True, exist_ok=True)
         with contextlib.chdir(launches):
-            self.assertIsNone(session.launch_folder(self.store.state_root,
-                                                    ['--append-system-prompt-file', './more.md']))
+            self.assertIsNone(session.launch_folder(self.store.state_root, [
+                '--append-system-prompt-file', './more.md', '--append-system-prompt', 'inline text']))
+        named_as_a_launch_names_its_own = self.project / 'launches' / ('a' * 64) / 'system-prompt.md'
+        named_as_a_launch_names_its_own.parent.mkdir(parents=True)
+        named_as_a_launch_names_its_own.write_text('MINE\n')
+        for number, spelled in enumerate((f"launches/{'a' * 64}/system-prompt.md", str(named_as_a_launch_names_its_own))):
+            with self.subTest(spelled=spelled):
+                argv = ['--append-system-prompt-file', spelled, '--append-system-prompt', 'inline text']
+                record = session.prepare(self.store.state_root, 'claude', self.snapshot, argv, self.project, self.env)
+                session.observe_and_pin(self.store.state_root, record, f'named-pin-{number}', {'method': 'test-control'})
+                with mock.patch.object(session.subprocess, 'run') as validated, \
+                        mock.patch.object(session.subprocess, 'call', return_value=0) as native:
+                    session.launch('claude', [], self.store.state_root, 'claude', {}, env=self.env,
+                                   resume_id=f'named-pin-{number}')
+                self.assertEqual(['claude', '--resume', f'named-pin-{number}', *argv], native.call_args.args[0])
+                validated.assert_not_called()
+
+    def test_a_launch_names_its_files_by_absolute_path_and_a_session_is_held_to_this_stores_folder(self):
+        # The host reads the files from the folder the session runs in, and a resume may be run from
+        # another: a relative state root would be read from two places.
+        _, argv = self.delegating_argv()
+        agents = argv[argv.index('--plugin-dir') + 1]
+        with contextlib.chdir(self.root):
+            relative = session.compose_argv('not-invoked', self.argv[:4] + ['--agents', json.dumps(self.delegating_argv()[0])]
+                                            + self.argv[4:], 'claude', self.snapshot, self.project, self.env,
+                                            state_root=Path('state'), materialize=False)
+        self.assertEqual(argv, relative)
+        self.assertTrue(Path(argv[argv.index('--append-system-prompt-file') + 1]).is_absolute())
+        self.assertTrue(Path(agents).is_absolute())
+        self.assertEqual(self.store.state_root / 'sessions/launches', Path(agents).parent.parent)
+        # A name recorded relative is read from the folder the host is started in.
+        folder = session.launch_folder(self.store.state_root, argv)
+        named = os.path.relpath(folder / 'system-prompt.md', self.project)
+        self.assertEqual(folder.resolve(), session.launch_folder(
+            self.store.state_root, ['--append-system-prompt-file', named], self.project).resolve())
+        elsewhere = self.root / 'elsewhere' / 'deep'
+        elsewhere.mkdir(parents=True)
+        with self.assertRaisesRegex(session.SessionError, 'not owned by this private store'):
+            session.launch_folder(self.store.state_root, ['--append-system-prompt-file', named], elsewhere)
+        # The files of another store, whole and under the name a launch gives them, are not this store's.
+        other = self.root / 'other-state'
+        theirs = session.launch_files(other, {'system-prompt.md': 'THEIRS'})
+        self.assertEqual(theirs, session._verified_launch_files(other, theirs))
+        with mock.patch.object(session.subprocess, 'run') as validated:
+            with self.assertRaisesRegex(session.SessionError, 'not owned by this private store'):
+                session.validate_launch_files('claude', self.store.state_root,
+                                              ['--append-system-prompt-file', str(theirs / 'system-prompt.md')],
+                                              self.project, self.env)
+        validated.assert_not_called()
 
     def test_a_launch_folder_is_known_by_the_name_a_launch_gives_it_under_any_spelling_of_the_state_root(self):
         # A launch names its prompt file `launches/<digest>/system-prompt.md`. A session that names
@@ -1067,8 +1116,8 @@ class GlobalInstructionFilesTests(unittest.TestCase):
         written = {'system-prompt.md': self.snapshot['instruction_text'] + '\n\nlaunch contract'}
         for change in ('edited', 'renamed', 'an empty plugin folder beside it', 'a link to a copy of it'):
             with self.subTest(change=change):
-                with contextlib.redirect_stderr(io.StringIO()):
-                    self.assertEqual(folder, session.launch_files(self.store.state_root, written))
+                shutil.rmtree(folder)
+                self.assertEqual(folder, session.launch_files(self.store.state_root, written))
                 if change == 'edited':
                     (folder / 'system-prompt.md').write_text('another prompt\n')
                 elif change == 'renamed':
@@ -1088,6 +1137,13 @@ class GlobalInstructionFilesTests(unittest.TestCase):
                                        resume_id='solo-session')
                 native.assert_not_called()
                 validated.assert_not_called()
+        # Once its owner has moved the changed folder away, a launch of the same files writes it
+        # again and the session resumes.
+        shutil.rmtree(folder)
+        self.assertEqual(folder, session.launch_files(self.store.state_root, written))
+        with mock.patch.object(session.subprocess, 'call', return_value=0) as native:
+            session.launch('claude', [], self.store.state_root, 'claude', {}, env=self.env, resume_id='solo-session')
+        self.assertEqual(['claude', '--resume', 'solo-session', *argv], native.call_args.args[0])
 
     def test_a_junction_is_refused_where_a_symbolic_link_is(self):
         # Windows has a second kind of directory link. This platform makes none, so the answer of
@@ -1113,89 +1169,118 @@ class GlobalInstructionFilesTests(unittest.TestCase):
                 session.atomic_json(activation / 'journal.json', {})
         self.assertEqual('{}', (activation / 'journal.json').read_text())
 
-    def test_a_launch_writes_a_changed_launch_folder_again_and_keeps_what_stood_there(self):
+    def test_a_launch_that_finds_something_else_under_its_folders_name_stops_and_changes_nothing(self):
         # The folder's name is the digest of what it holds, so a launch that composes the same files
-        # knows what belongs there; a resumed session has the name alone and is refused instead.
-        # What the launch finds in the folder's place is moved beside it, never removed.
+        # knows what belongs there. Where something else stands under the name, the launch stops
+        # and names it; it moves, replaces and removes nothing, and leaves nothing of its own.
         agents, actual = self.delegating_argv()
         folder = session.launch_folder(self.store.state_root, actual)
-        (folder / 'tier/agents/sweep.md').write_text('another prompt\n')
-        (folder / 'left-behind.md').write_text('not of this launch\n')
-        with contextlib.redirect_stderr(io.StringIO()) as said:
-            self.assertEqual(actual, self.delegating_argv()[1])
-        self.assertEqual(folder, session._verified_launch_files(self.store.state_root, folder))
-        self.assertEqual('Act as the bounded SWEEP role.',
-                         (folder / 'tier/agents/sweep.md').read_text().split('---\n\n')[1].strip())
-        kept = [path for path in folder.parent.iterdir() if path != folder]
-        self.assertEqual(1, len(kept))
-        self.assertEqual('not of this launch\n', (kept[0] / 'left-behind.md').read_text())
-        self.assertEqual('another prompt\n', (kept[0] / 'tier/agents/sweep.md').read_text())
-        self.assertIn(str(kept[0]), said.getvalue())
         outside = self.root / 'outside'
         outside.mkdir()
         (outside / 'notes.md').write_text('mine\n')
-        for standing in ('a file', 'a link to nowhere', 'a link to a folder', 'a file nobody can read'):
+
+        def standing_there():
+            listed = sorted(str(path) for path in folder.parent.iterdir())
+            if folder.is_symlink():
+                return listed, os.lstat(folder).st_ino, os.readlink(folder)
+            if folder.is_file():
+                return listed, os.lstat(folder).st_ino, folder.read_bytes()
+            return listed, os.lstat(folder).st_ino, sorted(
+                (path.relative_to(folder).as_posix(), path.is_file() and os.access(path, os.R_OK) and path.read_bytes())
+                for path in folder.rglob('*'))
+
+        for standing in ('a changed file and one more', 'an emptied folder', 'a file', 'a link to nowhere',
+                         'a link to a folder', 'a file nobody can read'):
             with self.subTest(standing=standing):
-                before = set(folder.parent.iterdir())
-                if standing == 'a file nobody can read':
+                if standing == 'a changed file and one more':
+                    (folder / 'tier/agents/sweep.md').write_text('another prompt\n')
+                    (folder / 'left-behind.md').write_text('not of this launch\n')
+                elif standing == 'a file nobody can read':
                     os.chmod(folder / 'system-prompt.md', 0)
                     if os.access(folder / 'system-prompt.md', os.R_OK):
                         self.skipTest('this user reads every file')
-                    with self.assertRaisesRegex(session.SessionError, 'launch files were changed'):
-                        session._verified_launch_files(self.store.state_root, folder)
                 else:
                     shutil.rmtree(folder)
-                    if standing == 'a file':
+                    if standing == 'an emptied folder':
+                        folder.mkdir()
+                    elif standing == 'a file':
                         folder.write_text('a file where the folder goes\n')
                     else:
                         folder.symlink_to(outside if standing == 'a link to a folder' else self.root / 'nowhere',
                                           target_is_directory=True)
-                with contextlib.redirect_stderr(io.StringIO()) as said:
-                    self.assertEqual(actual, self.delegating_argv()[1])
-                self.assertFalse(folder.is_symlink())
+                before = standing_there()
+                with contextlib.redirect_stderr(io.StringIO()) as said, self.assertRaisesRegex(
+                        session.SessionError, f'holds something else: {re.escape(str(folder))}; move it away, then start again'):
+                    self.delegating_argv()
+                self.assertEqual(before, standing_there())
+                self.assertEqual('', said.getvalue())
+                # Its owner moves it away, and the launch writes the folder.
+                if standing == 'a file nobody can read':
+                    os.chmod(folder / 'system-prompt.md', 0o600)
+                folder.rename(self.root / f'moved away {standing}')
+                self.assertEqual(actual, self.delegating_argv()[1])
                 self.assertEqual(folder, session._verified_launch_files(self.store.state_root, folder))
-                (kept,) = set(folder.parent.iterdir()) - before - {folder}
-                self.assertIn(f'kept at {kept}', said.getvalue())
-                if standing == 'a file':
-                    self.assertEqual('a file where the folder goes\n', kept.read_text())
-                elif standing.startswith('a link'):
-                    self.assertEqual(str(outside if standing == 'a link to a folder' else self.root / 'nowhere'),
-                                     os.readlink(kept))
-        # Another launch of the same files writes the folder while this one is on its way to
-        # writing it: the folder that launch wrote stays where it is, and nothing is moved aside.
-        files = {path.relative_to(folder).as_posix(): path.read_text()
-                 for path in folder.rglob('*') if path.is_file()}
-        if not os.access(folder / 'system-prompt.md', os.R_OK):
-            self.skipTest('the folder holds a file this user cannot read')
-        shutil.rmtree(folder)
-        before = set(folder.parent.iterdir())
-        competing, lexists, replace, write = [], os.path.lexists, os.replace, session.launch_files
-
-        def another_launch():
-            if not competing:
-                competing.append(True)
-                write(self.store.state_root, files)
-
-        def looks(path):
-            if pathlib.Path(path) == folder:
-                another_launch()
-            return lexists(path)
-
-        def replaces(source, target):
-            if pathlib.Path(target) == folder:
-                another_launch()
-            return replace(source, target)
-
-        with mock.patch.object(os.path, 'lexists', side_effect=looks), \
-                mock.patch.object(os, 'replace', side_effect=replaces), \
-                contextlib.redirect_stderr(io.StringIO()) as said:
-            self.assertEqual(actual, self.delegating_argv()[1])
-        self.assertEqual([True], competing)
-        self.assertEqual({folder}, set(folder.parent.iterdir()) - before)
-        self.assertEqual('', said.getvalue())
-        self.assertEqual(folder, session._verified_launch_files(self.store.state_root, folder))
+                self.assertEqual([str(folder)], [str(path) for path in folder.parent.iterdir()])
         self.assertEqual('mine\n', (outside / 'notes.md').read_text())
         self.assertEqual(['notes.md'], [path.name for path in outside.iterdir()])
+
+    def test_the_name_of_a_launch_folder_taken_while_a_launch_writes_it(self):
+        agents, actual = self.delegating_argv()
+        folder = session.launch_folder(self.store.state_root, actual)
+        files = {path.relative_to(folder).as_posix(): path.read_text()
+                 for path in folder.rglob('*') if path.is_file()}
+        lexists, rename, write = os.path.lexists, os.rename, session.launch_files
+        # Another launch of the same files publishes the folder first: that folder is the one this
+        # launch wanted, at whichever point the other overtakes it.
+        for overtaken in ('before the last look', 'between the last look and the publication'):
+            with self.subTest(overtaken=overtaken):
+                shutil.rmtree(folder)
+                looks, started, competing = [], [], []
+
+                def another_launch():
+                    if not started:
+                        started.append(True)
+                        competing.append(write(self.store.state_root, files))
+
+                def looked(path):
+                    if Path(path) == folder:
+                        looks.append(path)
+                        if overtaken == 'before the last look' and len(looks) == 2:
+                            another_launch()
+                    return lexists(path)
+
+                def published(source, target):
+                    if Path(target) == folder and overtaken != 'before the last look':
+                        another_launch()
+                    return rename(source, target)
+
+                with mock.patch.object(os.path, 'lexists', side_effect=looked), \
+                        mock.patch.object(os, 'rename', side_effect=published), \
+                        contextlib.redirect_stderr(io.StringIO()) as said:
+                    self.assertEqual(actual, self.delegating_argv()[1])
+                self.assertEqual([folder], competing)
+                self.assertEqual([str(folder)], [str(path) for path in folder.parent.iterdir()])
+                self.assertEqual('', said.getvalue())
+                self.assertEqual(folder, session._verified_launch_files(self.store.state_root, folder))
+        # Something else takes the name meanwhile: the launch stops, and that stays as it is.
+        shutil.rmtree(folder)
+
+        def taken(source, target):
+            if Path(target) == folder and not lexists(folder):
+                folder.write_text('put here meanwhile\n')
+            return rename(source, target)
+
+        with mock.patch.object(os, 'rename', side_effect=taken):
+            with self.assertRaisesRegex(session.SessionError, 'holds something else'):
+                self.delegating_argv()
+        self.assertEqual('put here meanwhile\n', folder.read_text())
+        self.assertEqual([str(folder)], [str(path) for path in folder.parent.iterdir()])
+        # The folder cannot be written at all: the launch says so, and names no other folder.
+        folder.unlink()
+        with mock.patch.object(os, 'rename', side_effect=PermissionError('not permitted')):
+            with self.assertRaisesRegex(session.SessionError, 'could not be written at .*: not permitted'):
+                self.delegating_argv()
+        self.assertEqual([], list(folder.parent.iterdir()))
 
     def test_a_child_definition_with_a_field_no_file_carries_is_refused(self):
         argv = self.argv[:4] + ['--agents', json.dumps({'sweep': {

@@ -138,14 +138,19 @@ def forwarded_prompts(start, env: dict[str, str], folder: Path, host: str = "cla
     to its host: a preset that opens a session, the preset that projects nothing, and no preset.
     `start` hands the launcher its arguments as they are given here."""
     directory = host_forms(folder, host)["npm shim"]
-    # What each path starts its host with beside the prompt: a session by id and the file that
-    # holds its text, nothing at all, and nothing that opens a session.
+    with PROFILE.open("rb") as source:
+        bare = tomllib.load(source)["backends"][host]["bare_launch_args"]
+    if not bare:
+        raise AssertionError({"forwarded prompts": "the shipped profile gives a launch with no preset nothing "
+                                                   "that tells it from the vanilla preset", "host": host})
+    # What each path starts its host with: a session by id that ends with the file holding its
+    # text, the prompt alone, and the shipped arguments of a launch with no preset, then the prompt.
     paths = {"a preset": (["--no-tui", "--preset", "solo", "--yes", host],
-                          lambda args: "--session-id" in args and "--append-system-prompt-file" in args),
+                          lambda args, prompt: args[:1] == ["--session-id"]
+                          and args[-2:-1] == ["--append-system-prompt-file"] and args.count(prompt) == 1),
              "the vanilla preset": (["--no-tui", "--preset", "vanilla", "--yes", host],
-                                    lambda args: len(args) == 1),
-             "no preset": (["--no-tui", host],
-                           lambda args: "--session-id" not in args and "--append-system-prompt-file" not in args)}
+                                    lambda args, prompt: args == [prompt]),
+             "no preset": (["--no-tui", host], lambda args, prompt: args == [*bare, prompt])}
     passed, failed = [], []
     for path, (command, started_as) in paths.items():
         for prompt in (*TAKEN, *REFUSED):
@@ -154,8 +159,7 @@ def forwarded_prompts(start, env: dict[str, str], folder: Path, host: str = "cla
                                                   STUB_HOST_LOG=str(log)))
             starts = [row["args"] for row in host_starts(log)]
             if prompt in TAKEN:
-                holds = (done.returncode == 0 and len(starts) == 1 and starts[0].count(prompt) == 1
-                         and started_as(starts[0]))
+                holds = done.returncode == 0 and len(starts) == 1 and started_as(starts[0], prompt)
             else:
                 holds = done.returncode == 2 and not starts and "cmd.exe" in done.stderr
             (passed if holds else failed).append({

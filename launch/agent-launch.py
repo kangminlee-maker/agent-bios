@@ -9,6 +9,7 @@ import copy
 import datetime
 import fnmatch
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
@@ -6014,13 +6015,11 @@ def host_start_refusal(command: str, args: list[str]) -> str | None:
     """Why Windows cannot start this host with these arguments as they are, or None. The rule is
     the session module's, where a private launch is held to it as its command line is composed;
     every other start of a session's host, and its preview, is held to it through this function.
-    A launcher that stands alone, with no package beside it, has no rule and starts its host."""
-    if os.name != "nt":
+    A launcher that stands alone, with no session module to be found, has no rule and starts its
+    host; a module that is found and cannot be loaded ends the launch."""
+    if os.name != "nt" or importlib.util.find_spec("instructions_session") is None:
         return None
-    try:
-        from instructions_session import start_refusal
-    except ImportError:
-        return None
+    from instructions_session import start_refusal
     return start_refusal(command, args)
 
 

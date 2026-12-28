@@ -217,12 +217,41 @@ class Windows:
         return getattr(sys.modules['os'], attribute)
 module.os = Windows()
 assert module.host_start_refusal('C:\\\\npm\\\\claude.cmd', ['a&b']) is None
+calls = []
+module.subprocess.call = lambda argv, **more: calls.append(argv) or 0
+try:
+    module.exec_backend('C:\\\\npm\\\\claude.cmd', ['a&b'])
+except SystemExit as done:
+    assert done.code == 0, done.code
+assert calls == [['C:\\\\npm\\\\claude.cmd', 'a&b']], calls
+# A session module that is found and cannot be loaded, or is of a release without the rule, is
+# not a launcher standing alone: the launch ends before its host starts.
+import pathlib
+for name, body in (('unloadable', 'import a_module_that_is_not_there\\n'), ('earlier', 'RELEASE = 1\\n')):
+    folder = pathlib.Path({str(self.root)!r}) / name
+    folder.mkdir()
+    (folder / 'instructions_session.py').write_text(body)
+    sys.path.insert(0, str(folder))
+    sys.modules.pop('instructions_session', None)
+    importlib.invalidate_caches()
+    del calls[:]
+    try:
+        module.exec_backend('C:\\\\npm\\\\claude.cmd', ['a&b'])
+    except ImportError:
+        pass
+    except SystemExit:
+        raise AssertionError((name, 'the host was started', calls))
+    else:
+        raise AssertionError(name)
+    assert calls == [], (name, calls)
+    sys.path.remove(str(folder))
 print('legacy compatibility retained')
 """
         # Run from a folder that holds no package either: the script's own folder is all it has.
         result = subprocess.run([sys.executable, "-S", "-c", code], env=self.env, cwd=self.root,
                                 capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("legacy compatibility retained\n", result.stdout)
         self.no_runtime_leak()
 
     def test_standalone_launcher_uses_explicit_private_package_bundle(self):

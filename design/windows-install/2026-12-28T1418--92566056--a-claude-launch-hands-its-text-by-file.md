@@ -96,21 +96,24 @@ of both kinds to the shim to hold it.
   `--append-system-prompt-file` and `--plugin-dir`. The launcher's projection
   (`project_args`) is as it was; a launch without private instructions still hands
   the inline definitions.
-- A dry run names the folder and writes nothing. A launch writes it once. Where a
-  launch finds something else under that name, a folder that was changed or a file or
-  link in its place, it says on stderr where that goes, moves it beside the name, and
-  writes the folder; it removes nothing it finds there. The folder is published first
-  and anything is moved aside only where publication found the name taken by
-  something else, so a folder another launch of the same files wrote meanwhile stays.
-  A resumed session is started only while the folder holds the files its name says
+- A dry run names the folder and writes nothing. A launch writes it once, under a
+  name of its own beside it and then by one rename, and names it to the host by its
+  absolute path, since the host reads it from the folder the session runs in. Where
+  something else stands under the folder's name, a folder that was changed or
+  emptied or a file or link in its place, the launch stops and names the path, for
+  its owner to move away: it moves, replaces and removes nothing it finds there. The
+  name is the digest of the files, so nothing comes to stand there by chance; a folder
+  another launch of the same files published meanwhile is the one this launch wanted
+  and is used.
+- A resumed session is started only while the folder holds the files its name says
   and nothing else, and the folder is read once more after Claude has validated the
   plugin; that is the last look at the folder, and the session's record is prepared
-  after it. A launch's prompt file is known by the name a launch gives it,
-  `launches/<digest>/system-prompt.md`, and a session that names one is held to this
-  state root's folder of that name, however the state root is spelled at the resume
-  and wherever the name leads by then. A session pinned before this names none: it
-  holds its text inline, a prompt file it names is one the user forwarded, and its
-  arguments are replayed as recorded.
+  after it. A session composed before a launch had files holds its instruction text
+  inline, in `--append-system-prompt`: a prompt file it names is one the user
+  forwarded, and its arguments are replayed as recorded. Any other session names one
+  prompt file, the launch's, and is held to this state root's launch files, however
+  the state root is spelled at the resume and wherever the name leads by then; a
+  name recorded relative is read from the folder the host is started in.
 - The session's prompt ends with the child agent types, `tier:frontier`,
   `tier:workhorse` and `tier:sweep`, and `--disallowedTools` denies the three plain
   names for the session.
@@ -176,8 +179,19 @@ of both kinds to the shim to hold it.
   directory in it; the reviewers `agent-launch --review` starts are outside the rule
   as well. `FINDINGS.md` F-52 holds both.
 - A junction was not made on Windows: the tests give `Path.is_junction` its answer.
-- Two launches that find the same changed folder at the same moment: the second may
-  move aside the folder the first has just written.
+- Between a launch's last look at the folder's name and its rename, macOS and Linux
+  let the rename take the place of an empty folder that came to stand there; Windows
+  refuses a rename onto anything.
+- A relative `AGENT_BIOS_STATE_DIR` (`FINDINGS.md` F-77): a session's pin holds the
+  snapshot's path as the root was given, and a resume from another folder is refused.
+- What the checks leave open, each seen by planting the opposite in a copy: the
+  gate does not tell whether Claude Code or the stand-in answered for a plugin, nor
+  count the presets it runs; the Windows check takes the stub's record of its
+  arguments for what a host would act on, sees that a refused prompt started no
+  host and not which path refused it, and compares a launch with its own preview;
+  the tests of the questions asked of a host hold that each is checked, not that the
+  whole line is; a learning preview is held to the path it prints, not to the order
+  it is checked in.
 - Excluding the global instructions from a Claude session is refused for every
   Windows path (`FINDINGS.md` F-76).
 - From the last reading of the launch folder to Claude's own reading of its files

@@ -129,7 +129,7 @@
         {
           "override": "HOME",
           "class": "personal_layers",
-          "derived_at_line": 812
+          "derived_at_line": 813
         }
       ],
       "$comment": "Writes the per-session instruction selection under the owner's home.",
@@ -255,7 +255,7 @@
         {
           "override": "AGENT_BIOS_SESSION_DISTILL_STATE",
           "class": "nudge",
-          "derived_at_line": 10813
+          "derived_at_line": 10812
         },
         {
           "override": "AGENT_BIOS_STATE_DIR",
@@ -265,12 +265,12 @@
         {
           "override": "AGENT_BIOS_UPDATE_CHECK_STATE",
           "class": "install_roots",
-          "derived_at_line": 10356
+          "derived_at_line": 10355
         },
         {
           "override": "AGENT_LAUNCH_VERSION_FILE",
           "class": "install_roots",
-          "derived_at_line": 8338
+          "derived_at_line": 8337
         },
         {
           "override": "CLAUDE_CONFIG_DIR",
@@ -286,7 +286,7 @@
       "writes_without_override": "install_roots",
       "fixed_roots": [
         {
-          "derived_at_line": 10356,
+          "derived_at_line": 10355,
           "root": "INSTRUCTIONS_STATUS_PATH = pathlib.Path("
         }
       ],

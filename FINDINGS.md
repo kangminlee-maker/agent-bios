@@ -467,13 +467,15 @@ npm installs, takes 8,191: such a launch is refused before it starts, with the f
 was run on Windows. A Claude launch hands its text by file
 (`design/windows-install/2026-12-28T1418--92566056--a-claude-launch-hands-its-text-by-file.md`).
 
-Three things beside the length, read from the code and not run on Windows. A selection of instructions short
-enough for the shim starts: `solo` with `--instructions-domains none` measured 6,052 units. The questions a
-launch asks Codex first, its version and its protocol schema, are started by `wrappers/codex_protocol.py` with
-lines of their own that `start_refusal` does not see; the schema line holds a folder under the temporary
-directory, so a temporary directory with `&` or `%` in its path reaches `cmd.exe` unchecked. And a reviewer's
-calculation, not derived again here, has a preview pass at 32,765 units where the launch is refused on a
-line of 32,773.
+Four things beside the length, read from the code and not run on Windows. With the smallest selection of
+instructions, `--instructions-domains none`, `solo` measured 5,981 units on macOS and fits the shim, and the
+presets that delegate measured 7,958 to 9,085 and do not: their child configuration stays on the line. The
+questions a launch asks Codex first, its version and its protocol schema, are started by
+`wrappers/codex_protocol.py` with lines of their own that `start_refusal` does not see; the schema line holds
+a folder under the temporary directory, so a temporary directory with `&` or `%` in its path reaches `cmd.exe`
+unchecked. The reviewers `agent-launch --review` starts are started outside the rule as well
+(`launch/agent-launch.py` `run_reviewer_command`). And a reviewer's calculation, not derived again here, has a preview
+pass at 32,765 units where the launch is refused on a line of 32,773.
 
 Alternatives:
 
@@ -886,9 +888,8 @@ Alternatives:
 A Claude launch of a private installation writes its prompt file and child tiers to
 `sessions/launches/<digest>/` (`compose/instructions_session.py` `launch_files`). The folder is
 named by what it holds, so launches with the same instructions and preset share one, and a pinned
-session needs its folder to be resumed. Nothing removes a folder no pin names, and a folder a
-launch found changed is kept beside it under `<digest>.found-<id>`. A folder measured 28 KB on disk
-for `solo` and 116 KB for a preset that delegates.
+session needs its folder to be resumed. Nothing removes a folder no pin names. A folder measured
+28 KB on disk for `solo` and 116 KB for a preset that delegates.
 
 Alternatives:
 
@@ -912,3 +913,21 @@ Alternatives:
 - On Windows the path is written with forward slashes before it is tested and handed over, once a run on
   Windows shows which spelling Claude Code matches an exclusion by.
 - The refusal stays, and its message says exclusion is not available on Windows.
+
+## F-77 — a relative state directory is recorded as it was given
+
+With `AGENT_BIOS_STATE_DIR` set to a relative path, a session's pin holds the snapshot's path relative, as
+the root was given (`compose/instructions_store.py` keeps the root as given; `compose/instructions_session.py`
+`prepare`). A resume reads that path from the folder the command is run in: run from another folder, the
+session is refused with `session pin names an unowned snapshot`. What the host reads is named by absolute
+path: the snapshot's plugin folders, which `_claude_plugin_paths` resolves, and the files of a launch. A
+reviewer's run on a31e48a4 and d26251ca had a resumed session read a prompt file left at the store's former
+place, while the launch files were still named relative. The default state directory is absolute.
+
+Alternatives:
+
+- The state directory is made absolute where it is read from the environment, so every path a session
+  records is.
+- A relative `AGENT_BIOS_STATE_DIR` is refused, with the absolute path it stands for.
+- It stays.
+

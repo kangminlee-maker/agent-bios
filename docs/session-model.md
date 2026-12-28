@@ -98,7 +98,9 @@ unverified activation stays pending and the next session can start. When Claude 
 and no transcript entry exists for the requested session, the launcher closes that
 activation, so a session opened and closed untouched leaves no activation behind. Its
 launch files stay: they are named by what they hold, a later launch with the same
-instructions and preset uses them again, and nothing removes them. The activation
+instructions and preset uses them again, and nothing removes them. A launch that
+finds something else under that name stops and names the path; once its owner has
+moved it away, the next launch writes the folder again. The activation
 stays pending where the configuration folder is reached through a link that led elsewhere
 when the session started, and where the activation cannot be removed. An activation kept
 for the link stays pending on each later launch of Claude, also once the link leads back,

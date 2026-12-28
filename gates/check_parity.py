@@ -17643,9 +17643,10 @@ def private_launch_delivery(fx):
     with what the preview composed, that command line is one cmd.exe takes for an npm shim, and
     the files it names hold the snapshot's instruction text for the session and for each child
     tier the preset projects, with the model, effort and tools of that projection. The tiers a
-    preset projects are written out here. A launch asks the host about the child-tier plugin it
-    hands the session, once; where Claude Code is installed it is what answers, and the stand-in
-    answers for it elsewhere."""
+    preset projects are written out here, and they are the agents of a plugin named `tier`,
+    each under its own name. A launch asks the host about the child-tier plugin it hands the
+    session, once and before the session starts, and starts the host for nothing else; where
+    Claude Code is installed it is what answers, and the stand-in answers for it elsewhere."""
     if fx.launcher_module is None:
         return
     work = fx.tmp / "private-launch-delivery"
@@ -17787,10 +17788,15 @@ def private_launch_delivery(fx):
             )
         want = {name: (definition["model"], definition.get("effort"), definition.get("tools"))
                 for name, definition in inline.items()}
-        got, without_text = {}, []
+        got, without_text, misnamed = {}, [], []
+        manifest = folder / "tier" / ".claude-plugin" / "plugin.json"
+        if (folder / "tier").exists() and json.loads(manifest.read_text()).get("name") != "tier":
+            misnamed.append(str(manifest))
         for path in sorted((folder / "tier" / "agents").glob("*.md")):
             head, _, body = path.read_text().partition("\n---\n")
             fields = dict(line.split(": ", 1) for line in head.splitlines()[1:])
+            if fields.get("name") != path.stem:
+                misnamed.append(path.name)
             got[path.stem] = (
                 json.loads(fields["model"]),
                 json.loads(fields["effort"]) if "effort" in fields else None,
@@ -17803,19 +17809,24 @@ def private_launch_delivery(fx):
         named = [name for name in want if f"tier:{name}" in parent[len(text):]]
         handed, denied = option(args, "--plugin-dir"), option(args, "--disallowedTools")
         plain_names = " ".join(f"Agent({name})" for name in want)
+        # Every start of the host by the launch, in order: the question about the plugin it hands
+        # over, then the session, and nothing else.
+        starts = ([["plugin", "validate", "--json", handed]] if want else []) + [args]
         if (
-            got != want or without_text or named != list(want) or "--agents" in args
+            got != want or without_text or misnamed or named != list(want) or "--agents" in args
             or sorted(want) != sorted(tiers[preset])
             or ((handed, denied) != (str(folder / "tier"), plain_names) if want
                 else (handed, denied) != (None, None))
-            or asked != ([[handed]] if want else [])
+            or launching != starts
         ):
             mark_fail(
                 f"private launch delivery, {preset}: the child tiers delivered are {got}, want "
                 f"{want} from the projection, which is to hold {tiers[preset]}; whose file is not "
-                f"the projection's prompt and then the instruction text: {without_text}; named to "
-                f"the session: {named}; plugin folder handed: {handed}; plugin the host was asked "
-                f"about: {asked}; plain names denied: {denied!r}, want {plain_names!r}"
+                f"the projection's prompt and then the instruction text: {without_text}; not named "
+                f"as the session is told, tier:<name>: {misnamed}; named to the session: {named}; "
+                f"plugin folder handed: {handed}; the host was started, in order, with "
+                f"{[call[:4] for call in launching]}, want {[call[:4] for call in starts]}; plain "
+                f"names denied: {denied!r}, want {plain_names!r}"
             )
     # Child definitions the user forwards are theirs and reach Claude as they were given; only
     # the ones the launch projects become files.

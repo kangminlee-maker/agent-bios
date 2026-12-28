@@ -36,10 +36,10 @@ class SessionError(RuntimeError):
 
 # What Windows takes on one command line, in UTF-16 units: CreateProcess for a program, and
 # cmd.exe, which runs a .cmd or .bat host such as an npm shim. cmd.exe takes as much again for
-# the shim's last line, which holds the arguments behind what npm writes there: the shim's
-# directory twice, for the program and for the script it forwards to, and the values of COMSPEC
-# and PATHEXT. CMD_SHIM_LINE is an allowance for all of that line but the directory: about 200
-# with the values Windows ships, and more where PATHEXT is longer.
+# the shim's last line, which holds the arguments behind what npm writes there: in the longest
+# form it writes, the shim's directory twice, for the program and for the script it forwards to,
+# and the values of COMSPEC and PATHEXT. CMD_SHIM_LINE is an allowance for all of that line but
+# the directory: about 200 with the values Windows ships, and more where PATHEXT is longer.
 WINDOWS_PROGRAM_LINE, WINDOWS_CMD_LINE, CMD_SHIM_LINE = 32766, 8191, 500
 
 
@@ -530,7 +530,7 @@ def validate_launch_files(command, state_root, argv, cwd, env):
     plugin where it has one. The folder is read again once Claude has answered, so it is the last
     thing looked at before the session is started; from there to the host's own reading of the
     files nothing holds them."""
-    folder = launch_folder(state_root, argv)
+    folder = launch_folder(state_root, argv, cwd)
     if folder is not None and (folder / TIER_PLUGIN).is_dir():
         _claude_accepts_plugin(command, folder / TIER_PLUGIN, cwd, env, 'child tier plugin')
         _verified_launch_files(state_root, folder)
@@ -593,19 +593,23 @@ def _verified_launch_files(state_root, root):
 
 
 def launch_files(state_root, files, materialize=True):
-    """The folder that holds `files` (relative POSIX path to text). Its name says what it holds, so
-    it is written once. Where a launch finds something else under that name, a folder that was
-    changed or a file or link in its place, it moves that beside the name, says where, and writes
-    the folder: a launch removes nothing it finds there. With `materialize` off the folder is
-    named and nothing is written."""
-    root = pathlib.Path(state_root) / LAUNCHES / _launch_ref(files)
+    """The folder that holds `files` (relative POSIX path to text), by its absolute path: the host
+    reads it from the folder the session runs in. Its name says what it holds, so it is written
+    once and every launch of the same files finds it. Where something else stands under that
+    name, a folder that was changed or emptied or a file or link in its place, the launch stops
+    and names it: it changes nothing it finds there. With `materialize` off the folder is named
+    and nothing is written."""
+    root = pathlib.Path(os.path.abspath(state_root)) / LAUNCHES / _launch_ref(files)
     if not materialize:
         return root
     session_paths(state_root)
+    occupied = SessionError(f'the folder this launch keeps its files in holds something else: {root}; '
+                            'move it away, then start again')
     try:
         return _verified_launch_files(state_root, root)
     except SessionError:
-        pass
+        if os.path.lexists(root):
+            raise occupied from None
     root.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     staging = root.with_name(f'.{root.name}.staging-{uuid.uuid4().hex}')
     try:
@@ -619,22 +623,19 @@ def launch_files(state_root, files, materialize=True):
                 out.write(text.encode('utf-8'))
                 out.flush()
                 os.fsync(out.fileno())
-        for last in (False, True):
+        try:
+            if os.path.lexists(root):
+                raise FileExistsError(str(root))
+            os.rename(staging, root)  # the publication point: no reader sees a partial folder
+        except OSError as refused:
+            # The name was taken while this launch wrote. A folder another launch of the same
+            # files published is the one this launch wanted; anything else stays as it is.
             try:
-                os.replace(staging, root)  # the publication point: no reader sees a partial folder
-                break
-            except OSError as refused:
-                # Something stands under the name. A folder another launch of the same files wrote
-                # meanwhile is the one this launch wanted; anything else is moved beside the name.
-                try:
-                    return _verified_launch_files(state_root, root)
-                except SessionError:
-                    if last or not os.path.lexists(root):
-                        raise refused from None
-                kept = root.with_name(f'{root.name}.found-{uuid.uuid4().hex}')
-                print(f'agent-bios: {root} did not hold the files of this launch; what was there is kept at '
-                      f'{kept}', file=sys.stderr)
-                os.replace(root, kept)
+                return _verified_launch_files(state_root, root)
+            except SessionError:
+                if os.path.lexists(root):
+                    raise occupied from None
+                raise SessionError(f'the launch files could not be written at {root}: {refused}') from refused
         sync_directory(root.parent)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
@@ -675,24 +676,24 @@ def _tier_plugin(agents):
     return files, list(definitions)
 
 
-def launch_folder(state_root, argv):
+def launch_folder(state_root, argv, cwd=None):
     """The launch folder a Claude argument list names its prompt file in, verified, or None where
-    it names no prompt file of a launch. A launch names its own `launches/<digest>/` and
-    PARENT_PROMPT, and a file by that name is held to this state root's launch files however the
-    root is spelled and wherever the name leads by now. A session that names none was composed
-    before a launch had files: it holds its text inline, a prompt file it names is one the user
-    forwarded, and its arguments are replayed as they were recorded."""
+    the session has no launch folder. A session composed before a launch had files holds its
+    instruction text inline, in `--append-system-prompt`: a prompt file it names is one the user
+    forwarded, and its arguments are replayed as they were recorded. A launch with files holds
+    no inline text and names one prompt file, its own, which is held to this state root's launch
+    files however the root is spelled and wherever the name leads by now. A relative name is
+    read from `cwd`, the folder the host is started in and reads it from."""
     options = argv[:argv.index('--')] if '--' in argv else argv
+    if '--append-system-prompt' in options:
+        return None
     named = [pathlib.Path(options[index + 1]) for index, token in enumerate(options[:-1])
              if token == '--append-system-prompt-file']
-    ours = [path for path in named
-            if path.name == PARENT_PROMPT and re.fullmatch('[0-9a-f]{64}', path.parent.name)
-            and path.parent.parent.name == pathlib.PurePosixPath(LAUNCHES).name]
-    if not ours:
+    if not named:
         return None
     if len(named) > 1:
         raise SessionError('a session names one prompt file; start a new session')
-    return _verified_launch_files(state_root, ours[0].parent)
+    return _verified_launch_files(state_root, (pathlib.Path(cwd or pathlib.Path.cwd()) / named[0]).parent)
 
 
 def compose_argv(command, argv, host, snapshot, cwd=None, env=None, include_global_instructions=True,
