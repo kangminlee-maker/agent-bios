@@ -12,7 +12,7 @@ the launcher's behaviour changes.
 
 ## The matrix
 
-64 legacy cells = 4 review setups × 2 hosts × 2 review families × 2 opposite-CLI
+80 legacy cells = 5 review setups × 2 hosts × 2 review families × 2 opposite-CLI
 states × delegation on/off. Cell id:
 
 ```

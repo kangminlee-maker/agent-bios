@@ -70,8 +70,9 @@ model = "claude-fable-5-2"
 effort = "xhigh"
 """
 NAMED_SETUP_LINES = (
-    'review_setup = "slash-review"\nreview_family = "same"\n',
-    'review_setup = "deep-review"\n',
+    ('review_setup = "by-target"\n', 1),
+    ('review_setup = "slash-review"\nreview_family = "same"\n', 1),
+    ('review_setup = "deep-review"\n', 2),
 )
 
 
@@ -80,11 +81,12 @@ def composable_profile_text(text):
     the composable form: each one's named-setup lines removed and its [review] block added.
     Fails when the shipped presets no longer carry those lines, so a subject cannot go on
     being a composable preset by accident."""
-    for lines in NAMED_SETUP_LINES:
-        if text.count(lines) != 2:
+    for lines, presets in NAMED_SETUP_LINES:
+        if text.count(lines) != presets:
             raise AssertionError(
-                f"the shipped profile carries {lines!r} {text.count(lines)} times, want 2: "
-                "the composable subjects are derived from the four reviewing presets"
+                f"the shipped profile carries {lines!r} {text.count(lines)} times, want "
+                f"{presets}: the composable subjects are derived from the four reviewing "
+                "presets"
             )
         text = text.replace(lines, "")
     return text.rstrip("\n") + "\n" + COMPOSABLE_PRESET_BLOCKS

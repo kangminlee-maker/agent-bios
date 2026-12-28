@@ -54,6 +54,10 @@ target because the harness loads fixed paths, `packages/` is organized by packag
 identity for the same reason — a package carries its own manifest and prose, so the
 concept names repeat inside every package root — and `design/`, `benchmarks/` hold dated
 records. A slug appearing in any of those is a mention, not a home, so they are exempt.
+`.agent-launch.toml` at the top level is this repository's own declaration for
+`agent-launch --review-choice`, which reads that name at the top level of any repository;
+the gate names it as a declaration, so it is no home either, and holds every path
+pattern it declares to a tracked file.
 
 | Concept | Path slug | Home |
 | --- | --- | --- |

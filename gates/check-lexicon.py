@@ -19,10 +19,12 @@ are deliberately NOT listed — see LEXICON.md.
   --self-test   prove the detector fires on a planted token and stays silent
                 on a clean string; exits 0 only if both hold.
 """
+import fnmatch
 import pathlib
 import re
 import subprocess
 import sys
+import tomllib
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 LEXICON = REPO / "LEXICON.md"
@@ -115,6 +117,12 @@ def self_consistency():
     doc = LEXICON.read_text(encoding="utf-8")
     problems = [f"DENY token {tok!r} is not documented in LEXICON.md" for tok in DENY if tok not in doc]
     problems += documentation_mention_errors(DOC_MENTIONS, tracked_text_files())
+    problems += top_level_declaration_errors(TOP_LEVEL_DECLARATIONS, tracked_text_files())
+    for path in TOP_LEVEL_DECLARATIONS:
+        if (REPO / path).is_file():
+            problems += declared_path_errors(
+                path, (REPO / path).read_text(encoding="utf-8"), tracked_text_files()
+            )
     return problems
 
 
@@ -131,6 +139,48 @@ DOC_MENTIONS = {
     "docs/instructions.md": "user reference for inspecting and editing instructions items",
     "docs/assets/instructions-studio.svg": "static screenshot of the instructions UI, not runtime machinery",
 }
+
+
+# A declaration a concept's tool reads from the top level of a repository, under a name the
+# tool fixes. This repository uses the tool as any repository does, so the file states what
+# the concept reads here and holds none of its machinery. Kept by name, so machinery placed
+# at the top level still fails the home rule.
+TOP_LEVEL_DECLARATIONS = {
+    ".agent-launch.toml": "this repository's additions to the questions `agent-launch --review-choice` "
+                          "reads from a change; the launcher fixes the name and the place",
+}
+
+
+def top_level_declaration_errors(entries, files):
+    problems = []
+    for path, reason in entries.items():
+        if "/" in path or not path.endswith(".toml"):
+            problems.append(f"{path}: a top-level declaration is a .toml file at the top level, not machinery")
+        if path not in files or not isinstance(reason, str) or not reason.strip():
+            problems.append(f"{path}: top-level declaration is missing, untracked, or has no reason")
+    return problems
+
+
+# The answers of the choice command that a declaration gives by path. The launcher matches a
+# changed path against each with `fnmatch.fnmatchcase`, so a pattern that matches no tracked
+# file names nothing here: the files it was written for get the answer no.
+DECLARED_PATH_ANSWERS = ("K2", "K4")
+
+
+def declared_path_errors(path, text, files):
+    try:
+        answers = tomllib.loads(text).get("review_answers", {})
+    except tomllib.TOMLDecodeError as exc:
+        return [f"{path}: does not parse ({exc})"]
+    problems = []
+    for key in DECLARED_PATH_ANSWERS:
+        for pattern in answers.get(key, ()):
+            if not any(fnmatch.fnmatchcase(rel, pattern) for rel in files):
+                problems.append(
+                    f"{path}: {key} pattern {pattern!r} matches no tracked file, so the "
+                    "files it was written for get the answer no"
+                )
+    return problems
 
 
 def documentation_mention_errors(entries, files):
@@ -163,7 +213,8 @@ def scattered(files, homes):
     problems = []
     for slug, home in homes:
         subjects = [rel for rel in files
-                    if not rel.startswith(NOT_A_HOME) and rel not in DOC_MENTIONS and slug in rel]
+                    if not rel.startswith(NOT_A_HOME) and rel not in DOC_MENTIONS
+                    and rel not in TOP_LEVEL_DECLARATIONS and slug in rel]
         # Non-empty subject: a home whose slug matches nothing is a stale declaration,
         # and "no file violates it" would be true for the wrong reason.
         if not subjects:
@@ -462,6 +513,34 @@ def self_test():
                            ({"docs/instructions.py": "claimed documentation"}, ["docs/instructions.py"])):
         if not documentation_mention_errors(entries, files):
             failures.append("documentation mention accepted a stale, unexplained, or machinery exemption")
+
+    # The same three for a top-level declaration: the named file passes, machinery beside it
+    # at the top level fails, and the declaration is no implementation of its concept.
+    if scattered(["launch/agent-launch.py", ".agent-launch.toml"], [("agent-launch", "launch/")]):
+        failures.append("concept-home check rejected the declared top-level declaration")
+    if not scattered(["launch/agent-launch.py", "agent-launch-extra.py"], [("agent-launch", "launch/")]):
+        failures.append("concept-home check exempted machinery placed at the top level")
+    if not scattered(["launch/agent-launch.py", "agent-launch-extra.toml"], [("agent-launch", "launch/")]):
+        failures.append("concept-home check exempted a top-level .toml that no declaration names")
+    # A declared path pattern names a tracked file: one that does passes, a misspelt folder
+    # fails, and so does a file that does not parse.
+    declared = '[review_answers]\nK4 = ["house/guides/*"]\n'
+    if declared_path_errors(".example.toml", declared, ["house/guides/review.md"]):
+        failures.append("declared-path check rejected a pattern that matches a tracked file")
+    if not declared_path_errors(".example.toml", declared, ["house/guide/review.md"]):
+        failures.append("declared-path check accepted a pattern that matches no tracked file")
+    if not declared_path_errors(".example.toml", "[review_answers", ["house/guides/review.md"]):
+        failures.append("declared-path check accepted a declaration that does not parse")
+    if not scattered([".agent-launch.toml"], [("agent-launch", "launch/")]):
+        failures.append("a top-level declaration incorrectly satisfied an implementation home")
+    if top_level_declaration_errors({".example.toml": "a declaration"}, [".example.toml"]):
+        failures.append("top-level declaration positive control failed")
+    for entries, files in (({".example.toml": "a declaration"}, []),
+                           ({".example.toml": ""}, [".example.toml"]),
+                           ({"launch/example.toml": "claimed declaration"}, ["launch/example.toml"]),
+                           ({"example.py": "claimed declaration"}, ["example.py"])):
+        if not top_level_declaration_errors(entries, files):
+            failures.append("top-level declaration accepted a stale, unexplained, or machinery exemption")
 
     # Archive-reference controls. `read` is injected, so none of these touch the working tree.
     cited = {"install.sh": f"see {ARCHIVE_DIR}round-2026-07.md",

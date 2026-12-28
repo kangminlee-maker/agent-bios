@@ -452,6 +452,52 @@ REVIEW_SETUPS = {
             "Use deep review when review gates fire and when the user asks for a review."
         ),
     },
+    "by-target": {
+        "label": "By target",
+        "requirements": {"codex": ("codex-exec",), "claude": ("claude-headless",)},
+        "description": {
+            "claude": (
+                "The built-in /code-review for an everyday change, and the deep review "
+                "for a change that a yes to one of eight questions picks out: four the "
+                "launcher reads from the change, four the session answers."
+            ),
+            "codex": (
+                "Codex's built-in code review, codex review, for an everyday change, and "
+                "the deep review for a change that a yes to one of eight questions picks "
+                "out: four the launcher reads from the change, four the session answers."
+            ),
+        },
+        # The session asks the choice command which review a change gets, at the same two
+        # moments the deep setup names. `{choice}` is that command of this launcher up to
+        # the change and `{forms}` the ways it names one. The built-in review is the
+        # host's own, so its sentence is the host's, and it covers each way the choice
+        # names a change: `codex review` takes a change in a git repository, so a Codex
+        # session reads a change named with files itself. The deep steps are the ones the
+        # choice prints, one text with the deep setup's procedure.
+        "contract": {
+            "claude": (
+                "Use the review each change calls for when review gates fire and when the "
+                "user asks for a review. To learn which, run {choice} "
+                "followed by the change, named as {forms}. Its output gives four answers "
+                "read from the change and asks four more; answer those as it says, and it "
+                "names the review this change gets. Where the user named the review, add "
+                "--asked deep or --asked built-in. For the built-in review, use Claude "
+                "Code's built-in /code-review, giving it that same change as its target. "
+                "For the deep review, take the steps the output gives."
+            ),
+            "codex": (
+                "Use the review each change calls for when review gates fire and when the "
+                "user asks for a review. To learn which, run {choice} "
+                "followed by the change, named as {forms}. Its output gives four answers "
+                "read from the change and asks four more; answer those as it says, and it "
+                "names the review this change gets. Where the user named the review, add "
+                "--asked deep or --asked built-in. For the built-in review, run {command} "
+                "review on the change, naming it with --uncommitted, --base BRANCH or "
+                "--commit SHA; review a change named with files by reading those files in "
+                "this session. For the deep review, take the steps the output gives."
+            ),
+        },
+    },
 }
 # How the deep review procedure opens on every surface that states it. The guide is an
 # item a user selects apart from the route, so the opening sends a session to it where its
@@ -499,11 +545,17 @@ REVIEW_ROUTES = {
     "native-panel": ("native",),
     "slash-review": ("slash",),
     "deep-review": ("deep",),
+    # The host's own review and the deep route together: the choice command says, change
+    # by change, which of the two a session runs (`setup_chooses`).
+    "by-target": ("slash", "deep"),
 }
 # Routes that are host-native review commands: they always resolve (no capability
 # to install) but run on the main's own family, so cross-family mode cannot dispatch
 # them to the opposite family and labels them PROPOSED instead.
 SAME_FAMILY_ROUTES = {"slash"}
+# The setup that is a same-family route alone: its contract is what a session runs where
+# that route is the floor of a setup that asked for more.
+FLOOR_SETUPS = {"slash": "slash-review"}
 ROUTE_LABELS = {
     "native": "native same-model multi-perspective review",
     "slash": "host-native slash-command review",
@@ -557,7 +609,15 @@ LEGACY_REVIEW_LOWERING = {
     "native-panel": (True, ()),
     "slash-review": (True, ("host-review",)),
     "deep-review": (True, ("codex-exec", "claude-headless")),
+    "by-target": (True, ("host-review", "codex-exec", "claude-headless")),
 }
+
+
+def setup_chooses(setup: str | None) -> bool:
+    """Whether a session of `setup` asks the choice command which review a change gets:
+    the setup holds the host's own review and the deep route together."""
+    routes = REVIEW_ROUTES.get(setup, ())
+    return "deep" in routes and bool(SAME_FAMILY_ROUTES & set(routes))
 
 
 @dataclass(frozen=True)
@@ -1563,14 +1623,24 @@ def reviewer_runner_command(host: str, model: str, effort: str) -> str:
     return shell_words([*parts, RUN_REVIEWER_FLAG, host, model, effort])
 
 
-def review_entry_command() -> str:
-    """What a session types to run the review entry, up to the folder: this launcher, named
-    as `reviewer_runner_command` names it, so the entry a session calls is the code that
-    described it, reading the profile that process read."""
+def launcher_command(flag: str) -> str:
+    """What a session types to run one command of this launcher, up to the command's own
+    words: the launcher named as `reviewer_runner_command` names it, so the command a
+    session calls is the code that described it, reading the profile that process read."""
     parts = [sys.executable, str(pathlib.Path(__file__).resolve())]
     if PINNED_CONFIG is not None:
         parts += ["--config", str(PINNED_CONFIG)]
-    return shell_words([*parts, REVIEW_FLAG])
+    return shell_words([*parts, flag])
+
+
+def review_entry_command() -> str:
+    """What a session types to run the review entry, up to the folder."""
+    return launcher_command(REVIEW_FLAG)
+
+
+def review_choice_words() -> str:
+    """What a session types to run the choice, up to the change."""
+    return launcher_command(REVIEW_CHOICE_FLAG)
 
 
 def deep_review_text() -> str:
@@ -6447,8 +6517,10 @@ def deep_seat_command(plan: dict[str, Any], seat: str) -> str | None:
 def deep_review_seat(plan: dict[str, Any]) -> str:
     """The host the deep route's reviewers run on: the review host when review runs
     cross-family and that host's CLI resolves here, the launch host otherwise. A CLI that
-    is missing at launch is a cause that stays, so the reviewers start where the
-    procedure sends such a cause: the family of this session."""
+    does not resolve is a cause that stays for the run that reads it, so the reviewers
+    start where the procedure sends such a cause: the family of this session. A launch
+    reads it for what it tells its session and the review entry reads it again for each
+    review, so a CLI installed in between is used where the launch bound a model there."""
     if plan.get("review_family", "cross") == "same":
         return plan["host"]
     review_host = plan["review_host"]
@@ -6497,6 +6569,17 @@ def deep_review_route(plan: dict[str, Any]) -> str:
     return f"{REVIEW_SETUPS['deep-review']['contract']} {deep_review_procedure(plan)}"
 
 
+def deep_route_section(plan: dict[str, Any]) -> str:
+    """The review section of a setup whose deep route runs. The deep setup states the
+    procedure, and its launch stops on a frontier model that takes no DEEP_REVIEW_EFFORT.
+    A setup that chooses states when the session asks the choice and how this host runs
+    its built-in review; its launch starts whatever that model takes, since every other
+    change needs none, and the entry refuses such a model when a deep review runs."""
+    if setup_chooses(plan["review_setup"]):
+        return setup_contract(plan, plan["review_setup"])
+    return deep_review_route(plan)
+
+
 def deep_review_cause(plan: dict[str, Any]) -> str | None:
     """Why the deep reviewers run on the session's own family where the other one was
     asked for, or None where they run as asked. The setup menu, the Reviewers line of the
@@ -6520,14 +6603,17 @@ def setup_contract(plan: dict[str, Any], setup: str) -> str:
     contract = REVIEW_SETUPS[setup]["contract"]
     if isinstance(contract, dict):
         contract = contract[plan["host"]]
+    fields = {}
     if "{command}" in contract:
         configured = plan.get("backends", {}).get(plan["host"], {}).get("command", "")
         try:
             command = resolve_command(configured)
         except LaunchError:
             command = configured
-        contract = contract.format(command=shell_words([command]))
-    return contract
+        fields["command"] = shell_words([command])
+    if "{choice}" in contract:
+        fields.update(choice=review_choice_words(), forms=REVIEW_TARGET_FORMS)
+    return contract.format(**fields) if fields else contract
 
 
 def legacy_route_capability(plan: dict[str, Any], route: str) -> str | None:
@@ -9712,7 +9798,7 @@ def setup_launch_outcome(
     try:
         effective, _, floor = effective_review(candidate)
         if "deep" in effective:
-            deep_review_route(candidate)
+            deep_route_section(candidate)
     except LaunchError as exc:
         return str(exc), [], None
     return None, effective, floor
@@ -9738,6 +9824,12 @@ def review_setup_options(plan: dict[str, Any]) -> list[MenuOption]:
         sendable = [route for route in routes if route not in SAME_FAMILY_ROUTES]
         if refusal:
             description = f"Stops at launch: {refusal}. {description}"
+        elif setup_chooses(name) and available_routes["deep"]:
+            # The built-in review is the session's own under either family, so the seat
+            # of the deep reviewers is what the entry has to say, with the cause where
+            # they run somewhere other than asked.
+            where = f"Its deep reviewers run on {deep_review_seat(plan)} models"
+            description = f"{where}{f': {deep_cause}' if deep_cause else ''}. {description}"
         elif "deep" in routes and available_routes["deep"] and deep_cause:
             description = f"Runs on this session's family: {deep_cause}. {description}"
         elif cross and any(available_routes[route] for route in sendable):
@@ -9754,6 +9846,8 @@ def review_setup_options(plan: dict[str, Any]) -> list[MenuOption]:
                 fallback = "; degrades to same-family native (PROPOSED)"
             elif "native" in effective:
                 fallback = "; degrades to native"
+            elif floor in FLOOR_SETUPS or SAME_FAMILY_ROUTES & set(effective):
+                fallback = "; every change gets the built-in review"
             else:
                 fallback = "; nothing runs in its place"
             description = (
@@ -11683,7 +11777,7 @@ def _same_review_route(plan: dict[str, Any], effective: list[str], dropped: list
     if "deep" in effective:
         # route_availability has already proven this resolves; the same call names it.
         # The procedure states what happens to a reviewer that fails at use time.
-        route = deep_review_route(plan)
+        route = deep_route_section(plan)
     return route
 
 
@@ -11693,7 +11787,7 @@ def _cross_review_route(
     if "deep" in effective:
         # The deep route states its own seat, its backup and what a failed reviewer
         # leads to, so it is the whole review section on either seat.
-        return deep_review_route(plan)
+        return deep_route_section(plan)
     review_host = plan["review_host"]
     main_family = LEGACY_HOST_FAMILY[plan["host"]][0]
     review_family = LEGACY_HOST_FAMILY[review_host][0]
@@ -11751,7 +11845,7 @@ def _cross_review_route(
         parts.append(
             f"This review route runs on this main's own family, so it cannot be "
             f"dispatched cross-family; its verdicts are PROPOSED (family collapse). "
-            f"{setup_contract(plan, plan['review_setup'])}"
+            f"{setup_contract(plan, FLOOR_SETUPS[floor])}"
         )
     if effective:
         parts.append(
@@ -12523,6 +12617,16 @@ def print_summary(
             # from this plan correctly says does not exist (round 21, #8).
             if no_review_route(plan, effective):
                 pass
+            elif setup_chooses(plan["review_setup"]) and "deep" in effective:
+                # Where each of the two reviews runs. A coerced family is disclosed above;
+                # the other cause that moves the reviewers is named here.
+                review_display += (
+                    f" · built-in review on {plan['host']}, deep reviewers on "
+                    f"{deep_review_seat(plan)}"
+                )
+                cause = deep_review_cause(plan)
+                if cause and plan.get("review_family_requested", family) == family:
+                    review_display += f" ({cause})"
             elif (
                 family == "cross" and "deep" in effective
                 and deep_review_seat(plan) != plan["review_host"]
@@ -13179,12 +13283,14 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
     if args.instructions_native and not private_instructions_enabled():
         raise LaunchError("--instructions-native requires a private installation; run agent-bios install first")
     if private_instructions_enabled():
-        # Private templates retain the native host's config home and registrations.
+        # Private templates retain the native host's config home and registrations. They
+        # are the Codex host's, so a profile that configures Claude alone has none to fill.
         private_root = instructions_package_root()
         os.environ["AGENT_BIOS_PACKAGE_ROOT"] = str(private_root)
-        config["hosts"]["codex"]["agent_templates"] = {
-            tier: str(private_root / "codex/agents" / f"{tier}.toml") for tier in SPAWNABLE_TIERS
-        }
+        if "codex" in config["hosts"]:
+            config["hosts"]["codex"]["agent_templates"] = {
+                tier: str(private_root / "codex/agents" / f"{tier}.toml") for tier in SPAWNABLE_TIERS
+            }
     if args.resume_session:
         if (
             args.instructions_native

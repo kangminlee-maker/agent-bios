@@ -252,14 +252,15 @@ Agent-bios does not install credentials or infer a model account from dependency
   entry starts the reviewers on the session's own family. The `deep-review` and
   `session-distill` presets carry the procedure in their contract;
   `agent-launch --review-choice TARGET` prints it for a change that gets the deep review,
-  and the `deep-review` skill reads it there on request, in any session that carries the
-  skill. A session carries the skill where the launcher
+  where a `balanced` session reads it at its review gates and the `deep-review` skill on
+  request, in any session that carries the skill. A session carries the skill where the launcher
   activated it with the `builder-base` domain selected; its instructions then list the
   skill among the requested procedures with the path of its file. Personal reviewers
   register in
   `review-methods.local.toml`.
-- **Built-in code review** — the `balanced` and `fast-batch` presets review with the
-  host's own code review rather than another tool: `/code-review` in Claude Code, and the
+- **Built-in code review** — the `fast-batch` preset reviews every change with the
+  host's own code review rather than another tool, and the `balanced` preset every change
+  that `agent-launch --review-choice` leaves there: `/code-review` in Claude Code, and the
   `codex review` command in Codex, named in the contract with its resolved path and the
   options that select the change (`--uncommitted`, `--base`, `--commit`). It runs on the
   host's own settings: the model and effort are the ones that host is configured with.

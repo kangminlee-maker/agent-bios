@@ -239,11 +239,10 @@ effort = "medium"
 
 [presets.balanced]
 label = "Balanced"
-description = "HELM default for everyday work, reviewed with the CLI's built-in code review."
+description = "HELM default for everyday work: the CLI's built-in code review for an everyday change, deep review on the OTHER provider for a change that a yes to one of eight questions picks out."
 mode = "builder"
 main_tier = "helm"
-review_setup = "slash-review"
-review_family = "same"
+review_setup = "by-target"
 delegation = true
 codex_execution_policy = "bypass"
 claude_permission_mode = "bypassPermissions"
