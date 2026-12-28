@@ -891,8 +891,10 @@ Alternatives:
 A Claude launch of a private installation writes its prompt file and child tiers to
 `sessions/launches/<digest>/` (`compose/instructions_session.py` `launch_files`). The folder is
 named by what it holds, so launches with the same instructions and preset share one, and a pinned
-session needs its folder to be resumed. Nothing removes a folder no pin names. A folder measured
-28 KB on disk for `solo` and 116 KB for a preset that delegates.
+session needs its folder to be resumed. Nothing removes a folder no pin names, nor the staging
+folder, `.<digest>.staging-<id>`, that a reviewer's run had a launch leave beside them when it was
+killed while it wrote. A folder measured 28 KB on disk for `solo` and 116 KB for a preset that
+delegates.
 
 Alternatives:
 

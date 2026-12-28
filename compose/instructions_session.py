@@ -570,17 +570,23 @@ def _verified_launch_files(state_root, root):
     nothing else."""
     root = pathlib.Path(root)
     owned = (pathlib.Path(state_root) / LAUNCHES).resolve()
-    if redirected(root) or root.resolve().parent != owned or not re.fullmatch('[0-9a-f]{64}', root.name):
-        raise SessionError(f'launch files are not owned by this private store: {root}; start a new session')
-    if not root.is_dir():
-        raise SessionError(f'the launch files of this session are missing: {root}; start a new session')
-    files, folders = {}, set()
+    named = re.fullmatch('[0-9a-f]{64}', root.name)
 
     def changed(path):
-        # A launch stops at a changed folder as a resume does, so the folder goes first.
+        # A launch stops at whatever stands under the folder's name, as a resume does, so that
+        # goes first.
         return SessionError(f'launch files were changed: {path}; move the launch folder away, then '
                             'start a new session')
 
+    if redirected(root) and named and root.parent.resolve() == owned:
+        raise changed(root)  # a link where this store's folder stood
+    if redirected(root) or root.resolve().parent != owned or not named:
+        raise SessionError(f'launch files are not owned by this private store: {root}; start a new session')
+    if not root.is_dir():
+        if os.path.lexists(root):
+            raise changed(root)  # a file where the folder stood
+        raise SessionError(f'the launch files of this session are missing: {root}; start a new session')
+    files, folders = {}, set()
     try:
         for candidate in sorted(root.rglob('*')):
             name = candidate.relative_to(root).as_posix()

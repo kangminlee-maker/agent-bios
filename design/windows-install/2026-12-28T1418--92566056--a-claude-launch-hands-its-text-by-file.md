@@ -198,8 +198,11 @@ of both kinds to the shim to hold it.
   a refused prompt started no session, the version question aside, and not which
   path refused it, and compares a launch with its own preview;
   the tests of the questions asked of a host hold that each is checked, not that the
-  whole line is; a learning preview is held to the path it prints, not to the order
-  it is checked in.
+  whole line is, and hold neither the refusal of a session that names two prompt
+  files nor the reading of a folder once it is published; a learning preview is held
+  to the path it prints, not to the order it is checked in.
+- Where `sessions/launches` is a file or cannot be written, a launch ends with
+  Python's own error and not with a message of the launcher's.
 - Excluding the global instructions from a Claude session is refused for every
   Windows path (`FINDINGS.md` F-76).
 - From the last reading of the launch folder to Claude's own reading of its files

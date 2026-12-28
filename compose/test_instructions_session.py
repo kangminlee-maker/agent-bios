@@ -849,7 +849,7 @@ class GlobalInstructionFilesTests(unittest.TestCase):
         shutil.copytree(folder, elsewhere)
         shutil.rmtree(folder)
         folder.symlink_to(elsewhere, target_is_directory=True)
-        with self.assertRaisesRegex(session.SessionError, 'not owned by this private store'):
+        with self.assertRaisesRegex(session.SessionError, 'launch files were changed'):
             session.launch_folder(self.store.state_root, actual)
 
     def test_a_session_whose_pin_names_a_prompt_file_of_the_users_is_resumed_as_recorded(self):
@@ -954,15 +954,64 @@ class GlobalInstructionFilesTests(unittest.TestCase):
         folder.symlink_to(moved, target_is_directory=True)
         for spelled in (self.store.state_root, alias):
             with self.subTest(spelled=spelled):
-                with self.assertRaisesRegex(session.SessionError, 'launch files are not owned'):
+                with self.assertRaisesRegex(session.SessionError, 'launch files were changed'):
                     session.launch_folder(spelled, argv)
                 with mock.patch.object(session.subprocess, 'run') as validated:
-                    with self.assertRaisesRegex(session.SessionError, 'launch files are not owned'):
+                    with self.assertRaisesRegex(session.SessionError, 'launch files were changed'):
                         session.validate_launch_files('claude', spelled, argv, self.project, self.env)
                 validated.assert_not_called()
         folder.unlink()
         with self.assertRaisesRegex(session.SessionError, 'launch files of this session are missing'):
             session.launch_folder(alias, argv)
+
+    def test_a_resume_that_finds_something_else_where_its_launch_folder_stood_says_what_a_launch_would(self):
+        _, argv = self.delegating_argv()
+        folder = session.launch_folder(self.store.state_root, argv)
+        whole, aside = self.root / 'whole', self.root / 'aside'
+        shutil.copytree(folder, whole)
+        aside.mkdir()
+
+        def a_changed_file():
+            (folder / 'system-prompt.md').write_text('REVISED\n')
+
+        def an_emptied_folder():
+            shutil.rmtree(folder)
+            folder.mkdir()
+
+        def a_file():
+            shutil.rmtree(folder)
+            folder.write_text('mine\n')
+
+        def a_link_to_nowhere():
+            shutil.rmtree(folder)
+            folder.symlink_to(self.root / 'nowhere')
+
+        def a_link_to_a_whole_copy():
+            shutil.rmtree(folder)
+            folder.symlink_to(whole, target_is_directory=True)
+
+        for number, stands in enumerate((a_changed_file, an_emptied_folder, a_file, a_link_to_nowhere,
+                                         a_link_to_a_whole_copy)):
+            with self.subTest(stands=stands.__name__):
+                stands()
+                with mock.patch.object(session.subprocess, 'run') as validated:
+                    with self.assertRaisesRegex(session.SessionError, re.escape(
+                            f'launch files were changed: {folder}; move the launch folder away, then '
+                            'start a new session')):
+                        session.validate_launch_files('claude', self.store.state_root, argv, self.project, self.env)
+                validated.assert_not_called()
+                # A launch of the same files stops there too, and what the message says to do
+                # clears both: a new session writes the folder, and the session is resumed with it.
+                with self.assertRaisesRegex(session.SessionError, 'holds something else'):
+                    self.delegating_argv()
+                os.rename(folder, aside / str(number))
+                self.assertEqual(argv, self.delegating_argv()[1])
+                self.assertEqual(folder, session.launch_folder(self.store.state_root, argv))
+        # Nothing under the name: a new session writes the folder, with nothing to move.
+        shutil.rmtree(folder)
+        with self.assertRaisesRegex(session.SessionError, re.escape(
+                f'the launch files of this session are missing: {folder}; start a new session')):
+            session.launch_folder(self.store.state_root, argv)
 
     def test_child_definitions_and_a_prompt_file_the_user_forwarded_are_not_taken_for_the_launch(self):
         mine = json.dumps({'mine': {'description': 'd', 'prompt': 'p', 'permissionMode': 'plan'}})
