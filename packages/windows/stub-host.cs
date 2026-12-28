@@ -2,7 +2,9 @@
 // line per start, to the file STUB_HOST_LOG names, and ends. It holds a start to what Claude Code
 // needs of it: a session id that is a UUID, a prompt file and plugin folders that exist when the
 // session starts, and for `plugin validate`, which a launch asks before it starts a session, a
-// folder with a manifest and agent files that open with front matter.
+// folder with a manifest and agent files that open with front matter. Where STUB_HOST_STDIN is set
+// the line also holds what the start read from its input, and where STUB_HOST_EXIT is set a start
+// that is accepted ends with that status.
 using System;
 using System.IO;
 using System.Text;
@@ -28,7 +30,10 @@ static class StubHost
         {
             var line = new StringBuilder("{\"command_line_length\":" + Environment.CommandLine.Length + ",\"args\":[");
             for (int i = 0; i < args.Length; i++) line.Append(i > 0 ? "," : "").Append(Json(args[i]));
-            File.AppendAllText(log, line.Append("]}\n").ToString(), new UTF8Encoding(false));
+            line.Append("]");
+            if (!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("STUB_HOST_STDIN")))
+                line.Append(",\"stdin\":").Append(Json(Console.In.ReadToEnd()));
+            File.AppendAllText(log, line.Append("}\n").ToString(), new UTF8Encoding(false));
         }
         if (args.Length >= 2 && args[0] == "plugin" && args[1] == "validate")
         {
@@ -60,7 +65,8 @@ static class StubHost
             if (args[i] == "--plugin-dir" && (last || !Directory.Exists(args[i + 1])))
                 return Refuse("--plugin-dir names no folder");
         }
-        return 0;
+        int status;
+        return Int32.TryParse(Environment.GetEnvironmentVariable("STUB_HOST_EXIT"), out status) ? status : 0;
     }
 
     static int Refuse(string reason)

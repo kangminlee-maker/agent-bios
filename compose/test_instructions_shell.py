@@ -1,8 +1,11 @@
-"""Opt-in shell routing through the real CLI, zsh and mounted launcher TUI."""
+"""The shell connection through the real CLI, zsh and mounted launcher TUI, and the PowerShell profiles through their seams."""
 from __future__ import annotations
 
 import asyncio
+import base64
+import contextlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -19,11 +22,12 @@ import unittest
 from unittest.mock import patch
 
 from instructions_install import InstructionsInstaller
-from instructions_transaction import pending_status
+from instructions_transaction import operation_scope, pending_status
 
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE / "launch"))
-from shell_integration import ShellIntegration, ShellIntegrationError, START
+import shell_integration
+from shell_integration import END, OFF, ShellIntegration, ShellIntegrationError, START
 
 
 class ShellFixture:
@@ -39,7 +43,11 @@ class ShellFixture:
                         CLAUDE_CONFIG_DIR=str(self.home / ".claude"), CODEX_HOME=str(self.home / ".codex"),
                         AGENT_BIOS_STATE_DIR=str(self.state), AGENT_BIOS_INSTRUCTIONS_DIR=str(self.user),
                         AGENT_BIOS_PRIVATE_INSTRUCTIONS="1", AGENT_BIOS_UPDATE_CHECK="0",
-                        AGENT_LAUNCH_LANG="en", PYTHONDONTWRITEBYTECODE="1", TERM="xterm-256color")
+                        AGENT_LAUNCH_LANG="en", PYTHONDONTWRITEBYTECODE="1", TERM="xterm-256color",
+                        # A shell that has no connection: the fixture's install writes nothing for one,
+                        # and each test makes the connection it is about.
+                        SHELL="/bin/sh")
+        self.zsh = {**self.env, "SHELL": "/bin/zsh"}
         for relative in (".claude/CLAUDE.md", ".codex/AGENTS.md"):
             target = self.home / relative
             target.parent.mkdir()
@@ -63,9 +71,11 @@ class ShellFixture:
 
 
 class ShellTests(ShellFixture, unittest.TestCase):
-    def test_default_off_and_help_names_real_entrypoints(self):
+    def test_a_shell_without_a_connection_gets_none_and_help_names_real_entrypoints(self):
+        self.assertEqual("none", self.installer.install()["shell_connection"]["state"])
         self.assertFalse(self.manager.status()["enabled"])
         self.assertFalse(self.manager.script.exists())
+        self.assertFalse(self.manager.receipt.exists())
         self.assertEqual(self.original, self.manager.startup.read_bytes())
         help_text = self.cli("help").stdout
         for command in ("agent-launch claude", "agent-launch codex", "agent-launch --instructions",
@@ -91,7 +101,7 @@ class ShellTests(ShellFixture, unittest.TestCase):
         removed = json.loads(self.cli("shell", "remove").stdout)
         self.assertFalse(removed["enabled"])
         self.assertFalse(self.manager.script.exists())
-        self.assertFalse(self.manager.receipt.exists())
+        self.assertEqual(OFF, json.loads(self.manager.receipt.read_bytes()))
         self.assertEqual(self.original, self.manager.startup.read_bytes())
         self.assertEqual([], json.loads(self.cli("shell", "remove").stdout)["changed_paths"])
         self.assert_globals()
@@ -180,7 +190,7 @@ manager.apply("restore")
         self.installer.install()
         self.assertTrue(self.manager.status()["enabled"])
 
-    def test_install_repairs_missing_and_nonexecutable_launcher_with_opt_in(self):
+    def test_install_repairs_missing_and_nonexecutable_launcher_of_a_connection(self):
         self.manager.apply("restore")
         launcher = self.home / ".local/bin/agent-launch"
         for fault in ("missing", "nonexecutable"):
@@ -194,11 +204,15 @@ manager.apply("restore")
                 self.assertTrue(os.access(launcher, os.X_OK))
                 self.assertTrue(self.manager.status()["enabled"])
 
-    def test_default_off_does_not_claim_foreign_shell_symlink(self):
+    def test_a_foreign_shell_symlink_is_not_claimed(self):
         foreign = self.root / "foreign-shell.zsh"
         foreign.write_bytes(b"# user's own shell adapter\n")
         self.manager.script.symlink_to(foreign)
         self.installer.install()
+        refused = InstructionsInstaller(SOURCE, self.zsh).install()["shell_connection"]
+        self.assertEqual("not_connected", refused["state"])
+        self.assertIn("symlink", refused["unconnected"][0]["detail"])
+        self.assertFalse(self.manager.receipt.exists())
         preview = self.installer.reset()
         self.installer.reset(apply=True, yes=True, expected_revision=preview["expected_revision"])
         self.installer.uninstall()
@@ -416,7 +430,7 @@ manager.apply("restore")
         self.assertEqual(b"# added before connection\n" + self.original + b"\n# added after connection\n",
                          self.manager.startup.read_bytes())
 
-    def test_install_keeps_opt_in_and_reset_removes_it(self):
+    def test_install_keeps_the_connection_and_reset_removes_it(self):
         self.manager.apply("restore")
         self.installer.install()
         self.assertTrue(self.manager.status()["enabled"])
@@ -538,6 +552,693 @@ manager.apply("restore")
                 process.kill()
                 process.wait(timeout=5)
             os.close(master)
+
+
+class DefaultConnectionTests(ShellFixture, unittest.TestCase):
+    """An install connects zsh when the record holds no choice, and leaves a choice as it is."""
+
+    def install(self):
+        return InstructionsInstaller(SOURCE, self.zsh).install()
+
+    def test_install_connects_zsh_when_no_choice_is_recorded(self):
+        self.assertFalse(self.manager.receipt.exists())
+        installer = InstructionsInstaller(SOURCE, self.zsh)
+        connection = installer.install()["shell_connection"]
+        self.assertEqual({"state": "connected", "startup_paths": [str(self.manager.startup)], "unconnected": []},
+                         connection)
+        self.assertEqual(connection, installer.launcher_reachability()["shell_connection"])
+        self.assertTrue(self.manager.status()["enabled"])
+        self.assertEqual(self.manager._block() + self.original, self.manager.startup.read_bytes())
+        # The startup file is backed up before it is changed, and the receipt records what was written.
+        backups = list((self.state / "runtime/shell-backups").glob("*/paths.json"))
+        self.assertEqual(1, len(backups))
+        saved = next(row for row in json.loads(backups[0].read_text()) if row["path"] == str(self.manager.startup))
+        self.assertEqual(self.original, (backups[0].parent / saved["file"]).read_bytes())
+        self.assertEqual(str(self.manager.startup), json.loads(self.manager.receipt.read_bytes())["startup"])
+        # An update keeps the connection and writes nothing more for it.
+        before = self.manager.startup.read_bytes()
+        self.assertEqual("connected", self.install()["shell_connection"]["state"])
+        self.assertEqual(before, self.manager.startup.read_bytes())
+        self.assertEqual(1, len(list((self.state / "runtime/shell-backups").iterdir())))
+        self.assert_globals()
+
+    def test_a_dry_run_install_writes_and_reports_no_connection(self):
+        preview = InstructionsInstaller(SOURCE, self.zsh).install(dry_run=True)
+        self.assertNotIn("shell_connection", preview)
+        self.assertFalse(self.manager.receipt.exists())
+        self.assertEqual(self.original, self.manager.startup.read_bytes())
+
+    def test_shell_remove_leaves_the_off_record_and_install_keeps_it_off(self):
+        self.install()
+        removed = json.loads(self.cli("shell", "remove").stdout)
+        self.assertFalse(removed["enabled"])
+        self.assertEqual(OFF, json.loads(self.manager.receipt.read_bytes()))
+        self.assertEqual("off", self.manager.choice())
+        self.assertEqual(self.original, self.manager.startup.read_bytes())
+        self.assertEqual({"state": "off", "startup_paths": [], "unconnected": []}, self.install()["shell_connection"])
+        self.assertEqual(OFF, json.loads(self.manager.receipt.read_bytes()))
+        self.assertFalse(self.manager.script.exists())
+        self.assertEqual(self.original, self.manager.startup.read_bytes())
+        # shell restore replaces the off record with a receipt of what it wrote.
+        self.assertTrue(json.loads(self.cli("shell", "restore").stdout)["enabled"])
+        self.assertEqual("on", self.manager.choice())
+        self.assertEqual("connected", self.install()["shell_connection"]["state"])
+
+    def test_shell_remove_before_any_connection_records_the_choice(self):
+        self.assertIsNone(self.manager.choice())
+        self.cli("shell", "remove")
+        self.assertEqual("off", self.manager.choice())
+        self.assertEqual("off", self.install()["shell_connection"]["state"])
+        self.assertEqual(self.original, self.manager.startup.read_bytes())
+
+    def test_reset_and_uninstall_leave_no_record_of_the_choice(self):
+        installer = InstructionsInstaller(SOURCE, self.zsh)
+        for leave in ("reset", "uninstall"):
+            for choice in ("on", "off"):
+                with self.subTest(leave=leave, choice=choice):
+                    installer.install()
+                    self.manager.apply("restore" if choice == "on" else "remove")
+                    self.assertEqual(choice, self.manager.choice())
+                    if leave == "reset":
+                        preview = installer.reset()
+                        self.assertIn(str(self.manager.receipt), preview["restore_defaults"])
+                        installer.reset(apply=True, yes=True, expected_revision=preview["expected_revision"])
+                    else:
+                        installer.uninstall()
+                    self.assertIsNone(self.manager.choice())
+                    self.assertFalse(self.manager.receipt.exists())
+                    self.assertFalse(self.manager.script.exists())
+                    self.assertEqual(self.original, self.manager.startup.read_bytes())
+
+    def test_a_startup_file_the_connection_cannot_take_leaves_the_install_a_success(self):
+        foreign = self.root / "foreign-zshrc"
+        cases = {"symlink": "symlink", "edited": "block was edited"}
+        for fault, reason in cases.items():
+            with self.subTest(fault=fault):
+                self.manager.startup.unlink(missing_ok=True)
+                if fault == "symlink":
+                    foreign.write_bytes(self.original)
+                    self.manager.startup.symlink_to(foreign)
+                else:
+                    self.manager.startup.write_bytes(START + b"# the person's own line\n" + END)
+                held = (foreign if fault == "symlink" else self.manager.startup).read_bytes()
+                installer = InstructionsInstaller(SOURCE, self.zsh)
+                result = installer.install()
+                self.assertTrue(result["stored"])
+                self.assertTrue(installer.verify()["stored"])
+                connection = result["shell_connection"]
+                self.assertEqual("not_connected", connection["state"])
+                self.assertEqual([], connection["startup_paths"])
+                self.assertEqual(["zsh"], [row["shell"] for row in connection["unconnected"]])
+                self.assertIn(reason, connection["unconnected"][0]["detail"])
+                self.assertEqual(held, (foreign if fault == "symlink" else self.manager.startup).read_bytes())
+                self.assertFalse(self.manager.receipt.exists())
+                self.assertFalse(self.manager.script.exists())
+                self.assertFalse(pending_status(self.state)["pending"])
+
+    def test_an_install_inside_another_operation_leaves_the_connection_to_it(self):
+        # A migration runs its install inside its own scope and holds the startup files at their
+        # journaled state until it has committed; it connects the shell itself after that.
+        with operation_scope(self.state):
+            result = InstructionsInstaller(SOURCE, self.zsh).install()
+        self.assertNotIn("shell_connection", result)
+        self.assertFalse(self.manager.receipt.exists())
+        self.assertEqual(self.original, self.manager.startup.read_bytes())
+
+    def test_a_migration_connects_zsh_once_it_has_committed(self):
+        result = InstructionsInstaller(SOURCE, self.zsh).migrate(apply=True, yes=True)
+        self.assertEqual("connected", result["shell_connection"]["state"])
+        self.assertTrue(self.manager.status()["enabled"])
+        self.assertFalse(pending_status(self.state)["pending"])
+
+
+POWERSHELL_5, POWERSHELL_7 = "Windows PowerShell 5.1", "PowerShell 7"
+
+
+class PowerShellFixture:
+    """A temporary home with a private installation and two PowerShell editions behind the seams:
+    which editions exist, what each answers for its profile path and policy, and what a new session
+    of each resolves the two names to."""
+
+    launcher_name = "agent-launch.cmd"
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="agent-bios-powershell-test-")
+        self.root = Path(self.temp.name).resolve()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.state = self.root / "state"
+        self.env = {"HOME": str(self.home), "AGENT_BIOS_STATE_DIR": str(self.state), "PATH": os.environ["PATH"]}
+        launcher = self.home / ".local/bin" / self.launcher_name
+        launcher.parent.mkdir(parents=True)
+        launcher.write_bytes(b"@echo off\r\n")
+        launcher.chmod(0o755)
+        record = self.state / "runtime/private-install.json"
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps({"mode": "private-session-scoped", "launcher": {"path": str(launcher)}}))
+        documents = self.home / "Documents"
+        self.profiles = {POWERSHELL_5: documents / "WindowsPowerShell/Microsoft.PowerShell_profile.ps1",
+                         POWERSHELL_7: documents / "PowerShell/Microsoft.PowerShell_profile.ps1"}
+        self.policies = {POWERSHELL_5: {"CurrentUser": "RemoteSigned"}, POWERSHELL_7: {"LocalMachine": "RemoteSigned"}}
+        self.present = [POWERSHELL_5, POWERSHELL_7]
+        self.shadowed, self.silent, self.started = set(), set(), []
+        self.manager = self.connection()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def connection(self):
+        manager = ShellIntegration(self.env, SOURCE, windows=True)
+        launcher = self.home / ".local/bin" / self.launcher_name
+        manager._launcher = lambda: (launcher, launcher.is_file() and os.access(launcher, os.X_OK))
+        manager._powershells = lambda: [(name, name) for name in self.present]
+        manager._ask = lambda program: {
+            "profile": str(self.profiles[program]),
+            "policy": {scope: self.policies[program].get(scope, "Undefined") for scope in shell_integration.POLICY_SCOPES}}
+        manager._resolved = self.session
+        return manager
+
+    @staticmethod
+    def text(raw):
+        for mark, codec in ((b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be"), (b"\xef\xbb\xbf", "utf-8")):
+            if raw.startswith(mark):
+                return raw[len(mark):].decode(codec)
+        return raw.decode("utf-8", "replace")
+
+    def session(self, program):
+        """A new session of the edition: it has the functions its profile's bytes define."""
+        self.started.append(program)
+        if program in self.silent:
+            raise ShellIntegrationError(f"{program} did not answer within 60 seconds")
+        path = self.profiles[program]
+        text = self.text(path.read_bytes()).replace("\r\n", "\n") if path.exists() else ""
+        found = {}
+        for host in shell_integration.HOSTS:
+            head, opened, rest = text.partition(f"function {host} {{\n")
+            found[host] = "" if not opened or program in self.shadowed else rest.partition("\n}")[0]
+        return found
+
+    def block(self, ending="\r\n"):
+        return ShellIntegration._powershell_block().replace("\n", ending)
+
+    def receipt(self):
+        return json.loads(self.manager.receipt.read_bytes())
+
+
+class PowerShellConnectionTests(PowerShellFixture, unittest.TestCase):
+    def test_both_editions_get_a_new_profile_holding_the_block_alone(self):
+        result = self.manager.apply("restore")
+        self.assertTrue(result["enabled"])
+        self.assertEqual([], result["unconnected"])
+        self.assertEqual(sorted(str(path) for path in self.profiles.values()), result["startup_paths"])
+        for name, path in self.profiles.items():
+            # ASCII, CRLF, and nothing but the block.
+            self.assertEqual((self.block() + "\r\n").encode("ascii"), path.read_bytes(), name)
+        rows = {row["path"]: row for row in self.receipt()["profiles"]}
+        first = rows[str(self.profiles[POWERSHELL_5])]
+        self.assertFalse(first["existed"])
+        self.assertEqual([str(self.home / "Documents"), str(self.home / "Documents/WindowsPowerShell")], first["created"])
+        self.assertEqual("on", self.manager.choice())
+        # Each profile was kept only after a session of its own edition was started on it.
+        self.assertEqual([POWERSHELL_5, POWERSHELL_7], self.started)
+        self.assertTrue((Path(result["backup_root"]) / "paths.json").is_file())
+        # A second restore changes nothing and starts no session.
+        self.assertEqual([], self.connection().apply("restore")["changed_paths"])
+        self.assertEqual([POWERSHELL_5, POWERSHELL_7], self.started)
+
+    def test_the_block_is_ascii_and_holds_no_path(self):
+        block = ShellIntegration._powershell_block()
+        block.encode("ascii")
+        self.assertTrue(block.startswith(START.decode().rstrip("\n")) and block.endswith(END.decode().rstrip("\n")))
+        for host in shell_integration.HOSTS:
+            self.assertIn(f"function {host} {{", block)
+            self.assertIn(f"Get-Command {host} -CommandType Application,ExternalScript", block)
+            self.assertIn(f"& $launcher {host}", block)
+        for held in (str(self.home), str(self.state), "\\", "/", ":\\"):
+            self.assertNotIn(held, block)
+        for needed in ("$args.Count -eq 0", "$MyInvocation.ExpectingInput", "[Console]::IsInputRedirected",
+                       "$MyInvocation.PipelinePosition -eq $MyInvocation.PipelineLength",
+                       "[Console]::IsOutputRedirected", "$env:AGENT_LAUNCH_TUI -ne '0'",
+                       "Get-Command agent-launch.cmd -CommandType Application", "$input | & $real @args",
+                       "& $real @args"):
+            self.assertIn(needed, block)
+
+    def test_the_policy_a_new_session_will_have_decides_each_edition(self):
+        cases = (
+            ({"CurrentUser": "RemoteSigned"}, None),
+            ({"LocalMachine": "Unrestricted"}, None),
+            ({"UserPolicy": "Bypass"}, None),
+            ({"MachinePolicy": "RemoteSigned", "CurrentUser": "Restricted"}, None),
+            ({}, "Undefined"),
+            ({"LocalMachine": "Restricted"}, "Restricted"),
+            ({"CurrentUser": "AllSigned"}, "AllSigned"),
+            ({"MachinePolicy": "Restricted", "CurrentUser": "RemoteSigned"}, "Restricted"),
+            ({"UserPolicy": "AllSigned", "LocalMachine": "Bypass"}, "AllSigned"),
+            ({"CurrentUser": "Restricted", "LocalMachine": "RemoteSigned"}, "Restricted"),
+            ({"CurrentUser": "Default"}, "Default"),
+        )
+        self.present = [POWERSHELL_5]
+        path = self.profiles[POWERSHELL_5]
+        for policy, refused in cases:
+            with self.subTest(policy=policy):
+                self.policies[POWERSHELL_5] = policy
+                result = self.connection().apply("restore")
+                if refused is None:
+                    self.assertEqual([], result["unconnected"])
+                    self.assertTrue(path.is_file())
+                    self.manager.apply("forget")
+                else:
+                    self.assertEqual([{"shell": POWERSHELL_5, "why": "policy", "detail": refused}], result["unconnected"])
+                    self.assertFalse(result["enabled"])
+                    self.assertEqual([], result["changed_paths"])
+                self.assertFalse((self.home / "Documents").exists())
+                self.assertFalse(self.manager.receipt.exists())
+
+    def test_each_edition_is_handled_on_its_own(self):
+        self.policies[POWERSHELL_5] = {"LocalMachine": "Restricted"}
+        result = self.manager.apply("restore")
+        self.assertTrue(result["enabled"])
+        self.assertEqual([str(self.profiles[POWERSHELL_7])], result["startup_paths"])
+        self.assertEqual([{"shell": POWERSHELL_5, "why": "policy", "detail": "Restricted"}], result["unconnected"])
+        self.assertFalse(self.profiles[POWERSHELL_5].exists())
+        self.assertEqual([str(self.profiles[POWERSHELL_7])], [row["path"] for row in self.receipt()["profiles"]])
+        self.assertEqual([POWERSHELL_7], self.started)
+        # Once the person has allowed local scripts, a restore connects the other edition too.
+        self.policies[POWERSHELL_5] = {"CurrentUser": "RemoteSigned"}
+        again = self.connection().apply("restore")
+        self.assertEqual([], again["unconnected"])
+        self.assertEqual(2, len(self.receipt()["profiles"]))
+        self.assertEqual([POWERSHELL_7, POWERSHELL_5], self.started)
+
+    def test_an_edition_that_is_absent_or_does_not_answer_is_reported(self):
+        self.present = []
+        nothing = self.manager.apply("restore")
+        self.assertEqual("failed", nothing["unconnected"][0]["why"])
+        self.assertFalse(self.manager.receipt.exists())
+        self.present = [POWERSHELL_5, POWERSHELL_7]
+        manager = self.connection()
+        answer = manager._ask
+
+        def ask(program):
+            if program == POWERSHELL_7:
+                raise ShellIntegrationError("pwsh.exe gave no answer (exit 1): fixture")
+            return answer(program)
+
+        manager._ask = ask
+        result = manager.apply("restore")
+        self.assertEqual([{"shell": POWERSHELL_7, "why": "failed", "detail": "pwsh.exe gave no answer (exit 1): fixture"}],
+                         result["unconnected"])
+        self.assertEqual([str(self.profiles[POWERSHELL_5])], result["startup_paths"])
+
+    def test_a_signed_profile_is_left_alone_and_reported(self):
+        path = self.profiles[POWERSHELL_5]
+        path.parent.mkdir(parents=True)
+        signed = b"Set-Alias ll Get-ChildItem\r\n\r\n# SIG # Begin signature block\r\n# MIIFfixture\r\n# SIG # End signature block\r\n"
+        path.write_bytes(signed)
+        result = self.manager.apply("restore")
+        self.assertEqual(signed, path.read_bytes())
+        self.assertIn({"shell": POWERSHELL_5, "why": "signed", "detail": str(path)}, result["unconnected"])
+        self.assertEqual([str(self.profiles[POWERSHELL_7])], result["startup_paths"])
+        self.assertNotIn(POWERSHELL_5, self.started)
+
+    def test_an_existing_profile_keeps_its_bytes_encoding_and_line_ending(self):
+        text = "# 내 설정\n$env:EDITOR = 'code'\nfunction prompt { 'PS> ' }"
+        cases = {
+            "utf-8, LF, no final newline": (text.encode("utf-8"), "utf-8", "\n"),
+            "utf-8 with a mark, CRLF": (b"\xef\xbb\xbf" + text.replace("\n", "\r\n").encode("utf-8") + b"\r\n", "utf-8", "\r\n"),
+            "utf-16 little endian, CRLF": (b"\xff\xfe" + (text.replace("\n", "\r\n") + "\r\n").encode("utf-16-le"), "utf-16-le", "\r\n"),
+            "utf-16 big endian, LF": (b"\xfe\xff" + (text + "\n").encode("utf-16-be"), "utf-16-be", "\n"),
+            "a code page, one line": ("# caf\xe9".encode("cp1252"), "cp1252", "\r\n"),
+            "an empty file": (b"", "ascii", "\r\n"),
+            "a mark alone": (b"\xef\xbb\xbf", "utf-8", "\r\n"),
+        }
+        self.present = [POWERSHELL_5]
+        path = self.profiles[POWERSHELL_5]
+        path.parent.mkdir(parents=True)
+        for name, (original, codec, ending) in cases.items():
+            with self.subTest(profile=name):
+                path.write_bytes(original)
+                result = self.connection().apply("restore")
+                self.assertEqual([], result["unconnected"])
+                written = path.read_bytes()
+                block = self.block(ending).encode(codec)
+                self.assertTrue(written.startswith(original), "the bytes before the block are the person's")
+                self.assertEqual(1, written.count(block), "the block is in the profile's own encoding and line ending")
+                # One line ending joins the block to the profile: after the block where the profile
+                # ended a line or was empty, before it otherwise, so the file ends as it did.
+                self.assertEqual(ending.encode(codec), written[len(original):].replace(block, b""))
+                ended = lambda data: data.endswith("\n".encode(codec))
+                self.assertEqual(ended(original) or not original, ended(written))
+                found = self.session(POWERSHELL_5)
+                self.assertTrue(all(ShellIntegration._same_function(host, found[host]) for host in found))
+                self.assertTrue(self.receipt()["profiles"][0]["existed"])
+                # A second restore finds the block and changes nothing.
+                self.assertEqual([], self.connection().apply("restore")["changed_paths"])
+                # shell remove gives back exactly what the profile held.
+                self.manager.apply("remove")
+                self.assertEqual(original, path.read_bytes())
+                self.manager.apply("forget")
+
+    def test_a_profile_in_an_encoding_the_block_cannot_join_is_refused(self):
+        self.present = [POWERSHELL_5]
+        path = self.profiles[POWERSHELL_5]
+        path.parent.mkdir(parents=True)
+        cases = {"UTF-32": b"\xff\xfe\x00\x00" + "# x\n".encode("utf-32-le"),
+                 "neither UTF-8 nor UTF-16": "# x\n".encode("utf-16-le"),
+                 "not valid UTF-16": b"\xff\xfe#\x00 "}
+        for reason, original in cases.items():
+            with self.subTest(reason=reason):
+                path.write_bytes(original)
+                result = self.connection().apply("restore")
+                self.assertEqual(original, path.read_bytes())
+                self.assertEqual("failed", result["unconnected"][0]["why"])
+                self.assertIn(reason, result["unconnected"][0]["detail"])
+                self.assertFalse(self.manager.receipt.exists())
+
+    def test_a_block_the_person_added_lines_around_stays_where_it_is(self):
+        self.present = [POWERSHELL_5]
+        path = self.profiles[POWERSHELL_5]
+        self.manager.apply("restore")
+        around = b"# before\r\n" + path.read_bytes() + b"# after\r\n"
+        path.write_bytes(around)
+        self.assertEqual([], self.connection().apply("restore")["changed_paths"])
+        self.assertEqual(around, path.read_bytes())
+        self.manager.apply("remove")
+        # The profile was the connection's own, and the person's lines keep it.
+        self.assertEqual(b"# before\r\n# after\r\n", path.read_bytes())
+
+    def test_a_failed_verification_puts_back_exactly_what_was_there(self):
+        existing = self.profiles[POWERSHELL_5]
+        existing.parent.mkdir(parents=True)
+        original = b"\xef\xbb\xbfSet-Alias claude my-claude\r\n"
+        existing.write_bytes(original)
+        for fault in ("another command holds the names", "the edition does not answer"):
+            with self.subTest(fault=fault):
+                self.started.clear()
+                self.shadowed = {POWERSHELL_5, POWERSHELL_7} if fault.startswith("another") else set()
+                self.silent = set() if fault.startswith("another") else {POWERSHELL_5, POWERSHELL_7}
+                result = self.connection().apply("restore")
+                self.assertEqual([POWERSHELL_5, POWERSHELL_7], self.started)
+                self.assertFalse(result["enabled"])
+                self.assertEqual([], result["startup_paths"])
+                self.assertEqual([], result["changed_paths"])
+                self.assertEqual([POWERSHELL_5, POWERSHELL_7], [row["shell"] for row in result["unconnected"]])
+                for row in result["unconnected"]:
+                    self.assertEqual("failed", row["why"])
+                    self.assertIn("was put back as it was", row["detail"])
+                # The existing profile holds its previous bytes; the created one is gone with its folder.
+                self.assertEqual(original, existing.read_bytes())
+                self.assertFalse(self.profiles[POWERSHELL_7].parent.exists())
+                self.assertFalse(self.manager.receipt.exists())
+                self.assertIsNone(self.manager.choice())
+                backups = sorted((self.state / "runtime/shell-backups").iterdir())
+                saved = json.loads((backups[-1] / "paths.json").read_text())
+                kept = next(row for row in saved if row["path"] == str(existing))
+                self.assertEqual(original, (backups[-1] / kept["file"]).read_bytes())
+
+    def test_one_edition_failing_verification_leaves_the_other_connected(self):
+        self.shadowed = {POWERSHELL_7}
+        result = self.manager.apply("restore")
+        self.assertTrue(result["enabled"])
+        self.assertEqual([str(self.profiles[POWERSHELL_5])], result["startup_paths"])
+        self.assertEqual([POWERSHELL_7], [row["shell"] for row in result["unconnected"]])
+        self.assertFalse(self.profiles[POWERSHELL_7].parent.exists())
+        self.assertEqual([str(self.profiles[POWERSHELL_5])], [row["path"] for row in self.receipt()["profiles"]])
+        self.assertNotIn(str(self.profiles[POWERSHELL_7]), result["changed_paths"])
+        self.assertIn(str(self.profiles[POWERSHELL_5]), result["changed_paths"])
+
+    def test_a_failed_verification_keeps_an_off_record_and_an_earlier_connection(self):
+        self.manager.apply("remove")
+        self.shadowed = {POWERSHELL_5, POWERSHELL_7}
+        self.connection().apply("restore")
+        self.assertEqual(OFF, self.receipt())
+        # An edition connected earlier keeps its row when a later one fails.
+        self.shadowed = {POWERSHELL_7}
+        self.present = [POWERSHELL_5]
+        self.connection().apply("restore")
+        self.present = [POWERSHELL_5, POWERSHELL_7]
+        result = self.connection().apply("restore")
+        self.assertEqual([POWERSHELL_7], [row["shell"] for row in result["unconnected"]])
+        self.assertEqual([str(self.profiles[POWERSHELL_5])], [row["path"] for row in self.receipt()["profiles"]])
+
+    def test_shell_remove_restores_the_profiles_and_leaves_the_off_record(self):
+        kept = self.profiles[POWERSHELL_7]
+        kept.parent.mkdir(parents=True)
+        original = b"# mine\n"
+        kept.write_bytes(original)
+        self.manager.apply("restore")
+        self.assertEqual(original + self.block("\n").encode() + b"\n", kept.read_bytes())
+        removed = self.manager.apply("remove")
+        self.assertFalse(removed["enabled"])
+        self.assertEqual(original, kept.read_bytes())
+        # The profile the connection created is gone with the folder made for it; the other folder stays.
+        self.assertFalse(self.profiles[POWERSHELL_5].parent.exists())
+        self.assertTrue(kept.parent.is_dir())
+        self.assertEqual(OFF, self.receipt())
+        self.assertEqual("off", self.manager.choice())
+        self.assertEqual([], self.manager.apply("remove")["changed_paths"])
+        # With the off record nothing asks an edition and nothing is written until shell restore.
+        self.started.clear()
+        self.assertFalse(self.manager.status()["enabled"])
+        self.assertEqual([], self.manager.status()["needs_action"])
+        self.assertTrue(self.manager.apply("restore")["enabled"])
+        self.assertEqual(2, len(self.receipt()["profiles"]))
+
+    def test_forget_leaves_neither_block_nor_record_nor_created_folder(self):
+        self.manager.apply("restore")
+        self.manager.apply("forget")
+        self.assertFalse((self.home / "Documents").exists())
+        self.assertFalse(self.manager.receipt.exists())
+        self.assertIsNone(self.manager.choice())
+        self.manager.apply("remove")
+        self.manager.apply("forget")
+        self.assertFalse(self.manager.receipt.exists())
+
+    def test_an_edited_block_is_preserved_and_reported(self):
+        self.manager.apply("restore")
+        path = self.profiles[POWERSHELL_5]
+        edited = path.read_bytes().replace(b"agent-launch.cmd", b"my-launcher.cmd")
+        path.write_bytes(edited)
+        result = self.connection().apply("restore")
+        self.assertEqual(edited, path.read_bytes())
+        self.assertIn("block was edited", next(row["detail"] for row in result["unconnected"]
+                                               if row["shell"] == POWERSHELL_5))
+        self.assertFalse(self.manager.status()["enabled"])
+        self.assertIn("block was edited", self.manager.status()["needs_action"][0])
+        for action in ("remove", "forget"):
+            with self.assertRaisesRegex(ShellIntegrationError, "block was edited"):
+                self.manager.apply(action)
+        self.assertEqual(edited, path.read_bytes())
+        self.assertEqual("on", self.manager.choice())
+
+    def test_a_block_of_an_earlier_text_is_replaced_where_it_stands(self):
+        self.present = [POWERSHELL_5]
+        path = self.profiles[POWERSHELL_5]
+        self.manager.apply("restore")
+        earlier = path.read_bytes().replace(b"-ne '0'", b"-ne '00'")
+        path.write_bytes(b"# first\r\n" + earlier + b"# last\r\n")
+        span = earlier.decode().replace("\r\n", "\n").rstrip("\n")
+        receipt = self.receipt()
+        receipt["profiles"][0]["sha256"] = __import__("hashlib").sha256(span.encode()).hexdigest()
+        self.manager.receipt.write_text(json.dumps(receipt))
+        self.started.clear()
+        result = self.connection().apply("restore")
+        self.assertEqual([], result["unconnected"])
+        self.assertEqual(b"# first\r\n" + (self.block() + "\r\n").encode() + b"# last\r\n", path.read_bytes())
+        self.assertEqual([POWERSHELL_5], self.started)
+
+    def test_status_reads_the_record_and_starts_no_edition(self):
+        self.manager.apply("restore")
+        quiet = ShellIntegration(self.env, SOURCE, windows=True)
+        quiet._launcher = self.manager._launcher
+        quiet._powershell = lambda *arguments: self.fail("status started PowerShell")
+        status = quiet.status()
+        self.assertTrue(status["enabled"])
+        self.assertEqual([], status["needs_action"])
+        self.assertEqual(sorted(str(path) for path in self.profiles.values()), status["startup_paths"])
+        self.profiles[POWERSHELL_7].write_bytes(b"")
+        incomplete = quiet.status()
+        self.assertFalse(incomplete["enabled"])
+        self.assertTrue(incomplete["needs_action"])
+
+    def test_a_restore_that_connects_no_edition_ends_with_a_failure_status(self):
+        fixture = self
+
+        class Seamed(ShellIntegration):
+            """What the command builds, with this fixture's editions behind it."""
+            def __new__(cls):
+                return fixture.connection()
+
+        def run(*arguments):
+            printed = io.StringIO()
+            with patch.object(shell_integration, "ShellIntegration", Seamed), contextlib.redirect_stdout(printed):
+                status = shell_integration.main(list(arguments))
+            return status, json.loads(printed.getvalue())
+
+        self.policies = {POWERSHELL_5: {"LocalMachine": "Restricted"}, POWERSHELL_7: {}}
+        status, result = run("restore")
+        self.assertEqual(status, 1)
+        self.assertEqual([row["why"] for row in result["unconnected"]], ["policy", "policy"])
+        self.assertFalse(self.manager.receipt.exists())
+        self.policies[POWERSHELL_7] = {"LocalMachine": "RemoteSigned"}
+        status, result = run("restore")
+        self.assertEqual(status, 0)
+        self.assertEqual(result["startup_paths"], [str(self.profiles[POWERSHELL_7])])
+        self.assertEqual([row["shell"] for row in result["unconnected"]], [POWERSHELL_5])
+        self.assertEqual(run("remove")[0], 0)
+
+    def test_restore_requires_a_private_installation(self):
+        (self.state / "runtime/private-install.json").write_text("{}")
+        with self.assertRaisesRegex(ShellIntegrationError, "private installation"):
+            self.manager.apply("restore")
+        self.assertFalse((self.home / "Documents").exists())
+
+    def test_the_editions_are_found_at_the_fixed_place_and_on_path(self):
+        system = self.root / "Windows"
+        fixed = system / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        fixed.parent.mkdir(parents=True)
+        fixed.write_bytes(b"")
+        tools = self.root / "tools"
+        tools.mkdir()
+        manager = ShellIntegration({**self.env, "SystemRoot": str(system), "Path": os.pathsep.join(
+            [str(self.root / "absent"), str(tools)])}, SOURCE, windows=True)
+        self.assertEqual([(POWERSHELL_5, str(fixed))], manager._powershells())
+        (tools / "pwsh.exe").write_bytes(b"")
+        self.assertEqual([(POWERSHELL_5, str(fixed)), (POWERSHELL_7, str(tools / "pwsh.exe"))], manager._powershells())
+        self.assertEqual([], ShellIntegration(self.env, SOURCE, windows=True)._powershells())
+
+    def program(self, body):
+        path = self.root / "fake-powershell"
+        path.write_text("#!/bin/sh\n" + body)
+        path.chmod(0o755)
+        return str(path)
+
+    def test_an_edition_is_asked_without_the_callers_policy_or_module_path(self):
+        program = self.program(
+            'echo "a line a profile printed"\n'
+            'echo "agent-bios-connection:profile=$(printf %s "$*" | base64 | tr -d \'\\n\')"\n'
+            'echo "agent-bios-connection:claude=$(printf %s "$*" | base64 | tr -d \'\\n\')"\n'
+            'echo "agent-bios-connection:CurrentUser=${PSExecutionPolicyPreference-unset}"\n'
+            'echo "agent-bios-connection:LocalMachine=${PSModulePath-unset}"\n')
+        manager = ShellIntegration({**self.env, "PSExecutionPolicyPreference": "Bypass", "PSModulePath": "/seven"},
+                                   SOURCE, windows=True)
+        asked = manager._ask(program)
+        self.assertEqual(f"-NoLogo -NoProfile -NonInteractive -Command {shell_integration.ASK}", asked["profile"])
+        self.assertEqual({"MachinePolicy": "Undefined", "UserPolicy": "Undefined", "CurrentUser": "unset",
+                          "LocalMachine": "unset"}, asked["policy"])
+        # The session that verifies the block loads the profile.
+        self.assertEqual(f"-NoLogo -NonInteractive -Command {shell_integration.RESOLVE}", manager._resolved(program)["claude"])
+        self.assertEqual("", manager._resolved(program)["codex"])
+
+    def test_an_edition_that_gives_no_answer_or_takes_too_long_is_an_error(self):
+        with self.assertRaisesRegex(ShellIntegrationError, r"gave no answer \(exit 3\): scripts are disabled"):
+            self.manager._powershell(self.program("echo scripts are disabled >&2\nexit 3\n"), [], "x")
+        with self.assertRaisesRegex(ShellIntegrationError, "did not start"):
+            self.manager._powershell(str(self.root / "absent.exe"), [], "x")
+        with patch.object(shell_integration, "TIME_LIMIT", 1):
+            with self.assertRaisesRegex(ShellIntegrationError, "did not answer within 1 seconds"):
+                self.manager._powershell(self.program("exec sleep 20\n"), [], "x")
+
+    def test_a_function_is_the_blocks_own_only_with_its_whole_body(self):
+        own = self.session
+        self.manager.apply("restore")
+        found = own(POWERSHELL_5)
+        for host in shell_integration.HOSTS:
+            self.assertTrue(ShellIntegration._same_function(host, found[host]))
+            self.assertTrue(ShellIntegration._same_function(host, found[host].replace("\n", "\r\n  ")))
+            self.assertFalse(ShellIntegration._same_function(host, found[host].replace("@args", "")))
+            self.assertFalse(ShellIntegration._same_function(host, ""))
+        self.assertFalse(ShellIntegration._same_function("claude", found["codex"]))
+
+
+class PowerShellInstallTests(PowerShellFixture, unittest.TestCase):
+    """The installer on a windows-mode connection: default connect, the off record, reset and uninstall."""
+
+    launcher_name = "agent-launch"
+
+    def setUp(self):
+        super().setUp()
+        (self.state / "runtime/private-install.json").unlink()
+        self.env.update(CLAUDE_CONFIG_DIR=str(self.home / ".claude"), CODEX_HOME=str(self.home / ".codex"),
+                        AGENT_BIOS_INSTRUCTIONS_DIR=str(self.root / "instructions"), PYTHONDONTWRITEBYTECODE="1")
+        (self.home / ".local/bin" / self.launcher_name).unlink()
+        self.installer = InstructionsInstaller(SOURCE, self.env)
+        self.installer._shell_manager = self.connection
+
+    def test_install_connects_each_edition_and_reports_the_one_it_could_not(self):
+        self.policies[POWERSHELL_5] = {}
+        connection = self.installer.install("none")["shell_connection"]
+        self.assertEqual({"state": "connected", "startup_paths": [str(self.profiles[POWERSHELL_7])],
+                          "unconnected": [{"shell": POWERSHELL_5, "why": "policy", "detail": "Undefined"}]}, connection)
+        self.assertEqual(connection, self.installer.launcher_reachability()["shell_connection"])
+        self.assertFalse(self.profiles[POWERSHELL_5].exists())
+        # An update asks again, so an edition the person has since allowed is connected.
+        self.policies[POWERSHELL_5] = {"CurrentUser": "RemoteSigned"}
+        again = self.installer.install()["shell_connection"]
+        self.assertEqual([], again["unconnected"])
+        self.assertEqual(2, len(again["startup_paths"]))
+        self.assertFalse(pending_status(self.state)["pending"])
+
+    def test_install_where_no_edition_runs_scripts_writes_nothing_and_still_succeeds(self):
+        self.policies = {POWERSHELL_5: {}, POWERSHELL_7: {"LocalMachine": "AllSigned"}}
+        result = self.installer.install("none")
+        self.assertTrue(result["stored"])
+        self.assertEqual("not_connected", result["shell_connection"]["state"])
+        self.assertEqual(["policy", "policy"], [row["why"] for row in result["shell_connection"]["unconnected"]])
+        self.assertFalse((self.home / "Documents").exists())
+        self.assertFalse(self.manager.receipt.exists())
+        self.assertEqual([], self.started)
+
+    def test_install_leaves_an_off_record_and_the_profiles_alone(self):
+        self.installer.install("none")
+        self.manager.apply("remove")
+        self.started.clear()
+        asked = []
+        self.installer._shell_manager = lambda: self._counting(asked)
+        self.assertEqual({"state": "off", "startup_paths": [], "unconnected": []},
+                         self.installer.install()["shell_connection"])
+        self.assertEqual([], asked)
+        self.assertEqual([], self.started)
+        self.assertEqual(OFF, self.receipt())
+        self.assertFalse((self.home / "Documents").exists())
+
+    def _counting(self, asked):
+        manager = self.connection()
+        answer = manager._ask
+        manager._ask = lambda program: (asked.append(program), answer(program))[1]
+        return manager
+
+    def test_uninstall_removes_the_blocks_through_the_receipt(self):
+        kept = self.profiles[POWERSHELL_5]
+        kept.parent.mkdir(parents=True)
+        kept.write_bytes(b"# mine\r\n")
+        self.installer.install("none")
+        self.assertIn(START.rstrip(b"\n"), kept.read_bytes())
+        self.installer._shell_manager = lambda: self._counting(self.started)
+        self.started.clear()
+        removed = self.installer.uninstall()["removed"]
+        self.assertIn(str(kept), removed)
+        self.assertEqual(b"# mine\r\n", kept.read_bytes())
+        self.assertFalse(self.profiles[POWERSHELL_7].parent.exists())
+        self.assertFalse(self.manager.receipt.exists())
+        # Removal works from the receipt: no edition is asked or started.
+        self.assertEqual([], self.started)
+
+    def test_uninstall_removes_an_off_record(self):
+        self.installer.install("none")
+        self.manager.apply("remove")
+        self.installer.uninstall()
+        self.assertFalse(self.manager.receipt.exists())
+
+    def test_reset_removes_the_blocks_the_record_and_the_folders_made_for_them(self):
+        self.installer.install("none")
+        preview = self.installer.reset()
+        for path in self.profiles.values():
+            self.assertIn(str(path), preview["restore_defaults"])
+        self.installer.reset(apply=True, yes=True, expected_revision=preview["expected_revision"])
+        self.assertFalse((self.home / "Documents").exists())
+        self.assertFalse(self.manager.receipt.exists())
+        self.assertFalse(pending_status(self.state)["pending"])
 
 
 class ShellTUITests(ShellFixture, unittest.IsolatedAsyncioTestCase):

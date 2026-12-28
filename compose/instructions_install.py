@@ -332,6 +332,8 @@ class InstructionsInstaller:
         self.launch_root = home / ".config" / "agent-launch"
         self.bin_root = home / ".local" / "bin"
         self._installer_lock_depth = 0
+        # What the install that ran in this process left of the shell connection, for its summary.
+        self._shell_outcome: dict[str, Any] | None = None
 
     @property
     def runtime(self) -> Path:
@@ -741,25 +743,70 @@ class InstructionsInstaller:
         spec.loader.exec_module(module)
         return module.ShellIntegration(self.env, self.repo)
 
+    def _shell_report(self, unconnected: list[dict[str, str]] | None = None) -> dict[str, Any]:
+        """The shell connection as it stands, read without writing.
+
+        `state` is connected, off (the person turned it off), none (the person's shell has no
+        connection) or not_connected. `startup_paths` are the startup files that hold the block,
+        and `unconnected` says, for each shell left out, which one and why: its execution policy
+        (`policy`), a signed profile (`signed`), or the reason given in `detail` (`failed`).
+        """
+        rows = list(unconnected or [])
+        paths: list[str] = []
+        try:
+            manager = self._shell_manager()
+            status, choice = manager.status(), manager.choice()
+            paths = list(status.get("startup_paths", []))
+            if status.get("enabled"):
+                state = "connected"
+            elif choice == "off":
+                state = "off"
+            elif choice is None and not manager.supported():
+                state = "none"
+            else:
+                state = "not_connected"
+                rows = rows or [{"shell": "PowerShell" if manager.windows else "zsh", "why": "failed",
+                                 "detail": str(message)} for message in status.get("needs_action", [])]
+        except (InstallError, OSError, RuntimeError, ValueError) as exc:
+            state = "not_connected"
+            rows = rows or [{"shell": "PowerShell" if WINDOWS else "zsh", "why": "failed", "detail": str(exc)}]
+        return {"state": state, "startup_paths": paths, "unconnected": rows}
+
+    def _connect_shell(self) -> dict[str, Any]:
+        """Connect the person's shell where the record holds no choice, and report the connection.
+
+        Best effort, after the install is committed: a startup file that cannot be planned or
+        written leaves the install a success and is reported with its reason. An off record is
+        left as it is. An existing zsh connection was repaired inside the install's transaction
+        (_shell_paths). PowerShell profiles are written here, new or existing, because each is
+        kept only after a new session of its edition has been started on it.
+        """
+        unconnected: list[dict[str, str]] = []
+        label = "PowerShell" if WINDOWS else "zsh"
+        try:
+            manager = self._shell_manager()
+            label = "PowerShell" if manager.windows else "zsh"
+            choice = manager.choice()
+            if (choice is None and manager.supported()) or (choice == "on" and manager.windows):
+                unconnected = list(manager.apply("restore").get("unconnected", []))
+        except (OSError, RuntimeError, ValueError) as exc:
+            unconnected = [{"shell": label, "why": "failed", "detail": str(exc)}]
+        self._shell_outcome = self._shell_report(unconnected)
+        return self._shell_outcome
+
     def launcher_reachability(self) -> dict[str, Any]:
         """Report whether the launcher this install deposits can actually be typed.
 
         Both answers are known here and invisible in the installed tree: install
         writes the launcher into a directory the caller's PATH may not carry, and
-        the shell connection that reaches it for bare host commands is opt-in. A
-        completion summary that omits them reports a success the caller cannot use.
-        Read-only, and never raises: a summary is not worth failing an install
-        that succeeded, and reporting must not become a reason to write.
+        whether a bare host command reaches it turns on the person's shell and on
+        the choice the shell connection record holds. A completion summary that
+        omits them reports a success the caller cannot use.
+        Never raises: a summary is not worth failing an install that succeeded.
+        The connection is reported as the install in this process left it, and
+        read from disk when none ran here; reporting never writes.
         """
         launcher = self.bin_root / ("agent-launch.cmd" if WINDOWS else "agent-launch")
-        connected: bool | None = None
-        if not WINDOWS:
-            # zsh is the only shell this connection speaks; elsewhere the question
-            # has no answer rather than a negative one.
-            try:
-                connected = bool(self._shell_manager().status().get("enabled"))
-            except (InstallError, OSError, RuntimeError, ValueError):
-                connected = False
         try:
             target = os.path.normcase(os.path.realpath(self.bin_root))
             # No expanduser: a shell does not tilde-expand PATH entries when it
@@ -768,8 +815,8 @@ class InstructionsInstaller:
                           for part in self.env.get("PATH", "").split(os.pathsep) if part)
         except (OSError, ValueError):
             on_path = True  # Undecidable; do not tell the caller PATH is wrong on a guess.
-        return {"path": str(launcher), "directory": str(self.bin_root),
-                "on_path": on_path, "shell_connected": connected}
+        return {"path": str(launcher), "directory": str(self.bin_root), "on_path": on_path,
+                "shell_connection": self._shell_outcome or self._shell_report()}
 
     def setup_catalog(self) -> dict[str, Any]:
         return self._catalog(self.repo)
@@ -857,13 +904,16 @@ class InstructionsInstaller:
         return result
 
     def _shell_paths(self, action: str) -> list[dict[str, Any]]:
-        if WINDOWS:
-            return []
+        """The connection's files as journal entries: `restore` repairs an existing zsh connection
+        inside an install, `forget` removes the connection and its record inside a reset."""
         try:
             manager = self._shell_manager()
-            # A receipt-less managed script may survive an interrupted opt-in.
-            # With neither, do not inspect or claim the user's startup file.
-            if not manager.has_connection():
+            choice = manager.choice()
+            # With no record, do not inspect or claim the user's startup file. A receipt-less
+            # managed script may survive an interrupted connection and counts as one. An off
+            # record is the person's choice, and an install leaves it. PowerShell profiles are
+            # written after the install commits (_connect_shell).
+            if choice is None or (action == "restore" and (choice == "off" or manager.windows)):
                 return []
             # Install owns and validates the upcoming launcher projection; it
             # must also be able to repair a missing/non-executable entrypoint.
@@ -871,7 +921,8 @@ class InstructionsInstaller:
         except (OSError, RuntimeError) as exc:
             raise InstallError(str(exc)) from exc
         return [{"path": str(row["path"]), "before": self._planned_version(row["before"]),
-                 "after": self._planned_version(row["after"]), "mode": row["mode"], "archive": False}
+                 "after": self._planned_version(row["after"]), "mode": row["mode"], "archive": False,
+                 **({"prune": list(row["prune"])} if row.get("prune") else {})}
                 for row in changes]
 
     @_serialized
@@ -895,6 +946,9 @@ class InstructionsInstaller:
         if selection_mode == "selected" and not requested:
             raise InstallError("selected instructions installation needs at least one target")
         prior = self._old_record()
+        # An install that a migration runs leaves the shell connection to that migration: the
+        # migration holds the startup files at their journaled state until it has committed.
+        nested = operation_scope_active(self.state_root)
         # An update without an explicit selection must not broaden a saved
         # core-only or domain-limited environment back to every domain.
         if domains is None and not explicit_selection and isinstance((prior or {}).get("selection"), list):
@@ -1004,13 +1058,16 @@ class InstructionsInstaller:
         try:
             with operation_scope(self.state_root):
                 self._finish_install_transaction(journal, journal_data, store, candidate)
-            return {"dry_run": False, "stored": True, "activation": "unverified", "record": record,
-                    "app_bridge": self._app_lifecycle("refresh")}
+            result = {"dry_run": False, "stored": True, "activation": "unverified", "record": record,
+                      "app_bridge": self._app_lifecycle("refresh")}
         except BaseException as exc:
             journal_data["state"] = "NEEDS_RECOVERY"
             journal_data["error"] = type(exc).__name__
             self._journal_write(journal, journal_data)
             raise
+        if not nested:
+            result["shell_connection"] = self._connect_shell()
+        return result
 
     def _finish_install_transaction(self, journal: Path, data: dict[str, Any], store: Any,
                                     candidate: dict[str, Any] | None) -> None:
@@ -1237,8 +1294,9 @@ class InstructionsInstaller:
         shell_removed: list[str] = []
         try:
             manager = self._shell_manager()
-            if manager.has_connection():
-                shell_removed = manager.apply("remove", dry_run)["changed_paths"]
+            # Uninstall leaves neither the connection nor the record of a choice about it.
+            if manager.choice() is not None:
+                shell_removed = manager.apply("forget", dry_run)["changed_paths"]
         except (OSError, RuntimeError) as exc:
             raise InstallError(str(exc)) from exc
         if record is None:
@@ -1300,7 +1358,7 @@ class InstructionsInstaller:
         cleanup, secret, _connections, owned = self._reset_layout(record, release)
         targets = [{"path": str(path), "before": self._file_version(path), "after": {"exists": False}, "mode": 0o600,
                     "archive": True} for path in cleanup]
-        targets.extend(self._shell_paths("remove"))
+        targets.extend(self._shell_paths("forget"))
         targets.extend({"path": str(path), "before": self._file_version(path), "after": self._planned_version(body),
                         "mode": mode, "archive": False} for path, body, mode in owned)
         status_path = self.state_root / "corpus-status.json"
@@ -1398,6 +1456,10 @@ class InstructionsInstaller:
             data["result"] = result; data["phase"] = "projections"; _atomic_json(journal, data)
             for entry in targets:
                 if not entry.get("archive") and not self._projection_matches(entry): self._write_planned(Path(entry["path"]), entry["after"], int(entry["mode"]))
+                # A PowerShell profile the connection created takes the empty folders made for it along.
+                for folder in reversed(entry.get("prune", [])):
+                    with contextlib.suppress(OSError):
+                        Path(folder).rmdir()
             if prior.get("exists"):
                 if self._matches_version(secret, prior):
                     secret.unlink()
@@ -2011,12 +2073,16 @@ class InstructionsInstaller:
                 self._verify_transferred_events(plan)
                 data.update(state="COMMITTED", phase="complete", committed_at=int(time.time()))
                 self._journal_write(journal, data)
-                return {"preview": False, "migration_id": journal.parent.name,
-                        "backup_root": data["backup_root"], "package_root": str(release), **plan}
+                result = {"preview": False, "migration_id": journal.parent.name,
+                          "backup_root": data["backup_root"], "package_root": str(release), **plan}
         except BaseException as exc:
             data.update(state="NEEDS_RECOVERY", error=type(exc).__name__)
             self._journal_write(journal, data)
             raise
+        # The private install this migration ends in connects the shell as any install does, once
+        # the startup files the migration cleaned are no longer held to their journaled state.
+        result["shell_connection"] = self._connect_shell()
+        return result
 
     @_serialized
     def migrate(self, apply: bool = False, yes: bool = False) -> dict[str, Any]:

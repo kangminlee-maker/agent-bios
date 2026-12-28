@@ -980,3 +980,58 @@ Alternatives:
 - The launch folder is read back before it is renamed, as the snapshot and the release are, so that a
   scanner is done with its files by then.
 - It stays.
+
+
+## F-79 — the shell connection is not in every shell, and in PowerShell it is a function
+
+Install connects the person's shell so that `claude` or `codex` typed alone opens the launcher
+(`launch/shell_integration.py`, `docs/advanced-launch.md` § Shell connection): a block in `.zshrc`, and on
+Windows a block in the profile of each PowerShell edition that makes the two names functions. The PowerShell
+half has not run on a real PowerShell. It was written on macOS; its unit tests drive it through seams with
+both editions emulated, and the Windows qualification that types `claude` in real sessions with the block and
+without it (`packages/windows/script-smoke.py` `connection`) is written and has not run on a runner. What
+the block does there rests on reasoning about PowerShell: that `$PROFILE` and `Get-ExecutionPolicy -List`
+answer under `-NoProfile`, that a session started with `-NonInteractive -Command` loads the profile, that
+`Get-Command <name> -CommandType Application,ExternalScript` lists first the file a plain call runs where a
+folder holds `claude.ps1` and `claude.cmd`, and the guards the function reads (`$MyInvocation.ExpectingInput`,
+`PipelinePosition`, `PipelineLength`, `[Console]::IsInputRedirected`, `IsOutputRedirected`).
+
+Not covered:
+
+- Shells without a connection: bash and fish, cmd.exe and Git Bash. Install says so and names
+  `agent-launch claude`. zsh is recognised by `$SHELL`, so a person whose login shell is another one and who
+  starts zsh by hand is told there is no connection; `agent-bios shell restore` connects them.
+- A PC whose execution policy refuses scripts: `Restricted`, `AllSigned`, or no scope defined, which is how
+  Windows PowerShell 5.1 comes on a Windows client. Install writes nothing for that edition and says so. A
+  policy that turns to refusing after the block was written makes each new window print PowerShell's own
+  refusal of the profile, until `agent-bios shell remove`.
+- A profile under a Documents folder that a sync service carries to another PC. The block holds no path, so
+  on a PC without agent-bios its functions find no launcher and run the CLI. The record stays on the PC that
+  wrote the block: removing or uninstalling there takes the block away from the other PC too, and an
+  agent-bios of another release on the other PC reads the block as edited and leaves it.
+- What PowerShell does differently for a function than for a program (`docs/windows.md` § Shell connection
+  in PowerShell): `$?` is true whatever the CLI returned, so `&&` and `||` of PowerShell 7 do not see a
+  failure; a standalone `--` is dropped; an unquoted list such as `Bash,Read` and a single-dash argument
+  with a colon reach the CLI in two parts; piped input arrives once the command before the pipe has ended,
+  as text; and `$x = claude` or `claude > file` typed with no arguments opens the launcher with its output
+  captured. The qualification records the first three as it observes them and asserts none of them.
+- The line that says what install did, on an update by the one-line commands. `packages/posix/install.sh`
+  and the Windows bootstrap refresh the work environment without showing its output, so an update that
+  connects a shell, or finds it turned off, prints nothing about it; `agent-bios shell` shows the state.
+- The launcher's own **Shell connection** menu. Its texts call the connection optional and name zsh, and
+  after a restore it says the connection is restored without the reason an edition was left out, which
+  `agent-bios shell restore` prints.
+- An install of an earlier release over a state directory that holds the off record. That release reads
+  any record as a receipt of a zsh connection and refuses with `shell connection receipt does not match
+  HOME/ZDOTDIR`; `agent-bios shell restore` of this release leaves a receipt it reads.
+
+Alternatives:
+
+- A connection for bash and fish, by the same block and record in their startup files.
+- On Windows, a command file named `claude` ahead of the CLI on `PATH` in place of the profile functions. It
+  would serve every shell under every execution policy and pass a call's text through unparsed by
+  PowerShell's function rules; it takes the order of `PATH` as something agent-bios owns.
+- The function reports the CLI's failure to PowerShell, so that `$?` follows the exit status, once a run
+  on both editions shows a way that prints nothing of its own.
+- The one-line update commands print the connection's line from the refresh they run.
+- It stays.

@@ -7,8 +7,9 @@ for the Instructions library and setup. Model host CLIs remain separate dependen
 Run the Windows x64 setup executable, then open setup from the final page or the
 Start menu. A newly opened PowerShell can run `agent-bios install` or
 `agent-bios instructions`. Existing terminal processes need restarting to pick up
-user PATH changes. The installer does not change PowerShell execution policy or
-intercept bare model commands.
+user PATH changes. The installer does not change PowerShell execution policy.
+`agent-bios install` connects PowerShell, so that `claude` or `codex` typed alone
+opens the launcher ([Shell connection in PowerShell](#shell-connection-in-powershell)).
 
 Re-running the installer updates program files. `agent-bios install` refreshes the
 private library while retaining saved selection and personal authoring. Removing
@@ -62,6 +63,47 @@ prompt forwarded to a shim may hold `&`, `|`, `<`, `>` or `^`
 where `cmd.exe` reads them inside quotation marks: in a prompt that holds a space,
 after an even number of the prompt's own quotation marks. `%` is refused in any
 position.
+
+## Shell connection in PowerShell
+
+`agent-bios install` puts one marked block into the profile of Windows PowerShell 5.1
+and of PowerShell 7, and `claude` or `codex` typed alone in a new PowerShell window
+then opens the launcher. [Advanced launch](advanced-launch.md#shell-connection) says
+when install writes the block, what it leaves alone and how `agent-bios shell remove`
+and `agent-bios shell restore` turn it off and on. The Command Prompt and Git Bash
+have no connection; type `agent-launch claude` there.
+
+The block is the one thing agent-bios installs that PowerShell reads as a script, so
+it is written only where the execution policy a new session will have runs local
+scripts. That policy is the first one defined among the machine's group policy, the
+user's group policy, the user's own setting and the machine's setting; a policy given
+to one process is not counted. Where every scope is undefined, which is how Windows
+PowerShell 5.1 comes on a Windows client, PowerShell refuses scripts and nothing is
+written.
+
+The block makes `claude` and `codex` functions. A function opens the launcher only
+when it is called with no arguments, takes no pipeline input, is the last command of
+its pipeline, the console's input and output are not redirected, `AGENT_LAUNCH_TUI`
+is not `0`, and `agent-launch.cmd` is found through `PATH`. Every other call runs the
+CLI: the file PowerShell runs for that name when no function has it, with the same
+arguments and the piped input, and `$LASTEXITCODE` is the CLI's exit status.
+
+PowerShell treats a call of a function differently from a call of a program in a few
+places, and a call that goes through the block differs there from the CLI typed
+without it:
+
+- `$?` is true after the function whatever the CLI returned, so in PowerShell 7
+  `claude -p "..." && next` runs `next` after a failure. `$LASTEXITCODE` holds the
+  CLI's status.
+- A standalone `--` is taken out of the arguments. An unquoted list such as
+  `Bash,Read` reaches the CLI as two arguments, and a single-dash argument with a
+  colon, such as `-name:value`, as `-name:` and `value`. Quote such an argument to
+  pass it as it is typed.
+- Piped input reaches the CLI once the command before the pipe has ended, and as
+  text, in the encoding `$OutputEncoding` names.
+- `$x = claude` and `claude > file`, typed with no arguments at an interactive
+  prompt, open the launcher with its output captured, because a function cannot see
+  that PowerShell itself collects its output. `claude | Out-File file` runs the CLI.
 
 ## Script distribution with an approved Python
 
@@ -141,9 +183,9 @@ The installed commands are `agent-bios.cmd` and `agent-launch.cmd` in `bin`, the
 directory the installer adds to the user's PATH. Each is one line that runs the bound
 Python on the release's `compose/windows_command.py`. That file checks the deployment
 binding: the release and interpreter it names, the interpreter's SHA-256, and the saved
-private roots against the caller's environment. It then runs the application. No
-PowerShell script runs after installation, so the execution policy applies to none of
-it. PowerShell, the Command Prompt, the Run box and any program that spawns a command
+private roots against the caller's environment. It then runs the application. The
+commands run no PowerShell script, so the execution policy applies to neither of
+them. PowerShell, the Command Prompt, the Run box and any program that spawns a command
 reach the same file, including a machine whose group policy turns script execution off.
 
 Two cases shaped this:

@@ -14,9 +14,19 @@ launches alone.
 A launch writes its files into a new folder and renames it. Windows refuses to rename a folder while
 a program holds a file inside it open, and a scanner opens each new file as it is closed: one launch
 is started with a reader that does the same, and it starts its host once the reader is done.
+
+The shell connection puts a block into each PowerShell edition's profile, which makes `claude` a
+function there. The script distribution's qualification types `claude` in a new session of each
+edition with the block and without it, and what reaches the stub host is to be the same both times:
+its arguments, its input and its exit status, and the same file where a folder holds the CLI as a
+script and as a command file. A profile is the person's file, so the qualification reads each one
+as it finds it and puts it back.
 """
 from __future__ import annotations
 
+import base64
+import contextlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -36,6 +46,11 @@ PROFILE = Path(__file__).resolve().parents[2] / "launch/agent-launch.toml"
 TAKEN = ("what & why > x | y ^ z", 'say "quoted" & done')
 REFUSED = ("a&b", 'see "the & part" here', "100% sure")
 SOURCE = Path(__file__).with_name("stub-host.cs")
+CONNECTION = Path(__file__).resolve().parents[2] / "launch/shell_integration.py"
+ANSWER = "agent-bios-connection-check="
+# A profile a person wrote: UTF-8 with a byte order mark, CRLF lines, text outside ASCII, and a
+# function of their own that a session which loaded the profile can call.
+OWN_PROFILE = "\ufeff# 내 설정\r\nfunction Get-OwnProfileMark { 'kept' }\r\n".encode("utf-8")
 # What a scanner does to a folder that is being written: it opens the first file it finds there and
 # keeps it open for a while. Says "held" once it has the file, and ends when it lets go.
 READER = r"""
@@ -262,3 +277,121 @@ def forwarded_prompts(start, env: dict[str, str], folder: Path, host: str = "cla
     if failed:
         raise AssertionError({"forwarded prompts that failed": failed, "forwarded prompts that passed": passed})
     return [f"{row['prompt']!r} with {row['path']} is {row['expected']}" for row in passed]
+
+
+def connection():
+    """The module that writes the shell connection, as this checkout has it: the block's text and
+    the off record are read from it."""
+    spec = importlib.util.spec_from_file_location("shell_integration_under_check", CONNECTION)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def new_session(shell: Path, env: dict[str, str], source: str, *, profile: bool = True) -> object:
+    """Run `source` in a new session of the edition and return what it left in $answer.
+
+    The session starts as a new window does: its profiles are loaded, and neither a caller's
+    one-process execution policy nor a caller's module path reaches it. Nothing is typed into it
+    and its output is read here, so its console is redirected both ways."""
+    scoped = {name: value for name, value in env.items()
+              if name.upper() not in {"PSEXECUTIONPOLICYPREFERENCE", "PSMODULEPATH"}}
+    told = ("; [Console]::WriteLine('" + ANSWER + "' + [Convert]::ToBase64String("
+            "[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Depth 8 -Compress $answer))))")
+    done = subprocess.run([str(shell), "-NoLogo", *([] if profile else ["-NoProfile"]), "-NonInteractive",
+                           "-Command", source + told], env=scoped, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
+    rows = [line.strip()[len(ANSWER):] for line in done.stdout.splitlines() if line.strip().startswith(ANSWER)]
+    if len(rows) != 1:
+        raise AssertionError({"session": str(shell), "returncode": done.returncode,
+                              "stdout": done.stdout[-3000:], "stderr": done.stderr[-3000:]})
+    return json.loads(base64.b64decode(rows[0]).decode("utf-8"))
+
+
+def profiles(shells: list[Path], env: dict[str, str]) -> list[dict[str, object]]:
+    """Each edition's profile for the person `env` belongs to, as it stands: its bytes, or None
+    with the folders above it that do not exist, nearest first."""
+    found = []
+    for shell in shells:
+        path = Path(new_session(shell, env, "$answer = @{ profile = [string]$PROFILE }", profile=False)["profile"])
+        if not path.is_absolute():
+            raise AssertionError({"session": str(shell), "profile": str(path)})
+        found.append({"shell": shell, "path": path, "bytes": path.read_bytes() if path.is_file() else None,
+                      "missing": [folder for folder in path.parents if not folder.exists()]})
+    return found
+
+
+def as_found(row: dict[str, object]) -> bool:
+    """Whether a profile is byte for byte what `profiles` found, with no folder left that was not there."""
+    path = row["path"]
+    if row["bytes"] is None:
+        return not path.exists() and not any(folder.exists() for folder in row["missing"])
+    return path.is_file() and path.read_bytes() == row["bytes"]
+
+
+def put_back(found: list[dict[str, object]]) -> None:
+    """Leave each profile as `profiles` found it."""
+    for row in found:
+        path = row["path"]
+        if row["bytes"] is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(row["bytes"])
+            continue
+        with contextlib.suppress(FileNotFoundError):
+            path.unlink()
+        for folder in row["missing"]:
+            with contextlib.suppress(OSError):
+                folder.rmdir()
+
+
+def typed(shell: Path, env: dict[str, str], commands: Path, hosts: Path, logs: Path) -> dict[str, object]:
+    """Type `claude` in new sessions of the edition and return what reached the CLI.
+
+    Against the stub host as a program: with arguments that hold a space, a percent sign, an
+    ampersand and a double quote; with two lines piped in; and alone, which runs the CLI here
+    because the session's console is redirected. Then with arguments where one folder holds the
+    three files npm writes for a CLI: `claude.ps1` and `claude.cmd`, each of which says which file
+    it is, and `claude` without an extension, which Windows cannot start. `commands` is the folder
+    of the installed commands, so the launcher is there to be found and is not what starts.
+
+    `noted` holds what PowerShell does differently for a function than for a program, which
+    docs/windows.md lists: `$?` after a call that ended with a status, and an unquoted list, a
+    single-dash argument with a colon and a standalone `--`."""
+    program = host_forms(hosts, "claude")["program"]
+    both = hosts / "as a script and a command file"
+    if not both.is_dir():
+        both.mkdir()
+        (both / "claude.cmd").write_text("@echo off\r\necho command file\r\n", encoding="ascii")
+        (both / "claude.ps1").write_text("'script'\r\n", encoding="ascii")
+        (both / "claude").write_text("#!/bin/sh\necho shell script\n", encoding="ascii")
+    logs.mkdir(parents=True)
+
+    def quoted(value: object) -> str:
+        return "'" + str(value).replace("'", "''") + "'"
+
+    def scoped(first: Path) -> dict[str, str]:
+        return dict(env, PATH=os.pathsep.join([str(first), str(commands), env["PATH"]]))
+
+    source = ("$status = @{}; $env:STUB_HOST_EXIT = '7'; "
+              f"$env:STUB_HOST_LOG = {quoted(logs / 'arguments.jsonl')}; "
+              "$said = 'say ' + [char]34 + 'quoted' + [char]34 + ' now'; "
+              "claude 'two words' '100% sure' 'a&b' $said --flag; $succeeded = $?; "
+              "$status.arguments = $LASTEXITCODE; "
+              f"$env:STUB_HOST_LOG = {quoted(logs / 'piped.jsonl')}; $env:STUB_HOST_STDIN = '1'; "
+              "'first line', 'second line' | claude --print; $status.piped = $LASTEXITCODE; "
+              "Remove-Item Env:STUB_HOST_STDIN; "
+              f"$env:STUB_HOST_LOG = {quoted(logs / 'alone.jsonl')}; "
+              "claude; $status.alone = $LASTEXITCODE; "
+              f"$env:STUB_HOST_LOG = {quoted(logs / 'reshaped.jsonl')}; "
+              "claude --tools Bash,Read -name:value -- last; "
+              "$answer = @{ status = $status; succeeded = $succeeded; "
+              "kind = [string](Get-Command claude | Select-Object -First 1).CommandType }")
+    result = dict(new_session(shell, scoped(program), source))
+    for name in ("arguments", "piped", "alone", "reshaped"):
+        log = logs / f"{name}.jsonl"
+        rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.is_file() else []
+        result[name] = [{key: row[key] for key in ("args", "stdin") if key in row} for row in rows]
+    result["noted"] = {"$? after exit status 7": result.pop("succeeded"),
+                       "--tools Bash,Read -name:value -- last": [row["args"] for row in result.pop("reshaped")]}
+    result["file"] = new_session(shell, scoped(both), "$answer = @{ ran = [string](claude --which | Select-Object -First 1) }")["ran"]
+    return result

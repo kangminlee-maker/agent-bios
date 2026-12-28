@@ -240,32 +240,67 @@ class SetupResultTests(unittest.TestCase):
         self.assertNotIn("installed_files", text)
         self.assertLess(len(text.splitlines()), 10)
 
-    def test_summary_names_both_ways_a_finished_install_stays_unreachable(self):
-        # A successful install still leaves the launcher untypable when its
-        # directory is off PATH, and leaves bare hosts unintercepted when the
-        # opt-in shell connection is off. Neither is visible in the tree.
+    def test_summary_names_how_the_launcher_is_reached_after_an_install(self):
+        # A successful install still leaves the launcher untypable when its directory is off PATH,
+        # and whether a bare host opens it turns on the shell connection. Neither is visible in the
+        # tree, so the summary says which of the connection's states the install left.
         base = {"applied": True, "plan": {"selection_mode": "none", "targets": []}}
         launcher = {"path": "/h/.local/bin/agent-launch", "directory": "/h/.local/bin"}
-        text = format_setup_result({**base, "launcher": {**launcher, "on_path": False, "shell_connected": False}})
+
+        def summary(connection, on_path=True, language="en"):
+            return format_setup_result({**base, "launcher": {**launcher, "on_path": on_path,
+                                                            "shell_connection": connection}}, language)
+
+        connected = {"state": "connected", "startup_paths": ["/h/.zshrc"], "unconnected": []}
+        text = summary(connected, on_path=False)
         self.assertIn("/h/.local/bin/agent-launch", text)
         self.assertIn("not on this shell's PATH", text)
-        self.assertIn("agent-bios shell restore", text)
-        quiet = format_setup_result({**base, "launcher": {**launcher, "on_path": True, "shell_connected": True}})
-        self.assertNotIn("PATH", quiet)
-        self.assertNotIn("shell restore", quiet)
+        self.assertIn("the shell connection is in /h/.zshrc", text)
+        self.assertIn("agent-bios shell remove", text)
+        self.assertNotIn("PATH", summary(connected))
+        off = summary({"state": "off", "startup_paths": [], "unconnected": []})
+        self.assertIn("you turned the shell connection off", off)
+        self.assertIn("agent-bios shell restore", off)
+        none = summary({"state": "none", "startup_paths": [], "unconnected": []})
+        self.assertIn("no shell connection for this shell", none)
+        self.assertIn("agent-launch claude", none)
+        self.assertNotIn("shell restore", none)
+        unset = summary({"state": "not_connected", "startup_paths": [], "unconnected": []})
+        self.assertIn("agent-bios shell restore", unset)
+        self.assertIn("agent-launch claude", unset)
+        refused = summary({"state": "connected", "startup_paths": ["C:/d/PowerShell/profile.ps1"], "unconnected": [
+            {"shell": "Windows PowerShell 5.1", "why": "policy", "detail": "Restricted"},
+            {"shell": "PowerShell 7", "why": "signed", "detail": "C:/d/signed.ps1"},
+            {"shell": "zsh", "why": "failed", "detail": "refusing symlink transaction target: /h/.zshrc"}]})
+        self.assertIn("the shell connection is in C:/d/PowerShell/profile.ps1", refused)
+        self.assertIn("Windows PowerShell 5.1 is not connected: PowerShell on this PC does not run script files "
+                      "(execution policy: Restricted). Open the launcher with agent-launch claude. Once you have "
+                      "allowed local scripts yourself, agent-bios shell restore connects it.", refused)
+        self.assertIn("PowerShell 7 is not connected: its profile C:/d/signed.ps1 carries a signature", refused)
+        self.assertIn("zsh is not connected: refusing symlink transaction target: /h/.zshrc. Open the launcher "
+                      "with agent-launch claude", refused)
+        for language in ("ko", "ja"):
+            translated = summary({**connected, "unconnected": [
+                {"shell": "Windows PowerShell 5.1", "why": "policy", "detail": "Restricted"}]}, language=language)
+            self.assertNotIn("Typing claude", translated)
+            self.assertNotIn("is not connected", translated)
+            for kept in ("/h/.zshrc", "agent-bios shell remove", "Windows PowerShell 5.1", "Restricted",
+                         "agent-launch claude", "agent-bios shell restore"):
+                self.assertIn(kept, translated)
         # A result carrying no reachability must not be described as broken.
         self.assertNotIn("PATH", format_setup_result(base))
-        # Where no zsh connection exists there is no negative answer to report.
-        windows = format_setup_result({**base, "launcher": {**launcher, "on_path": True, "shell_connected": None}})
-        self.assertNotIn("shell restore", windows)
+        self.assertNotIn("shell", format_setup_result(base))
 
     def test_extras_failure_still_reports_the_installed_launcher(self):
         text = format_setup_result({"applied": False, "installation_applied": True,
                                     "extras_error": "skill path conflict",
                                     "launcher": {"path": "/h/.local/bin/agent-launch",
                                                  "directory": "/h/.local/bin",
-                                                 "on_path": False, "shell_connected": True}})
+                                                 "on_path": False,
+                                                 "shell_connection": {"state": "connected", "unconnected": [],
+                                                                      "startup_paths": ["/h/.zshrc"]}}})
         self.assertIn("not on this shell's PATH", text)
+        self.assertIn("the shell connection is in /h/.zshrc", text)
         self.assertNotIn("shell restore", text)
 
     def test_none_and_preserve_choices_are_distinct(self):
@@ -397,11 +432,13 @@ class SetupControllerTests(unittest.TestCase):
         self.assertTrue(silent["applied"])
         self.assertNotIn("launcher", silent)
         reported = {"path": "/h/.local/bin/agent-launch", "directory": "/h/.local/bin",
-                    "on_path": False, "shell_connected": False}
+                    "on_path": False,
+                    "shell_connection": {"state": "off", "startup_paths": [], "unconnected": []}}
         self.installer.launcher_reachability = lambda: dict(reported)
         result = controller.apply(plan, controller.preview(plan))
         self.assertEqual(reported, result["launcher"])
         self.assertIn("not on this shell's PATH", format_setup_result(result))
+        self.assertIn("you turned the shell connection off", format_setup_result(result))
 
     def test_source_change_during_dependency_execution_preserves_partial_outcome(self):
         def runner(argv, **kwargs):

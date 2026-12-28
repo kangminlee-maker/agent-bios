@@ -20,7 +20,7 @@ def main(args=None):
         return 0
     command = args.pop(0) if args else ('instructions' if (Path(os.environ.get('AGENT_BIOS_STATE_DIR', str(Path.home()/'.local/share/agent-bios'))) / 'runtime/private-install.json').exists() else 'install')
     if command in ('help', '--help', '-h'):
-        print('agent-bios: install | instructions | setup | app | import | learn | understand | launch | verify | status | uninstall | reset')
+        print('agent-bios: install | instructions | setup | app | import | learn | understand | launch | shell | verify | status | uninstall | reset')
         return 0
     modules = {'instructions':'instructions', 'corpus':'instructions', 'setup':'instructions_setup_cli',
                'app':'instructions_app', 'import':'instructions_import', 'understand':'instructions_understand'}
@@ -40,6 +40,10 @@ def main(args=None):
         sys.argv = [str(ROOT / 'launch/agent-launch.py'), *args]
         runpy.run_path(sys.argv[0], run_name='__main__')
         return 0
+    if command == 'shell':
+        sys.path.insert(0, str(ROOT / 'launch'))
+        import shell_integration
+        return shell_integration.main(args)
     if command == 'learn':
         sys.argv = [str(ROOT / 'learn/collect-learning.py'), *args]
         runpy.run_path(sys.argv[0], run_name='__main__')

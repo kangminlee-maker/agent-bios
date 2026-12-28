@@ -2,7 +2,8 @@
 
 This exercises the delivered bootstrap and command wrappers in Windows PowerShell
 5.1 and PowerShell 7. It never changes execution policy or starts a model login.
-The runner-only guard protects a developer's persistent PATH from test fixtures.
+The runner-only guard protects a developer's persistent PATH and PowerShell profiles
+from test fixtures; the runner's own are put back as they were found.
 """
 from __future__ import annotations
 
@@ -317,7 +318,10 @@ class Driver:
         for path in (home / ".codex/AGENTS.md", home / ".claude/CLAUDE.md", project / "AGENTS.md"):
             path.write_text("# Local instructions\nPreserve the user's selected environment.\n", encoding="utf-8")
             protected[str(path)] = digest(path)
-        assert self.cli(shell, root, env, "install", "--non-interactive")["stored"]
+        installed = self.cli(shell, root, env, "install", "--non-interactive")
+        assert installed["stored"]
+        # The commands' PATH holds Windows PowerShell 5.1 alone, and this runner runs local scripts.
+        assert installed["shell_connection"]["state"] == "connected", installed["shell_connection"]
         assert self.cli(shell, root, env, "verify")["stored"]
         assert self.cli(shell, root, env, "--version", as_json=False).strip() == self.release["version"]
         start = self.cli(shell, root, env, "setup", "start", "--language", "ko")
@@ -389,6 +393,110 @@ class Driver:
             assert digest(Path(name)) == expected
         self.checked("Studio and ABI-specific validation dependencies import under isolated runtime", shell=shell.name)
         return {"protected": protected, "snapshots": snapshots, "events": str(events), "events_sha256": digest(events)}
+
+    def connection(self, shell: Path, root: Path, env: dict[str, str], index: int) -> dict[str, object]:
+        """The shell connection in both editions' profiles, after the private install made it.
+
+        The first lifecycle gives each edition a profile a person wrote; the second takes the
+        profiles as they are, which on a new account is none. With the block and without it, in
+        new sessions of both editions, `claude` reaches the same CLI with the same arguments,
+        input and exit status. `agent-bios shell remove` gives every profile back byte for byte
+        and leaves the off record, and an install after it writes nothing. Returns what
+        `disconnected` holds the profiles to once the application is uninstalled.
+        """
+        product = launch_check.connection()
+        block = product.ShellIntegration._powershell_block().replace("\n", "\r\n").encode("ascii") + b"\r\n"
+        record = Path(env["AGENT_BIOS_STATE_DIR"]) / "runtime/shell-connection.json"
+        home = Path(env["HOME"])
+        # A person's PATH holds PowerShell 7 where it is installed; this suite's holds none.
+        person = dict(env, PATH=env["PATH"] + os.pathsep + str(self.shells[1].parent))
+
+        def turned_off() -> bool:
+            return record.is_file() and json.loads(record.read_text(encoding="utf-8")) == product.OFF
+
+        def marked(row: dict[str, object]) -> bool:
+            body = row["path"].read_bytes() if row["path"].is_file() else b""
+            return product.START.strip() in body and product.END.strip() in body
+
+        # The install saw Windows PowerShell 5.1 alone and wrote that edition's profile alone.
+        installed = launch_check.profiles(self.shells, person)
+        assert marked(installed[0]) and not marked(installed[1]), [str(row["path"]) for row in installed]
+        self.cli(shell, root, person, "shell", "remove")
+        theirs = launch_check.profiles(self.shells, person)
+        assert turned_off() and not any(marked(row) for row in theirs)
+        if index == 0:
+            for row in theirs:
+                row["path"].parent.mkdir(parents=True, exist_ok=True)
+                row["path"].write_bytes(launch_check.OWN_PROFILE)
+        before = launch_check.profiles(self.shells, person)
+
+        restored = self.cli(shell, root, person, "shell", "restore")
+        assert restored["enabled"] and not restored["unconnected"], restored
+        assert sorted(os.path.normcase(path) for path in restored["startup_paths"]) == sorted(
+            os.path.normcase(str(row["path"])) for row in before), restored
+        for row in before:
+            assert marked(row), str(row["path"])
+            if index == 0 or row["bytes"] is None:
+                # The person's bytes stand as they were and the block follows them; a profile that
+                # did not exist holds the block alone, in ASCII with CRLF lines.
+                assert row["path"].read_bytes() == (row["bytes"] or b"") + block, str(row["path"])
+            session = launch_check.new_session(row["shell"], person, (
+                "$answer = @{ claude = [string](Get-Command claude | Select-Object -First 1).CommandType; "
+                "codex = [string](Get-Command codex | Select-Object -First 1).CommandType; "
+                "own = [string]$(if (Get-Command Get-OwnProfileMark -ErrorAction SilentlyContinue) "
+                "{ Get-OwnProfileMark }) }"))
+            assert session["claude"] == "Function" and session["codex"] == "Function", session
+            assert session["own"] == ("kept" if index == 0 else ""), session
+        self.checked("each edition's profile holds the block after the person's own bytes and a new session "
+                     "resolves claude and codex to its functions", shell=shell.name,
+                     profiles=["written beside a profile the person wrote" if row["bytes"] is not None
+                               else "created with its folders" for row in before])
+
+        hosts = home / "connection hosts"
+        connected = [launch_check.typed(row["shell"], person, root / "bin", hosts,
+                                        home / "connection calls" / f"connected {number}")
+                     for number, row in enumerate(before)]
+        self.cli(shell, root, person, "shell", "remove")
+        assert turned_off() and all(launch_check.as_found(row) for row in before), [
+            (str(row["path"]), launch_check.as_found(row)) for row in before]
+        self.checked("agent-bios shell remove gives each profile back byte for byte and leaves the off record",
+                     shell=shell.name)
+        for number, row in enumerate(before):
+            plain = launch_check.typed(row["shell"], person, root / "bin", hosts,
+                                       home / "connection calls" / f"removed {number}")
+            with_block = connected[number]
+            assert (with_block["kind"], plain["kind"]) == ("Function", "Application"), (with_block, plain)
+            for name in ("arguments", "piped", "alone", "status", "file"):
+                assert with_block[name] == plain[name], {"edition": row["shell"].name, "differs": name,
+                                                         "with the block": with_block, "without": plain}
+            # Both sessions could fail alike: the CLI is to have started, once each time.
+            received = [len(plain[name]) for name in ("arguments", "piped", "alone")]
+            assert received == [1, 1, 1] and plain["status"] == {"arguments": 7, "piped": 7, "alone": 7}, plain
+            assert {"two words", "100% sure", "a&b", "--flag"} <= set(plain["arguments"][0]["args"]), plain
+            assert "first line" in plain["piped"][0]["stdin"] and "second line" in plain["piped"][0]["stdin"], plain
+            assert plain["alone"][0]["args"] == [] and plain["file"] in ("script", "command file"), plain
+            self.checked("claude typed with the block reaches the CLI as it does without it: arguments, piped "
+                         "input, exit status, and the same file where a folder holds a script and a command file",
+                         edition=row["shell"].name, arguments=plain["arguments"][0]["args"], file=plain["file"],
+                         differs_as_documented={"with the block": with_block["noted"], "without": plain["noted"]},
+                         not_run=["claude typed alone at an interactive prompt, which opens agent-launch"])
+
+        again = self.cli(shell, root, person, "install", "--non-interactive")
+        assert again["shell_connection"]["state"] == "off", again["shell_connection"]
+        assert turned_off() and all(launch_check.as_found(row) for row in before)
+        self.checked("an install after agent-bios shell remove writes no profile and keeps the off record",
+                     shell=shell.name)
+        # Connected again, so that uninstalling has both blocks to take out through the receipt.
+        assert self.cli(shell, root, person, "shell", "restore")["enabled"]
+        return {"record": record, "before": before, "theirs": theirs}
+
+    def disconnected(self, connection: dict[str, object]) -> None:
+        """After uninstalling: no block, no record, and each profile as it was before the block."""
+        assert not connection["record"].exists(), str(connection["record"])
+        assert all(launch_check.as_found(row) for row in connection["before"]), [
+            (str(row["path"]), launch_check.as_found(row)) for row in connection["before"]]
+        launch_check.put_back(connection["theirs"])
+        self.checked("uninstall takes the block out of both profiles and leaves no connection record")
 
     def preserve(self, evidence: dict[str, object]) -> None:
         for name, expected in evidence["protected"].items():
@@ -517,6 +625,7 @@ class Driver:
         if index == 0:
             self.group_policy(shell, root, env)
         evidence = self.product(shell, root, env, binding)
+        connection = self.connection(shell, root, env, index)
         fresh = {key: value for key, value in env.items() if key not in {
             "AGENT_BIOS_STATE_DIR", "AGENT_BIOS_INSTRUCTIONS_DIR", "AGENT_BIOS_CORPUS_DIR",
             "CODEX_HOME", "CLAUDE_CONFIG_DIR"}}
@@ -566,6 +675,7 @@ class Driver:
         assert all(not Path(path).exists() for path in platform_receipt["shortcuts"])
         self.preserve(evidence)
         self.checked("uninstall retains authoring, session pins, external Python and referenced old runtimes", shell=shell.name)
+        self.disconnected(connection)
 
     def existing(self, shell: Path) -> None:
         scope = self.scratch / "preinstalled Python case"
@@ -933,12 +1043,16 @@ def main() -> int:
             original_path, original_type = None, winreg.REG_EXPAND_SZ
     report: dict[str, object] = {"platform": sys.platform, "passed": False, "checks": []}
     started = time.monotonic()
+    profiles: list[dict[str, object]] = []
     try:
         with tempfile.TemporaryDirectory(prefix="agent-bios 스크립트 검증 ") as temporary:
             # Resolve the scratch root once: the runner's TEMP may be an 8.3 short
             # path, and the deployment owner records resolved long paths.
             scratch = Path(temporary).resolve()
             driver = Driver(assets, scratch / "signed", args.python_existing)
+            # An install writes the shell connection into the profile PowerShell names, which may
+            # be this account's own whatever home a test gives the product.
+            profiles = launch_check.profiles(driver.shells, dict(os.environ))
             report["checks"] = driver.checks
             report["assets_served_locally"] = driver.localized
             driver.run()
@@ -951,18 +1065,21 @@ def main() -> int:
         report["failure"] = traceback.format_exc()
         raise
     finally:
-        # This is an ephemeral CI account. Restore its exact prior registry value,
-        # even when a negative control interrupts a test before normal removal.
-        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as key:
-            if original_path is None:
-                try:
-                    winreg.DeleteValue(key, "Path")
-                except FileNotFoundError:
-                    pass
-            else:
-                winreg.SetValueEx(key, "Path", 0, original_type, original_path)
-        report["elapsed_seconds"] = round(time.monotonic() - started, 2)
-        (assets / "script-smoke-result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        # This is an ephemeral CI account. Restore its exact prior registry value and
+        # its profiles, even when a negative control interrupts a test before normal removal.
+        try:
+            launch_check.put_back(profiles)
+        finally:
+            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as key:
+                if original_path is None:
+                    try:
+                        winreg.DeleteValue(key, "Path")
+                    except FileNotFoundError:
+                        pass
+                else:
+                    winreg.SetValueEx(key, "Path", 0, original_type, original_path)
+            report["elapsed_seconds"] = round(time.monotonic() - started, 2)
+            (assets / "script-smoke-result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
 

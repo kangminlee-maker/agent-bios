@@ -45,7 +45,8 @@ class PackagedInstructionsTests(unittest.TestCase):
                 path.write_text(body)
             env = dict(os.environ, HOME=str(home), ZDOTDIR=str(home), CODEX_HOME=str(home / '.codex'),
                        CLAUDE_CONFIG_DIR=str(home / '.claude'), AGENT_BIOS_STATE_DIR=str(home / '.local/share/agent-bios'),
-                       AGENT_BIOS_INSTRUCTIONS_DIR=str(home / '.config/agent-bios/corpus'), AGENT_BIOS_PRIVATE_INSTRUCTIONS='1')
+                       AGENT_BIOS_INSTRUCTIONS_DIR=str(home / '.config/agent-bios/corpus'), AGENT_BIOS_PRIVATE_INSTRUCTIONS='1',
+                       SHELL='/bin/zsh')
             env.pop('AGENT_BIOS_LEGACY_INSTALL', None)
             env.pop('AGENT_BIOS_PACKAGE_ROOT', None)
             env.pop('AGENT_LAUNCH_CONFIG', None)
@@ -57,6 +58,12 @@ class PackagedInstructionsTests(unittest.TestCase):
                 return json.loads(result.stdout)
             installed = cli('install', '--non-interactive', '--domains', 'none')
             self.assertTrue(installed['stored'])
+            # zsh is this home's shell and no choice is recorded, so the install connects it: one
+            # marked block ahead of the person's own lines, which reset and uninstall take out again.
+            self.assertEqual('connected', installed['shell_connection']['state'])
+            connected = (home / '.zshrc').read_text()
+            self.assertTrue(connected.startswith('# >>> agent-bios shell connection >>>\n'))
+            self.assertTrue(connected.endswith('# <<< agent-bios shell connection <<<\n# USER_SHELL_CANARY\n'))
             # Installation creates no upload endpoint or token, and the real resolver finds none.
             transport = home / '.config/agent-bios'
             self.assertEqual([], [name for name in ('ingest-url', 'token') if (transport / name).exists()])
@@ -125,7 +132,7 @@ class PackagedInstructionsTests(unittest.TestCase):
                 self.assertTrue(any('NATIVE_DEVELOPER_CANARY' in arg for arg in rendered))
                 self.assertTrue(any('bootstrap/SKILL.md' in arg for arg in rendered))
             for path, body in native_files.items():
-                self.assertEqual(path.read_text(), body)
+                self.assertEqual(path.read_text(), connected if path == home / '.zshrc' else body)
             # Native Codex config/read may provision its own system skills. It
             # must not discover this product's private management/charter skills.
             self.assertFalse((home / '.codex/skills/agent-bios').exists())

@@ -126,20 +126,31 @@ def runtime_authorities(repo: pathlib.Path | None = None) -> dict:
 
 
 def user_owned_regions() -> list[dict]:
-    """The managed span agent-bios writes into a file the user owns.
+    """The managed spans agent-bios writes into files the user owns.
 
-    One is left: the optional shell connection. The spans the retired global installer wrote are
-    only ever removed, by InstructionsInstaller.migrate and its pinned cleanup plan.
+    Both are the shell connection's block: in the zsh startup file, and in each PowerShell edition's
+    profile. The spans the retired global installer wrote are only ever removed, by
+    InstructionsInstaller.migrate and its pinned cleanup plan.
     """
     shell = read(REPO / "launch" / "shell_integration.py")
-    ops = (("merge", 'action == "restore"' in shell and "def apply(" in shell),
+    applied = "def apply(" in shell
+    ops = (("merge", 'action == "restore"' in shell and applied),
            ("check", "def plan(" in shell and "def _strip(" in shell),
-           ("remove", 'action == "remove"' in shell and "def apply(" in shell))
+           ("remove", 'action == "remove"' in shell and applied))
+    profile_ops = (("merge", 'action == "restore"' in shell and "def _plan_powershell(" in shell and applied),
+                   ("check", "def _block_span(" in shell and "def _settle_powershell(" in shell),
+                   ("remove", 'action in {"remove", "forget"}' in shell and "def _without_block(" in shell and applied))
+    scope = "install where no choice is recorded; shell restore/remove; reset and uninstall"
     regions = [{
-        "span": "optional shell connection block", "target": "$ZDOTDIR/.zshrc",
+        "span": "shell connection block", "target": "$ZDOTDIR/.zshrc",
         "authored_in": "launch/shell_integration.py", "marker": "START/END",
-        "kind": "marker pair", "scope": "explicit shell restore/remove",
+        "kind": "marker pair", "scope": scope,
         "ops": sorted(name for name, present in ops if present),
+    }, {
+        "span": "shell connection block in a PowerShell profile", "target": "$PROFILE of each PowerShell edition",
+        "authored_in": "launch/shell_integration.py", "marker": "START/END",
+        "kind": "marker pair", "scope": scope,
+        "ops": sorted(name for name, present in profile_ops if present),
     }]
     return [{
         "regions": regions,

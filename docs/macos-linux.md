@@ -30,7 +30,12 @@ offers to install.
    New terminals then find `agent-bios`. The terminal that ran the command keeps its
    old PATH; the command prints the line that updates it.
 5. It opens first-time setup. When a work environment already exists, it refreshes
-   it instead, keeping saved choices and personal instructions.
+   it instead, keeping saved choices and personal instructions. Either way, where
+   your login shell is zsh and you have not turned the connection off, it connects
+   the shell: `claude` or `codex` typed alone in a new terminal opens the launcher
+   ([Shell connection](advanced-launch.md#shell-connection)). bash and fish have no
+   connection; type `agent-launch claude` there. Setup's summary says what was
+   done; a refresh prints no summary, and `agent-bios shell` shows the connection.
 
 Releases up to 0.20.1 predate this route. For those, the command installs with npm
 as before when npm and `python3` 3.12+ are present, and otherwise says which of them

@@ -9,7 +9,7 @@
 
 명시적인 `agent-launch claude` 또는 `agent-launch codex`가 런처를 연다.
 전역 PATH에 없다면 `"$HOME/.local/bin/agent-launch"`를 사용한다.
-일반 `claude`·`codex`가 런처를 열려면 별도의 셸 연결을 먼저 선택해야 한다.
+셸 연결이 있는 셸(zsh, PowerShell)에서는 `claude`나 `codex`만 입력해도 런처가 열린다.
 
 화살표 키 TUI의 모든 선택 화면은 현재 설정을 상단에 보여준다.
 **Custom**은 모델·리뷰·권한·전역 지침·티어를 수정하는 지속형 설정 허브다.
@@ -49,14 +49,42 @@ Codex의 활성화·신뢰 검토는 별도로 적용된다. 새 정의나 바�
 
 ## 셸 연결
 
-루트 메뉴의 **Shell connection**에서 **Restore connection** 또는 **Remove connection**을
-선택한다. CLI는 `agent-bios shell restore`와 `agent-bios shell remove`이고,
-`--dry-run`으로 미리 볼 수 있다. 기존 zsh 파일을 백업하고 관리 블록만 다룬다.
+셸 연결이 있으면 대화형 터미널에서 `claude`나 `codex`만 입력했을 때 런처가 열린다.
+인자가 있거나 입력·출력이 파이프나 리디렉션인 호출은 CLI를 그대로 실행하며 이 경로에
+권한 플래그를 추가하지 않는다. 런처를 찾지 못하거나 `AGENT_LAUNCH_TUI=0`이면 인자 없는
+호출도 CLI를 그대로 실행한다.
 
-연결 후 새 터미널을 열거나 설정을 다시 읽으면 인자 없는 대화형 `claude`·`codex`가
-런처를 연다. 인자가 있거나 비대화형인 호출은 원래 CLI로 전달하며 이 경로에 권한
-플래그를 추가하지 않는다. 업데이트는 선택한 연결을 유지하고, reset·uninstall은 제거한다.
-사용자가 수정한 관리 파일은 임의로 덮어쓰지 않고 충돌을 알린다.
+`agent-bios install`은 첫 설치와 업데이트 모두에서, 기록된 선택이 없고 사용 중인 셸에
+연결이 있으면 셸을 연결한다. macOS·Linux에서는 `$SHELL`이 zsh일 때, Windows에서는
+PowerShell이다. `agent-bios shell remove`는 연결을 빼고 껐다는 사실을 기록한다. 그
+뒤로는 `agent-bios shell restore`를 실행하기 전까지 설치와 업데이트가 다시 쓰지 않는다.
+`agent-bios shell`은 상태를 보여주고 `--dry-run`으로 미리 볼 수 있다. 루트 메뉴의
+**Shell connection**에서도 **Restore connection**과 **Remove connection**을 고를 수 있다.
+reset과 uninstall은 연결과 기록을 모두 지운다.
+
+설치 완료 요약은 무엇을 했는지 알려준다: 블록을 쓴 시작 파일과 끄는 방법, 사용자가
+꺼 두었다는 사실과 다시 켜는 방법, 사용 중인 셸에 연결이 없다는 사실과 입력할 명령
+`agent-launch claude`(bash, fish, cmd.exe, Git Bash), 또는 연결하지 못한 이유.
+시작 파일이 심볼릭 링크이거나 관리 블록이 수정된 경우처럼 연결하지 못해도 설치는
+성공으로 끝나고 이유와 `agent-bios shell restore`를 알려준다.
+
+zsh에서는 `${ZDOTDIR:-$HOME}/.zshrc`의 관리 블록 하나와 관리 스크립트 `shell.zsh`가
+연결이다. 새 터미널을 열거나 `.zshrc`를 다시 읽으면 적용된다.
+
+PowerShell에서는 Windows PowerShell 5.1과, `pwsh.exe`가 PATH에 있을 때 PowerShell 7의
+프로필(`$PROFILE`)에 넣는 관리 블록 하나가 연결이며 두 에디션을 따로 처리한다. 블록은
+새 세션의 실행 정책이 로컬 스크립트를 실행하는 경우(`RemoteSigned`, `Unrestricted`,
+`Bypass`)에만 쓴다. 설치는 실행 정책을 바꾸지 않는다. 정책이 스크립트를 막으면 그
+에디션에는 아무것도 쓰지 않고 그 사실을 알리며, 사용자가 직접 로컬 스크립트를 허용한
+뒤 `agent-bios shell restore`를 실행하면 연결된다. 서명이 있는 프로필은 그대로 두고
+알린다. 기존 프로필은 블록 밖의 바이트, 인코딩, 줄바꿈을 그대로 유지한다. 쓴 뒤에는
+그 에디션의 새 세션을 한 번 시작해 `claude`와 `codex`가 블록의 함수로 풀리는지 확인하고,
+아니면 프로필을 원래대로 되돌린다. 새 PowerShell 창을 열면 적용된다.
+직접 CLI를 입력할 때와 다른 점은 [Windows 안내](../../docs/windows.md#shell-connection-in-powershell)에 있다.
+
+연결이 쓴 것은 모두 `runtime/shell-connection.json`에 기록하고, 사용자 파일은 바꾸기
+전에 `runtime/shell-backups/`에 백업한다. 제거는 시작 파일의 다른 내용을 그대로 둔다.
+사용자가 수정한 관리 파일이나 블록은 덮어쓰지 않고 충돌을 알린다.
 
 ## 리뷰와 스크립트 실행
 

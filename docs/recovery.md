@@ -13,8 +13,8 @@ explicit—never a package-manager postinstall side effect—and the default pat
 an immutable release and baseline under agent-bios-owned state. It installs the
 `agent-launch` entrypoint and its own profile/catalog files, but does not change native
 Claude/Codex globals, settings or hooks. Optional app registration adds only its
-owned discovery link, and optional shell connection changes only its owned startup
-wiring. Neither activates instructions in a task.
+owned discovery link, and the shell connection install makes changes only its owned
+block in the shell's startup file. Neither activates instructions in a task.
 
 | Command | Purpose |
 | --- | --- |
@@ -28,8 +28,9 @@ wiring. Neither activates instructions in a task.
 | `agent-bios instructions` | rich Instructions Studio in a TTY; list in a non-TTY |
 | `agent-launch claude` | open the launch TUI for Claude |
 | `agent-launch codex` | open the launch TUI for Codex |
-| `agent-bios shell restore` | opt in: bare claude/codex opens the TUI |
-| `agent-bios shell remove` | remove only that optional shell connection |
+| `agent-bios shell` | show the shell connection: bare claude/codex opens the TUI |
+| `agent-bios shell remove` | remove only the shell connection and keep it off |
+| `agent-bios shell restore` | connect again after a removal, or repair the connection |
 | `agent-bios reset` | preview reset; keep sources, snapshots, and pins |
 | `agent-bios reset --apply --yes --expected-revision REV` | use the revision returned by preview |
 | `agent-bios migrate` | preview legacy global cleanup; --apply --yes performs it |

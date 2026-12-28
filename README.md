@@ -137,9 +137,11 @@ The full path works in every terminal. `agent-bios install` deploys the launcher
 to `~/.local/bin`; the macOS and Linux command adds that directory to `PATH` for
 terminals opened afterwards, but the terminal you installed from, and npm or
 source installations, may not search it. With it on `PATH` you can type
-`agent-launch` directly, and `agent-bios shell restore` makes a bare `claude` or
-`codex` open the launcher (`agent-bios shell remove` undoes it). Installation
-reports both when they are not in place.
+`agent-launch` directly. In zsh and in PowerShell, installation also connects your
+shell: `claude` or `codex` typed alone then opens the launcher
+(`agent-bios shell remove` turns that off, `agent-bios shell restore` turns it back
+on). Installation reports whether the directory is on `PATH` and what it did about
+the connection.
 
 1. Choose a Builder preset or **Custom**.
 2. Review the model, review setup, and permissions. **Some presets request
@@ -166,9 +168,10 @@ Keep using `bash install.sh <command>` from that source for management. A global
 
 </details>
 
-Ordinary `claude` and `codex` commands do not automatically receive agent-bios
-content. An optional zsh [shell connection](docs/advanced-launch.md#optional-shell-connection)
-can route bare interactive commands through the launcher. If you have an older
+`claude` and `codex` called with arguments, from a script, or in a shell without the
+[shell connection](docs/advanced-launch.md#shell-connection) run the CLI itself and
+receive no agent-bios content. Where installation connected your shell (zsh,
+PowerShell), `claude` or `codex` typed alone opens the launcher. If you have an older
 global installation, read [migration](docs/recovery.md#ownership-and-legacy-migration)
 before changing it.
 

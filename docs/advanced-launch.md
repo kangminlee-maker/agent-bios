@@ -22,8 +22,8 @@ opens a persistent settings hub for the main tier, review setup, host policy, gl
 bindings. Every edit returns to that hub; **Start with these settings** is the final
 launch confirmation, while **Exit without launching** cancels it. When the numbered
 launcher flow is selected with `--no-tui`, `b` is the back command. These controls configure an explicit
-agent-bios launch; they do not restore global instruction installation. Optional
-shell wiring is controlled separately from the root **Shell connection** menu.
+agent-bios launch; they do not restore global instruction installation. The
+shell connection is controlled separately from the root **Shell connection** menu.
 
 ## Tiers and restricted seats
 
@@ -85,36 +85,70 @@ projection still needs to translate agent-specific model and tool restrictions; 
 does not limit shared hook delivery. Arbitrary prose promoted to `event` or `delegated`
 cannot become executable, and hidden discovery/config members are refused.
 
-## Optional shell connection
+## Shell connection
 
-**Shell connection** in the root TUI offers **Restore connection** and **Remove
-connection**, with confirmation before writing. The same owner is available as
-`agent-bios shell` (status), `agent-bios shell restore`, and `agent-bios shell remove`;
-`--dry-run` previews either action. Restore backs up existing files and adds one
-managed block to `${ZDOTDIR:-$HOME}/.zshrc`, plus a managed `shell.zsh`. Open a new
-terminal or source that `.zshrc` to load it. Interactive, argument-free `claude` and
-`codex` then open the TUI; argument-bearing and non-TTY calls go to the original CLI
-without added permission flags. Removal preserves other shell text and withdraws
-loaded managed wrappers on the next shell command. An edited managed file or block
-is preserved and reported for reconciliation, not overwritten. Backups remain private
-under `runtime/shell-backups/`; `ZDOTDIR` must match the connection's recorded path.
-Updates preserve an opted-in connection; reset and uninstall remove it. This setting
-never edits global `AGENTS.md`/`CLAUDE.md`, project files, or instructions content. Ordinary
-private installation also leaves those globals alone; explicit `migrate` can remove
-the old agent-bios-managed regions and imports while preserving user-authored text.
-First opt-in records ownership before publishing shell wiring, so interrupted restores
-remain recoverable. Reset and uninstall also detect receipt-less managed scripts from
-older interrupted restores. Install repairs a missing or non-executable owned launcher;
-an unavailable launcher falls back to the native CLI. Recovery rechecks path ancestors
-before writing and refuses redirected symlink targets.
+With the shell connection, `claude` or `codex` typed alone in an interactive terminal
+opens the launcher, as `agent-launch claude` or `agent-launch codex` does. Every other
+call runs the CLI itself, unchanged and without added permission flags: a call with
+any argument, and a call whose input or output is piped or redirected. A bare call
+also runs the CLI when the launcher is not found or `AGENT_LAUNCH_TUI=0` is set.
+
+`agent-bios install` makes the connection, on a first install and on an update, when
+no choice is recorded and a connection exists for your shell: zsh on macOS and Linux
+(the shell `$SHELL` names) and PowerShell on Windows. `agent-bios shell remove` takes
+it out and records that you turned it off; no install or update writes it again until
+`agent-bios shell restore`. `agent-bios shell` shows the status, and `--dry-run`
+previews restore or remove. **Shell connection** in the root TUI offers **Restore
+connection** and **Remove connection**, with confirmation before writing. Reset and
+uninstall remove the connection and its record.
+
+The completion summary of an install says what it did: the startup file it wrote and
+how to remove the connection; that you turned it off and how to restore it; that your
+shell has no connection, with `agent-launch claude` as the command to type (bash,
+fish, cmd.exe, Git Bash); or why it did not connect. A connection install cannot make
+— a startup file that is a symlink, a managed block that was edited — leaves the
+install a success and is reported with its reason and `agent-bios shell restore`.
+
+In zsh the connection is one managed block in `${ZDOTDIR:-$HOME}/.zshrc` plus a
+managed `shell.zsh`. Open a new terminal or source that `.zshrc` to load it. `ZDOTDIR`
+must match the connection's recorded path. Removal withdraws loaded managed wrappers
+on the next shell command.
+
+In PowerShell the connection is one managed block in the profile (`$PROFILE`) of
+Windows PowerShell 5.1 and of PowerShell 7 where `pwsh.exe` is on PATH; each edition
+is handled on its own. The block defines two functions, holds no path, and is written
+only where the edition's execution policy for a new session runs local scripts
+(`RemoteSigned`, `Unrestricted` or `Bypass`). Install never changes an execution
+policy: where it refuses scripts, install writes nothing for that edition and says
+so, and `agent-bios shell restore` connects once you have allowed local scripts
+yourself. A profile that carries a signature is left as it is and reported. An
+existing profile keeps its bytes outside the block, its encoding and its line
+endings; a profile that does not exist is created holding the block alone. After
+writing, a new session of that edition is started once, and the block stays only if
+`claude` and `codex` resolve to its functions there; otherwise the profile is put
+back exactly as it was. Open a new PowerShell window to load it. The
+[Windows guide](windows.md#shell-connection-in-powershell) lists what differs from
+typing the CLI directly.
+
+Everything the connection writes is recorded in `runtime/shell-connection.json`,
+and a file of yours is backed up privately under `runtime/shell-backups/` before it
+changes. Removal preserves all other text of the startup file. An edited managed
+file or block is preserved and reported for reconciliation, not overwritten. The
+record of ownership is written before the shell wiring, so an interrupted connection
+remains recoverable; reset and uninstall also detect a managed zsh script that has
+lost its record. Install repairs a missing or non-executable owned launcher. Recovery
+rechecks path ancestors before writing and refuses redirected symlink targets. The
+connection never edits global `AGENTS.md`/`CLAUDE.md`, project files, or instructions
+content. Ordinary private installation also leaves those globals alone; explicit
+`migrate` can remove the old agent-bios-managed regions and imports while preserving
+user-authored text.
 
 ## Scripted launches and forwarded arguments
 
-Both the legacy shell adapter and the optional private shell connection preserve
-argument-bearing and non-TTY calls as direct backend invocations. The private
-connection adds no permission flags on that path. Without opting in, the private
-default installs no shell functions; an explicit `agent-launch` call projects a
-launch profile or instructions snapshot.
+Both the legacy shell adapter and the shell connection preserve argument-bearing
+and non-TTY calls as direct backend invocations. The connection adds no permission
+flags on that path. A shell without the connection has no agent-bios shell function;
+an explicit `agent-launch` call projects a launch profile or instructions snapshot.
 
 Direct `agent-launch` calls still require a valid profile to resolve the backend command and its default arguments. `--preset`, `--custom`, or `--dry-run` select the configured-launch path even when non-TTY or combined with `--no-tui`; a non-TTY bare `--dry-run` deterministically uses Balanced, and a custom profile without that preset must pass `--preset NAME`. Forwarded backend arguments are appended verbatim after the projected defaults; one that would override a projected option (the seat, the contract, delegation, policy) is refused at launch so the contract keeps describing the run, and the summary discloses forwarded arguments when present. For scripted configured launches, call `$HOME/.local/bin/agent-launch --preset NAME --yes HOST -- ...` or add `$HOME/.local/bin` to `PATH`. The summary goes to stderr so backend stdout stays machine-consumable.
 

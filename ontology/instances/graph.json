@@ -469,7 +469,7 @@
       ],
       "guard": "partial",
       "anchor": "launch/shell_integration.py, compose/instructions_install.py, codex/config-additions.toml, compose/instructions_app.py, compose/app_bridge/agents/openai.yaml",
-      "desc": "A bounded managed span or discovery entry in user-owned native state: optional shell wiring and explicit app bridge registration; globals remain preserved outside explicit migration cleanup",
+      "desc": "A bounded managed span or discovery entry in user-owned native state: the shell connection's block and explicit app bridge registration; globals remain preserved outside explicit migration cleanup",
       "evidence": "allow_implicit_invocation: false"
     },
     {
@@ -486,7 +486,7 @@
       ],
       "guard": "partial",
       "anchor": "launch/agent-launch.zsh, launch/shell_integration.py, launch/claude_subcommands.py",
-      "desc": "An optional zero-argument launcher entry, with receipt-backed shell restore/remove and a shared zsh adapter",
+      "desc": "A zero-argument launcher entry in zsh and PowerShell, made by install unless the person turned it off, with receipt-backed shell restore/remove and a shared zsh adapter",
       "evidence": "class ShellIntegration:"
     },
     {
@@ -1036,7 +1036,7 @@
       "card": "one-to-one",
       "kind": "lockstep_with",
       "guard": "partial",
-      "desc": "Optional shell restore owns the shell.zsh script and receipt; its bounded .zshrc block remains a user-owned region"
+      "desc": "The shell connection owns the shell.zsh script and receipt; its bounded block in .zshrc or a PowerShell profile remains a user-owned region"
     },
     {
       "id": "env-relocates-deploy",
@@ -1402,7 +1402,7 @@
             "entity": "deployment-manifest"
           },
           {
-            "step": "plan removal of an existing optional shell connection",
+            "step": "plan removal of an existing shell connection and its record",
             "entity": "shell-interception"
           },
           {
