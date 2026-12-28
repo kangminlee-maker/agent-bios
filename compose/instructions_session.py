@@ -1,7 +1,8 @@
 """Per-call instructions delivery and durable host-session bindings.
 
 Native homes stay native. The only files this module writes are private activation
-records and pins; no global instructions, auth, or discovery registration is copied.
+records, pins and the launch files of a Claude session; no global instructions, auth, or
+discovery registration is copied.
 """
 from __future__ import annotations
 try:
@@ -31,6 +32,62 @@ ROLLOUT_UNRESOLVED = 'rollout_unresolved'
 
 class SessionError(RuntimeError):
     pass
+
+
+# What Windows takes on one command line, in UTF-16 units: CreateProcess for a program, and
+# cmd.exe, which runs a .cmd or .bat host such as an npm shim. The shim's own line holds the
+# arguments again behind the program and script it forwards to, which the allowance covers.
+WINDOWS_PROGRAM_LINE, WINDOWS_CMD_LINE, CMD_SHIM_ALLOWANCE = 32766, 8191, 400
+
+
+def start_refusal(command, arguments, windows=None):
+    """Why Windows cannot start `command` with `arguments` as they are, or None. A program is
+    started by CreateProcess, and a .cmd or .bat host by cmd.exe, which takes a shorter line and
+    reads it by its own rules while Python quotes arguments by the C runtime's: every quotation
+    mark switches whether cmd.exe takes what follows as quoted, `& | < > ^` are its syntax outside
+    quotes, and a percent sign or a line break is its syntax anywhere. Elsewhere a host is started
+    with its arguments as a list, and nothing is refused."""
+    if not (os.name == 'nt' if windows is None else windows):
+        return None
+    words = [command, *arguments]
+    units = len(subprocess.list2cmdline(words).encode('utf-16-le')) // 2
+    if pathlib.PureWindowsPath(command).suffix.lower() not in ('.cmd', '.bat'):
+        if units > WINDOWS_PROGRAM_LINE:
+            return (f'Windows starts a program with a command line of at most {WINDOWS_PROGRAM_LINE} '
+                    f'characters, and this one has {units}: {command}')
+        return None
+    if units + CMD_SHIM_ALLOWANCE > WINDOWS_CMD_LINE:
+        return (f'{command} is started through cmd.exe, which takes a command line of '
+                f'{WINDOWS_CMD_LINE} characters, and this one has {units}; a host installed as a '
+                f'program takes {WINDOWS_PROGRAM_LINE}')
+    quoted = False
+    for position, word in enumerate(words):
+        for character in subprocess.list2cmdline([word]):
+            if character == '"':
+                quoted = not quoted
+            elif character == '%' or ord(character) < 32 or ord(character) == 127 or (
+                    character in '&|<>^' and not quoted):
+                where = f'argument {position} ({word[:60]!r})' if position else 'its own path'
+                return (f'{command} is started through cmd.exe, which reads {character!r} in '
+                        f'{where} as its own syntax; a host installed as a program takes its '
+                        f'arguments as they are')
+    return None
+
+
+def host_command(command, arguments):
+    """The argument list a host process is started with, refused where Windows cannot start it."""
+    refusal = start_refusal(command, arguments)
+    if refusal:
+        raise SessionError(refusal)
+    return [command, *arguments]
+
+
+def _startable(command, host, argv):
+    """`argv` as composed for a new session, refused where Windows cannot start the session with
+    it. The id stands in for the one the session gets, which has the same length."""
+    stand_in = str(uuid.UUID(int=0))
+    host_command(command, ['resume', stand_in, *argv] if host == 'codex' else ['--session-id', stand_in, *argv])
+    return argv
 
 
 def validate_working_directory_argv(host, argv):
@@ -202,7 +259,7 @@ class CodexServer:
             self.protocol.ensure_schema(self.command, self.env, cache)
         except self.protocol.ProtocolError as exc:
             raise SessionError(str(exc)) from exc
-        self.client = self.protocol.Client([self.command, *self.config_args, 'app-server', '--stdio'],
+        self.client = self.protocol.Client(host_command(self.command, [*self.config_args, 'app-server', '--stdio']),
                                            cwd=self.cwd, env=self.env)
         try:
             self.call('initialize', {'clientInfo': {'name': 'agent-bios', 'version': '1'},
@@ -435,17 +492,29 @@ def validate_claude_plugins(command, snapshot, cwd, env):
             raise SessionError('native item plugin must have one agent or hook carrier')
         if agents and len(agents) != 1:
             raise SessionError('native item plugin has unexpected agents')
-        completed = subprocess.run([command, 'plugin', 'validate', '--json', str(root)],
-                                   cwd=cwd, env=env, input='', capture_output=True, text=True, timeout=30)
-        try:
-            result = json.loads(completed.stdout)
-        except ValueError as exc:
-            raise SessionError('Claude must support plugin validate --json for native instructions activation') from exc
-        manifest = result.get('manifest') if isinstance(result, dict) else None
-        if completed.returncode or not isinstance(result, dict) or result.get('success') is not True or not isinstance(manifest, dict) or manifest.get('errors') != []:
-            raise SessionError(f'Claude rejected native instructions plugin {root.name}: {completed.stdout[-1500:]}')
-        for warning in manifest.get('warnings', []):
-            print(f"agent-bios: native plugin warning: {warning.get('message', warning)}", file=sys.stderr)
+        _claude_accepts_plugin(command, root, cwd, env, 'native instructions plugin')
+
+
+def _claude_accepts_plugin(command, root, cwd, env, what):
+    completed = subprocess.run(host_command(command, ['plugin', 'validate', '--json', str(root)]),
+                               cwd=cwd, env=env, input='', capture_output=True, text=True, timeout=30)
+    try:
+        result = json.loads(completed.stdout)
+    except ValueError as exc:
+        raise SessionError(f'Claude must support plugin validate --json for a {what}') from exc
+    manifest = result.get('manifest') if isinstance(result, dict) else None
+    if completed.returncode or not isinstance(result, dict) or result.get('success') is not True or not isinstance(manifest, dict) or manifest.get('errors') != []:
+        raise SessionError(f'Claude rejected {what} {root.name}: {completed.stdout[-1500:]}')
+    for warning in manifest.get('warnings', []):
+        print(f"agent-bios: {what} warning: {warning.get('message', warning)}", file=sys.stderr)
+
+
+def validate_launch_files(command, state_root, argv, cwd, env):
+    """The launch folder a Claude argument list names is whole, and Claude accepts its child-tier
+    plugin where it has one."""
+    folder = launch_folder(state_root, argv)
+    if folder is not None and (folder / TIER_PLUGIN).is_dir():
+        _claude_accepts_plugin(command, folder / TIER_PLUGIN, cwd, env, 'child tier plugin')
 
 
 def _verified_launch_snapshot(state_root, snapshot):
@@ -461,8 +530,138 @@ def _verified_launch_snapshot(state_root, snapshot):
             'assets': verified['output'].get('assets', {})}
 
 
-def compose_argv(command, argv, host, snapshot, cwd=None, env=None, include_global_instructions=True, state_root=None):
-    """Preserve native instructions before the selected instructions and launch contract."""
+# A Claude session is given its text by file. The files of one launch are a folder named by the
+# digest of their names and text, so the same launch names the same folder, a dry run can name it
+# without writing, and a resumed session finds what its recorded arguments point at.
+LAUNCHES = 'sessions/launches'
+PARENT_PROMPT = 'system-prompt.md'
+# The session plugin that carries a launch's child tiers. Claude names a plugin's agents
+# `<plugin>:<agent>`, so this is the first half of each child's agent type.
+TIER_PLUGIN = 'tier'
+TIER_FIELDS = {'description', 'prompt', 'model', 'effort', 'tools'}
+
+
+def _launch_ref(files):
+    return hashlib.sha256(json.dumps(sorted(files.items()), ensure_ascii=False,
+                                     separators=(',', ':')).encode('utf-8')).hexdigest()
+
+
+def _verified_launch_files(state_root, root):
+    """A launch folder of this state root whose files are the ones its name was computed from."""
+    root = pathlib.Path(root)
+    owned = (pathlib.Path(state_root) / LAUNCHES).resolve()
+    if root.is_symlink() or root.resolve().parent != owned or not re.fullmatch('[0-9a-f]{64}', root.name):
+        raise SessionError(f'launch files are not owned by this private store: {root}')
+    if not root.is_dir():
+        raise SessionError(f'the launch files of this session are missing: {root}; start a new session')
+    files = {}
+    for candidate in sorted(root.rglob('*')):
+        if candidate.is_symlink():
+            raise SessionError(f'launch files contain a symlink: {candidate}')
+        if candidate.is_file():
+            try:
+                files[candidate.relative_to(root).as_posix()] = candidate.read_bytes().decode('utf-8')
+            except UnicodeDecodeError as exc:
+                raise SessionError(f'launch files were changed: {candidate}; start a new session') from exc
+    if _launch_ref(files) != root.name:
+        raise SessionError(f'launch files were changed: {root}; start a new session')
+    return root
+
+
+def launch_files(state_root, files, materialize=True):
+    """The folder that holds `files` (relative POSIX path to text). Its name says what it holds, so
+    it is written once, and a folder found changed is written again. With `materialize` off it is
+    named and nothing is written."""
+    root = pathlib.Path(state_root) / LAUNCHES / _launch_ref(files)
+    if not materialize:
+        return root
+    session_paths(state_root)
+    if root.is_dir() and not root.is_symlink():
+        try:
+            return _verified_launch_files(state_root, root)
+        except SessionError:
+            shutil.rmtree(root)
+    if not root.is_dir():
+        root.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        staging = root.with_name(f'.{root.name}.staging-{uuid.uuid4().hex}')
+        try:
+            staging.mkdir(mode=0o700)
+            for relative, text in files.items():
+                target = staging.joinpath(*pathlib.PurePosixPath(relative).parts)
+                for parent in reversed([x for x in target.parents if x != staging and staging in x.parents]):
+                    parent.mkdir(mode=0o700, exist_ok=True)
+                with open(target, 'xb') as out:
+                    os.chmod(target, 0o600)
+                    out.write(text.encode('utf-8'))
+                    out.flush()
+                    os.fsync(out.fileno())
+            try:
+                os.replace(staging, root)  # the publication point: no reader sees a partial folder
+            except OSError:
+                if not root.is_dir():  # another launch of the same content may have published it
+                    raise
+            sync_directory(root.parent)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+    return _verified_launch_files(state_root, root)
+
+
+def _tier_plugin(agents):
+    """The child tiers the launcher projected as `--agents`, as the files of a session plugin:
+    one `agents/<tier>.md` per definition, its prompt as the body, which Claude gives the child
+    as its system prompt. Returns the files and each child's agent type."""
+    try:
+        definitions = json.loads(agents)
+    except ValueError as exc:
+        raise SessionError('the child agent definitions of this launch are not JSON') from exc
+    if not isinstance(definitions, dict) or not definitions:
+        raise SessionError('this launch defines no child agent')
+    manifest = {'name': TIER_PLUGIN, 'version': '1.0.0',
+                'description': 'The child tiers of this agent-bios launch.',
+                'author': {'name': 'agent-bios'}}
+    files = {f'{TIER_PLUGIN}/.claude-plugin/plugin.json': json.dumps(manifest, indent=2) + '\n'}
+    for name, definition in definitions.items():
+        if (not isinstance(name, str) or not re.fullmatch('[a-z][a-z0-9-]*', name)
+                or not isinstance(definition, dict) or set(definition) - TIER_FIELDS
+                or not all(isinstance(definition.get(key), str) and definition[key]
+                           for key in ('description', 'prompt', 'model'))
+                or not isinstance(definition.get('effort', ''), str)
+                or not all(isinstance(tool, str) and re.fullmatch('[A-Za-z][A-Za-z0-9_]*', tool)
+                           for tool in definition.get('tools', []))):
+            raise SessionError(f'child agent definition {name!r} has a field this launch cannot deliver by file')
+        head = [f'name: {name}',
+                f"description: {json.dumps(definition['description'], ensure_ascii=False)}",
+                f"model: {json.dumps(definition['model'], ensure_ascii=False)}"]
+        if definition.get('effort'):
+            head.append(f"effort: {json.dumps(definition['effort'], ensure_ascii=False)}")
+        if definition.get('tools'):
+            head.append('tools: ' + ', '.join(definition['tools']))
+        files[f'{TIER_PLUGIN}/agents/{name}.md'] = '\n'.join(['---', *head, '---', '', definition['prompt'].strip('\n'), ''])
+    return files, [f'{TIER_PLUGIN}:{name}' for name in definitions]
+
+
+def launch_folder(state_root, argv):
+    """The launch folder a composed Claude argument list names its prompt file in, verified, or
+    None for a session composed before a launch had files. A prompt file anywhere else is refused:
+    a composed argument list holds the one this module wrote."""
+    options = argv[:argv.index('--')] if '--' in argv else argv
+    named = [options[index + 1] for index, token in enumerate(options[:-1])
+             if token == '--append-system-prompt-file']
+    if not named:
+        return None
+    if len(named) > 1:
+        raise SessionError('a session names one prompt file; start a new session')
+    return _verified_launch_files(state_root, pathlib.Path(named[0]).parent)
+
+
+def compose_argv(command, argv, host, snapshot, cwd=None, env=None, include_global_instructions=True,
+                 state_root=None, materialize=True, own=None):
+    """Preserve native instructions before the selected instructions and launch contract. A Claude
+    session receives its text by file under `state_root`; with `materialize` off the files are
+    named and nothing is written. The first `own` arguments are the launcher's projection and the
+    rest the user forwarded (all are the launcher's when it is None): child definitions the user
+    forwarded stay as they are. What Windows cannot start is refused here, for a preview as for a
+    launch, before a record or a host thread exists for the session."""
     validate_working_directory_argv(host, argv)
     _global_instruction_choice(host, include_global_instructions)
     native_env = dict(os.environ if env is None else env)
@@ -489,7 +688,8 @@ def compose_argv(command, argv, host, snapshot, cwd=None, env=None, include_glob
                 'profile semantics'
             )
         hooks = _codex_hook_config(snapshot)
-        with CodexServer(command, config_flags(argv, exclude_developer=True), cwd, env, state_root) as server:
+        with CodexServer(command, config_flags(argv, exclude_developer=True), cwd, env,
+                         state_root if materialize else None) as server:
             config = server.call('config/read', {'cwd': str(cwd or pathlib.Path.cwd()), 'includeLayers': True})
         # Held to the layers that state it (D-20261102-efc529): null and "" are the user's none and
         # empty value; an omitted key, or a value the layers do not give, refuses by name.
@@ -498,25 +698,49 @@ def compose_argv(command, argv, host, snapshot, cwd=None, env=None, include_glob
         except server.protocol.ProtocolError as exc:
             raise SessionError(str(exc)) from exc
         result = replace_developer(argv, '\n\n'.join(x for x in (native, content, contract) if x))
-        return _with_codex_hooks(result, hooks, config)
+        return _startable(command, host, _with_codex_hooks(result, hooks, config))
+    if state_root is None:
+        raise SessionError('a Claude launch names the state root its launch files are kept under')
     boundary = argv.index('--') if '--' in argv else len(argv)
     options, tail = argv[:boundary], argv[boundary:]
-    result, index = [], 0
+    own = len(options) if own is None else own
+    result, index, agents = [], 0, None
     while index < len(options):
-        if options[index] == '--append-system-prompt':
+        token = options[index]
+        if token == '--append-system-prompt-file' or token.startswith('--append-system-prompt-file='):
+            raise SessionError(
+                'Claude applies one --append-system-prompt-file, and this launch delivers its '
+                'instructions through it, so a forwarded one cannot be applied as well; launch bare '
+                '(no --preset) to pass it through')
+        if token == '--append-system-prompt' and index + 1 < len(options):
+            index += 2
+        elif token == '--agents' and index < own and index + 1 < len(options):
+            agents = options[index + 1]
             index += 2
         else:
-            result.append(options[index])
+            result.append(token)
             index += 1
+    files, parent = {}, [content, contract]
+    if agents is not None:
+        files, children = _tier_plugin(agents)
+        parent.append("Spawn this launch's child tiers as the agent types " + ', '.join(children) + '.')
+    files[PARENT_PROMPT] = '\n\n'.join(x for x in parent if x)
+    folder = launch_files(state_root, files, materialize=False)
     for path in _claude_plugin_paths(snapshot):
         result += ['--plugin-dir', path]
-    return [*result, *exclusion, '--append-system-prompt', '\n\n'.join(x for x in (content, contract) if x), *tail]
+    if agents is not None:
+        result += ['--plugin-dir', str(folder / TIER_PLUGIN)]
+    result = _startable(command, host, [*result, *exclusion, '--append-system-prompt-file',
+                                        str(folder / PARENT_PROMPT), *tail])
+    if materialize:
+        launch_files(state_root, files)
+    return result
 
 
 def session_paths(state_root):
     root = pathlib.Path(state_root)
     for relative in ('', 'runtime', 'runtime/activations', 'sessions', 'sessions/pins',
-                     'sessions/pins/codex', 'sessions/pins/claude', 'sessions/snapshots'):
+                     'sessions/pins/codex', 'sessions/pins/claude', 'sessions/snapshots', LAUNCHES):
         if (root / relative).is_symlink():
             raise SessionError(f'refusing symlink state directory: {root / relative}')
     return root / 'runtime' / 'activations', root / 'sessions' / 'pins'
@@ -1049,10 +1273,11 @@ def create_codex_session(command, argv, state_root, record, cwd, env):
 
 
 def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume_id=None,
-           include_global_instructions=True, launch_environment=None):
+           include_global_instructions=True, launch_environment=None, own=None):
     """Start a pinned native session, returning its exit status. `launch_environment` holds
     values of `env` the caller wants the session to have again whenever it is resumed: a
-    new session records them, and a resume sets what its pin recorded."""
+    new session records them, and a resume sets what its pin recorded. `own` is how many leading
+    arguments of a new session are the launcher's projection (compose_argv)."""
     validate_working_directory_argv(host, argv)
     cwd = pathlib.Path(cwd or pathlib.Path.cwd()).resolve()
     env = dict(os.environ if env is None else env)
@@ -1076,36 +1301,39 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
         if not _record_instruction_choice(record, env):
             _claude_exclusion_version(command, record['cwd'], env)
         pinned = _verified_launch_snapshot(state_root, {'path': record['snapshot_path'], 'content_ref': record['content_ref']})
+        argv = record['argv']
+        native = host_command(command, ['resume', resume_id, *argv] if host == 'codex' else ['--resume', resume_id, *argv])
         if host == 'claude':
             validate_claude_plugins(command, pinned, record['cwd'], env)
+            validate_launch_files(command, state_root, argv, record['cwd'], env)
         else:
-            validate_codex_hooks(command, pinned, record['argv'], record['cwd'], env, state_root)
-        argv = record['argv']
-        native = ['resume', resume_id, *argv] if host == 'codex' else ['--resume', resume_id, *argv]
+            validate_codex_hooks(command, pinned, argv, record['cwd'], env, state_root)
         _no_server_running()
-        return subprocess.call([command, *native], cwd=record['cwd'], env=env)
+        return subprocess.call(native, cwd=record['cwd'], env=env)
     snapshot = _verified_launch_snapshot(state_root, snapshot)
-    argv = compose_argv(command, argv, host, snapshot, cwd, env, include_global_instructions, state_root)
+    argv = compose_argv(command, argv, host, snapshot, cwd, env, include_global_instructions, state_root,
+                        own=own)
     if host == 'codex':
         validate_codex_hooks(command, snapshot, argv, cwd, env, state_root)
     if host == 'claude':
         validate_claude_plugins(command, snapshot, cwd, env)
+        validate_launch_files(command, state_root, argv, cwd, env)
     record = prepare(state_root, host, snapshot, argv, cwd, env, include_global_instructions,
                      launch_environment)
     if host == 'codex':
         # Create the durable thread before opening the native resume UI. The returned
         # id comes from the real host and is pinned before any user turn is possible.
         create_codex_session(command, argv, state_root, record, cwd, env)
-        native = ['resume', record['session_id'], *argv]
+        native = host_command(command, ['resume', record['session_id'], *argv])
         _no_server_running()
-        return subprocess.call([command, *native], cwd=cwd, env=env)
+        return subprocess.call(native, cwd=cwd, env=env)
     requested_id = str(uuid.uuid4())
     record['requested_session_id'] = requested_id
     intents, _ = session_paths(state_root)
     atomic_json(intents / record['intent_id'] / 'journal.json', record)
-    native = ['--session-id', requested_id, *argv]
+    native = host_command(command, ['--session-id', requested_id, *argv])
     _no_server_running()
-    child = subprocess.Popen([command, *native], cwd=cwd, env=env)
+    child = subprocess.Popen(native, cwd=cwd, env=env)
     try:
         while True:
             if record['state'] == 'PREPARED':

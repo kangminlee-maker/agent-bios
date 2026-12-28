@@ -17634,6 +17634,147 @@ def review_entry(fx):
 
 
 @launcher_check
+def private_launch_delivery(fx):
+    """A Claude launch of a private installation hands the session its text by file. Each
+    shipped preset is previewed and then started on a stand-in host, under a private store
+    this check installs: the host is started with what the preview composed, that command
+    line is one cmd.exe takes for an npm shim, and the files it names hold the snapshot's
+    instruction text for the session and for each child tier the preset projects, with the
+    model, effort and tools of that projection."""
+    if fx.launcher_module is None:
+        return
+    work = fx.tmp / "private-launch-delivery"
+    state, user, project = work / "state", work / "user", work / "project"
+    project.mkdir(parents=True)
+    started = work / "started"
+    host = work / "claude"
+    host.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ "$1 $2" = "plugin validate" ]; then\n'
+        """  echo '{"success":true,"manifest":{"errors":[],"warnings":[]}}'\n"""
+        'elif [ "$1" = "--session-id" ]; then\n'
+        f"  printf '%s\\0' \"$@\" > {json.dumps(str(started))}\n"
+        "fi\n"
+    )
+    host.chmod(0o755)
+    profile_text, rewired = re.subn(
+        r"(?ms)(^\[backends\.claude\]\n.*?^command = )[^\n]*",
+        lambda found: found.group(1) + json.dumps(str(host)), fx.profile_text, count=1,
+    )
+    if not rewired:
+        mark_fail("private launch delivery: the fixture profile has no claude backend command to rewire")
+        return
+    profile = work / "profiles.toml"
+    profile.write_text(profile_text)
+    plain = {key: value for key, value in fx.env.items()
+             if key not in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")}
+    private = {**plain, "AGENT_BIOS_PRIVATE_INSTRUCTIONS": "1", "AGENT_BIOS_STATE_DIR": str(state),
+               "AGENT_BIOS_INSTRUCTIONS_DIR": str(user)}
+    installed = invoke(
+        [sys.executable, "-c",
+         "import sys; sys.path.insert(0, 'compose')\n"
+         "from instructions_store import InstructionsStore\n"
+         "InstructionsStore('.', sys.argv[1], sys.argv[2]).install(['all'])\n",
+         str(state), str(user)], env=private,
+    )
+    if installed.returncode != 0:
+        mark_fail(f"private launch delivery: the store did not install: {installed.stderr[-300:]!r}")
+        return
+
+    def composed_by(run):
+        rows = [row for row in run.stdout.splitlines() if row.startswith("[")]
+        try:
+            return json.loads(rows[-1])[1:]
+        except (IndexError, ValueError):
+            return None
+
+    def option(argv, name):
+        return argv[argv.index(name) + 1] if name in argv[:-1] else None
+
+    shim = "C:\\Users\\name\\AppData\\Roaming\\npm\\claude.cmd"
+    for preset in ("solo", "balanced", "deep-review", "fast-batch"):
+        base = [sys.executable, str(launcher.resolve()), "--config", str(profile), "--no-tui",
+                "--preset", preset, "--yes"]
+        logical = composed_by(invoke([*base, "--dry-run", "claude"], cwd=str(project),
+                                     env={**plain, "AGENT_BIOS_PRIVATE_INSTRUCTIONS": "0"}))
+        preview = invoke([*base, "--dry-run", "claude"], env=private, cwd=str(project))
+        composed = composed_by(preview)
+        written = sorted((state / "sessions" / "launches").glob("*")) if (state / "sessions" / "launches").is_dir() else []
+        started.unlink(missing_ok=True)
+        before = set(written)
+        ran = invoke([*base, "claude"], env=private, cwd=str(project))
+        args = started.read_text().split("\0")[:-1] if started.is_file() else []
+        if logical is None or composed is None or args[:1] != ["--session-id"] or args[2:] != composed:
+            mark_fail(
+                f"private launch delivery, {preset}: the host was started with {args[:1]} and "
+                f"{len(args)} arguments, want --session-id, an id and the {len(composed or [])} the "
+                f"preview composed: preview exit {preview.returncode} {preview.stderr[-200:]!r}, "
+                f"launch exit {ran.returncode} {ran.stderr[-200:]!r}"
+            )
+            continue
+        folders = set((state / "sessions" / "launches").glob("*")) - before
+        prompt = option(args, "--append-system-prompt-file")
+        if prompt is None or len(folders) != 1 or pathlib.Path(prompt).parent not in folders:
+            mark_fail(
+                f"private launch delivery, {preset}: the session is handed the prompt file "
+                f"{prompt}, and the launch wrote {sorted(map(str, folders))} after a preview that "
+                f"left {len(before)} folder(s); want one new folder, holding that file"
+            )
+            continue
+        refusal = invoke(
+            [sys.executable, "-c",
+             "import json, sys; sys.path.insert(0, 'compose')\n"
+             "import instructions_session\n"
+             "print(json.dumps(instructions_session.start_refusal(\n"
+             "    sys.argv[1], json.loads(sys.argv[2]), windows=True)))\n",
+             shim, json.dumps(args)],
+        )
+        if refusal.returncode != 0 or refusal.stdout.strip() != "null":
+            mark_fail(
+                f"private launch delivery, {preset}: the command line the host was started with is "
+                f"refused for an npm shim on Windows: {refusal.stdout.strip()[:300]} "
+                f"{refusal.stderr[-200:]!r}"
+            )
+        texts = {json.loads(path.read_text())["instruction_text"]
+                 for path in (state / "sessions" / "snapshots").glob("*/output.json")}
+        text = next(iter(texts)) if len(texts) == 1 else ""
+        folder = pathlib.Path(prompt).parent
+        parent = pathlib.Path(prompt).read_text()
+        contract = option(logical, "--append-system-prompt") or ""
+        inline = json.loads(option(logical, "--agents") or "{}")
+        if len(text) <= 8191 or not contract or not parent.startswith(text + "\n\n" + contract):
+            mark_fail(
+                f"private launch delivery, {preset}: the prompt file holds {len(parent)} characters, "
+                f"want the {len(text)} of the one snapshot ({len(texts)} found, and more than a shim's "
+                f"8191 for this check to mean anything) and then the launch contract"
+            )
+        want = {name: (definition["model"], definition.get("effort"), definition.get("tools"))
+                for name, definition in inline.items()}
+        got, without_text = {}, []
+        for path in sorted((folder / "tier" / "agents").glob("*.md")):
+            head, _, body = path.read_text().partition("\n---\n")
+            fields = dict(line.split(": ", 1) for line in head.splitlines()[1:])
+            got[path.stem] = (
+                json.loads(fields["model"]),
+                json.loads(fields["effort"]) if "effort" in fields else None,
+                fields["tools"].split(", ") if "tools" in fields else None,
+            )
+            if text not in body:
+                without_text.append(path.stem)
+        named = [name for name in want if f"tier:{name}" in parent[len(text):]]
+        handed = option(args, "--plugin-dir")
+        if (
+            got != want or without_text or named != list(want) or "--agents" in args
+            or (handed != str(folder / "tier") if want else handed is not None)
+        ):
+            mark_fail(
+                f"private launch delivery, {preset}: the child tiers delivered are {got}, want "
+                f"{want} from the projection; without the instruction text: {without_text}; named "
+                f"to the session: {named}; plugin folder handed: {handed}"
+            )
+
+
+@launcher_check
 def reviewer_runner(fx):
     """The runner is the one place a deep reviewer's command line exists, so it is checked
     by running it: a recording CLI stands in for each host and reports the argv, the

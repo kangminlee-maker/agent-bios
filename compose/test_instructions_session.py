@@ -789,17 +789,176 @@ class GlobalInstructionFilesTests(unittest.TestCase):
         version = subprocess.CompletedProcess(['claude', '--version'], 0, '2.1.263 (Claude Code)\n', '')
         with mock.patch.object(session.subprocess, 'run', return_value=version):
             return session.compose_argv('claude', self.argv, 'claude', self.snapshot,
-                                        self.project, self.env, include_global_instructions=False)
+                                        self.project, self.env, include_global_instructions=False,
+                                        state_root=self.store.state_root)
 
     def test_default_inclusion_adds_no_native_settings_or_version_probe(self):
         with mock.patch.object(session.subprocess, 'run') as native:
             actual = session.compose_argv('not-invoked', self.argv, 'claude', self.snapshot,
-                                          self.project, self.env)
+                                          self.project, self.env, state_root=self.store.state_root)
         native.assert_not_called()
-        expected = ['--model', 'test-model', '--permission-mode', 'plan',
-                    '--append-system-prompt', self.snapshot['instruction_text'] + '\n\nlaunch contract',
-                    '--', 'user prompt']
-        self.assertEqual(expected, actual)
+        prompt = Path(actual[5])
+        self.assertEqual(['--model', 'test-model', '--permission-mode', 'plan',
+                          '--append-system-prompt-file', str(prompt), '--', 'user prompt'], actual)
+        self.assertEqual(self.snapshot['instruction_text'] + '\n\nlaunch contract',
+                         prompt.read_bytes().decode('utf-8'))
+        self.assertEqual(self.store.state_root / 'sessions/launches', prompt.parent.parent)
+
+    def delegating_argv(self, **more):
+        agents = {'frontier': {'description': 'FRONTIER tier: model-f/max', 'model': 'model-f', 'effort': 'max',
+                               'prompt': 'Act as the bounded FRONTIER role.\n\n' + self.snapshot['instruction_text']},
+                  'sweep': {'description': 'SWEEP tier: "model-s"', 'model': 'model-s[1m]',
+                            'tools': ['Read', 'Glob', 'Grep'], 'prompt': 'Act as the bounded SWEEP role.'}}
+        argv = self.argv[:4] + ['--agents', json.dumps(agents)] + self.argv[4:]
+        return agents, session.compose_argv('not-invoked', argv, 'claude', self.snapshot, self.project,
+                                            self.env, state_root=self.store.state_root, **more)
+
+    def test_child_tiers_and_the_parent_text_reach_claude_as_files_of_one_launch_folder(self):
+        # Windows starts a program with a command line of 32,766 characters and an npm shim, through
+        # cmd.exe, with 8,191; the instruction text alone is longer than the second and three child
+        # prompts that each hold it are longer than the first. The text goes by file and the command
+        # line holds flags, identifiers and paths.
+        agents, actual = self.delegating_argv()
+        folder = Path(actual[actual.index('--append-system-prompt-file') + 1]).parent
+        self.assertEqual(['--model', 'test-model', '--permission-mode', 'plan',
+                          '--plugin-dir', str(folder / 'tier'),
+                          '--append-system-prompt-file', str(folder / 'system-prompt.md'),
+                          '--', 'user prompt'], actual)
+        self.assertEqual(self.snapshot['instruction_text'] + '\n\nlaunch contract\n\n'
+                         "Spawn this launch's child tiers as the agent types tier:frontier, tier:sweep.",
+                         (folder / 'system-prompt.md').read_bytes().decode('utf-8'))
+        self.assertEqual('---\nname: frontier\ndescription: "FRONTIER tier: model-f/max"\nmodel: "model-f"\n'
+                         'effort: "max"\n---\n\n' + agents['frontier']['prompt'].strip('\n') + '\n',
+                         (folder / 'tier/agents/frontier.md').read_bytes().decode('utf-8'))
+        self.assertEqual('---\nname: sweep\ndescription: "SWEEP tier: \\"model-s\\""\nmodel: "model-s[1m]"\n'
+                         'tools: Read, Glob, Grep\n---\n\nAct as the bounded SWEEP role.\n',
+                         (folder / 'tier/agents/sweep.md').read_bytes().decode('utf-8'))
+        self.assertEqual('tier', json.loads((folder / 'tier/.claude-plugin/plugin.json').read_text())['name'])
+        self.assertEqual({'system-prompt.md', 'tier/.claude-plugin/plugin.json', 'tier/agents/frontier.md',
+                          'tier/agents/sweep.md'},
+                         {path.relative_to(folder).as_posix() for path in folder.rglob('*') if path.is_file()})
+        self.assertEqual(folder, session.launch_folder(self.store.state_root, actual))
+        self.assertIsNone(session.launch_folder(self.store.state_root, self.argv))
+        elsewhere = self.root / 'elsewhere' / folder.name
+        shutil.copytree(folder, elsewhere)
+        with self.assertRaisesRegex(session.SessionError, 'not owned by this private store'):
+            session.launch_folder(self.store.state_root,
+                                  ['--append-system-prompt-file', str(elsewhere / 'system-prompt.md')])
+        self.assertLess(max(map(len, actual)), 400)
+
+    def test_child_definitions_and_a_prompt_file_the_user_forwarded_are_not_taken_for_the_launch(self):
+        mine = json.dumps({'mine': {'description': 'd', 'prompt': 'p', 'permissionMode': 'plan'}})
+        argv = [*self.argv[:6], '--agents', mine, *self.argv[6:]]
+        actual = session.compose_argv('not-invoked', argv, 'claude', self.snapshot, self.project, self.env,
+                                      state_root=self.store.state_root, own=6)
+        self.assertEqual(['--model', 'test-model', '--permission-mode', 'plan', '--agents', mine,
+                          '--append-system-prompt-file', actual[7], '--', 'user prompt'], actual)
+        for forwarded in (['--append-system-prompt-file', '/not-read/mine.md'],
+                          ['--append-system-prompt-file=/not-read/mine.md']):
+            with self.subTest(forwarded=forwarded):
+                with self.assertRaisesRegex(session.SessionError, 'applies one --append-system-prompt-file'):
+                    session.compose_argv('not-invoked', [*self.argv[:6], *forwarded, *self.argv[6:]], 'claude',
+                                         self.snapshot, self.project, self.env,
+                                         state_root=self.store.state_root, own=6)
+
+    def test_a_preview_names_the_launch_folder_a_launch_writes_and_writes_nothing(self):
+        _, previewed = self.delegating_argv(materialize=False)
+        self.assertFalse((self.store.state_root / 'sessions/launches').exists())
+        _, launched = self.delegating_argv()
+        self.assertEqual(previewed, launched)
+        _, again = self.delegating_argv()
+        self.assertEqual(launched, again)
+        self.assertEqual(1, len(list((self.store.state_root / 'sessions/launches').iterdir())))
+
+    def test_a_launch_folder_that_was_changed_or_removed_refuses_the_session(self):
+        _, actual = self.delegating_argv()
+        folder = session.launch_folder(self.store.state_root, actual)
+        accepted = subprocess.CompletedProcess([], 0, '{"success":true,"manifest":{"errors":[],"warnings":[]}}', '')
+        with mock.patch.object(session.subprocess, 'run', return_value=accepted) as native:
+            session.validate_launch_files('claude', self.store.state_root, actual, self.project, self.env)
+        self.assertEqual(['claude', 'plugin', 'validate', '--json', str(folder / 'tier')], native.call_args.args[0])
+        (folder / 'tier/agents/sweep.md').write_text('another prompt\n')
+        with mock.patch.object(session.subprocess, 'run') as native:
+            with self.assertRaisesRegex(session.SessionError, 'launch files were changed'):
+                session.validate_launch_files('claude', self.store.state_root, actual, self.project, self.env)
+            shutil.rmtree(folder)
+            with self.assertRaisesRegex(session.SessionError, 'launch files of this session are missing'):
+                session.validate_launch_files('claude', self.store.state_root, actual, self.project, self.env)
+        native.assert_not_called()
+
+    def test_a_resumed_session_is_started_with_its_launch_files_as_they_were_written(self):
+        _, argv = self.delegating_argv()
+        folder = session.launch_folder(self.store.state_root, argv)
+        record = session.prepare(self.store.state_root, 'claude', self.snapshot, argv, self.project, self.env)
+        session.observe_and_pin(self.store.state_root, record, 'file-session', {'method': 'test-control'})
+        accepted = subprocess.CompletedProcess([], 0, '{"success":true,"manifest":{"errors":[],"warnings":[]}}', '')
+        with mock.patch.object(session.subprocess, 'run', return_value=accepted) as validated, \
+                mock.patch.object(session.subprocess, 'call', return_value=0) as native:
+            session.launch('claude', [], self.store.state_root, 'claude', {}, env=self.env, resume_id='file-session')
+        self.assertEqual(['claude', '--resume', 'file-session', *argv], native.call_args.args[0])
+        self.assertEqual(['claude', 'plugin', 'validate', '--json', str(folder / 'tier')], validated.call_args.args[0])
+        (folder / 'system-prompt.md').write_text('another prompt\n')
+        with mock.patch.object(session.subprocess, 'run', return_value=accepted), \
+                mock.patch.object(session.subprocess, 'call') as native:
+            with self.assertRaisesRegex(session.SessionError, 'launch files were changed'):
+                session.launch('claude', [], self.store.state_root, 'claude', {}, env=self.env, resume_id='file-session')
+        native.assert_not_called()
+
+    def test_a_launch_writes_a_changed_launch_folder_again(self):
+        # The folder's name is the digest of what it holds, so a launch that composes the same files
+        # knows what belongs there; a resumed session has the name alone and is refused instead.
+        agents, actual = self.delegating_argv()
+        folder = session.launch_folder(self.store.state_root, actual)
+        (folder / 'tier/agents/sweep.md').write_text('another prompt\n')
+        (folder / 'left-behind.md').write_text('not of this launch\n')
+        self.assertEqual(actual, self.delegating_argv()[1])
+        self.assertEqual(folder, session._verified_launch_files(self.store.state_root, folder))
+        self.assertEqual('Act as the bounded SWEEP role.',
+                         (folder / 'tier/agents/sweep.md').read_text().split('---\n\n')[1].strip())
+
+    def test_a_child_definition_with_a_field_no_file_carries_is_refused(self):
+        argv = self.argv[:4] + ['--agents', json.dumps({'sweep': {
+            'description': 'SWEEP', 'model': 'model-s', 'prompt': 'role', 'permissionMode': 'plan'}})]
+        with self.assertRaisesRegex(session.SessionError, "'sweep' has a field this launch cannot deliver"):
+            session.compose_argv('not-invoked', argv, 'claude', self.snapshot, self.project, self.env,
+                                 state_root=self.store.state_root)
+        self.assertFalse((self.store.state_root / 'sessions/launches').exists())
+
+    def test_a_command_line_windows_cannot_start_is_refused_by_name(self):
+        program, shim = 'C:\\tools\\claude.exe', 'C:\\tools\\claude.cmd'
+        fits = ['--model', 'test-model', '--plugin-dir', 'C:\\state folder\\tier (1)', '--', '한글 prompt']
+        for command in (program, shim):
+            self.assertIsNone(session.start_refusal(command, fits, windows=True))
+        self.assertIsNone(session.start_refusal(shim, ['x' * 40000, 'a&b'], windows=False))
+        self.assertIsNone(session.start_refusal(program, ['x' * 20000, 'a&b "c"'], windows=True))
+        self.assertRegex(session.start_refusal(program, ['x' * 33000], windows=True), 'at most 32766 characters')
+        self.assertRegex(session.start_refusal(shim, ['x' * 8000], windows=True), 'takes a command line of 8191')
+        self.assertRegex(session.start_refusal(shim, ['a&b' * 3000], windows=True), 'takes a command line of 8191')
+        # cmd.exe takes these as they are: quoted by the spaces they hold, or with no syntax of its own
+        for safe in ('what & why', 'a < b | c > d ^ e', 'say "hi"', '{"model":"x","tools":["Read"]}', 'tier (1)'):
+            with self.subTest(safe=safe):
+                self.assertIsNone(session.start_refusal(shim, ['--model', safe], windows=True))
+        # and these it would read as its own: syntax outside quotes, a quotation mark that leaves the
+        # rest of the line unquoted, a percent sign, a line break
+        for unsafe in ('a&b', 'a^b', 'a|b', 'a<b', 'a>b', '100% of it', 'line\nbreak', 'tab\there',
+                       'half "quoted & rest'):
+            with self.subTest(unsafe=unsafe):
+                self.assertRegex(session.start_refusal(shim, ['--model', unsafe], windows=True),
+                                 'cmd.exe, which reads .* in argument 2 ')
+        self.assertRegex(session.start_refusal(shim, ['an "open quote', 'what & why'], windows=True),
+                         "reads '&' in argument 2 ")
+        self.assertRegex(session.start_refusal('C:\\R&D\\claude.cmd', [], windows=True), 'in its own path')
+        self.assertEqual([shim, *fits], session.host_command(shim, fits))
+        # A preview and a launch are refused alike, and nothing is written for either.
+        started = []
+        with mock.patch.object(session, 'start_refusal',
+                               side_effect=lambda command, arguments: started.append(arguments) or 'cannot start'):
+            for materialize in (False, True):
+                with self.assertRaisesRegex(session.SessionError, 'cannot start'):
+                    self.delegating_argv(materialize=materialize)
+        self.assertEqual(['--session-id', '00000000-0000-0000-0000-000000000000', '--model'], started[0][:3])
+        self.assertEqual(started[0], started[1])
+        self.assertFalse((self.store.state_root / 'sessions/launches').exists())
 
     def test_exclusion_adds_one_exact_path_and_preserves_other_arguments_and_files(self):
         before = {path: path.read_bytes() for path in (self.global_file, self.project / 'CLAUDE.md')}

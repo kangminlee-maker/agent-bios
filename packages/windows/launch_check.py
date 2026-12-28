@@ -4,6 +4,10 @@ Both Windows qualifications run this after a private install. The host is a stub
 arguments and ends (stub-host.cs), in the two forms a host CLI is installed in on Windows: a program,
 which CreateProcess starts with a command line of at most 32,767 characters, and an npm `.cmd` shim,
 which cmd.exe runs with at most 8,191 and reads by its own rules. No model is started.
+
+A prompt the user forwards is the one argument of a launch that holds free text. On the shim it is
+tried both ways: one cmd.exe takes as it is reaches the host as it was typed, and one cmd.exe would
+read as its own syntax is refused before the host starts.
 """
 from __future__ import annotations
 
@@ -14,6 +18,10 @@ import shutil
 import subprocess
 
 PRESETS = ("solo", "balanced", "deep-review", "fast-batch")
+# Python quotes an argument that holds a space, and cmd.exe takes what stands between quotation
+# marks as it is. A quotation mark inside the argument ends that, for the text up to the next one.
+TAKEN = ("what & why > x | y ^ z", 'say "quoted" & done')
+REFUSED = ("a&b", 'see "the & part" here', "100% sure")
 SOURCE = Path(__file__).with_name("stub-host.cs")
 
 
@@ -21,6 +29,9 @@ def host_forms(folder: Path, host: str) -> dict[str, Path]:
     """The stub host as a program and as an npm shim, each alone in a directory for PATH."""
     csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     program, shim = folder / "as a program", folder / "as an npm shim"
+    forms = {"program": program, "npm shim": shim}
+    if (shim / f"{host}.cmd").is_file():
+        return forms
     for directory in (program, shim):
         directory.mkdir(parents=True)
     subprocess.run([str(csc), "/nologo", "/target:exe", "/out:" + str(program / f"{host}.exe"), str(SOURCE)],
@@ -28,7 +39,7 @@ def host_forms(folder: Path, host: str) -> dict[str, Path]:
     # npm writes `<name>.cmd` beside the program it forwards to; %~dp0 is the shim's own directory.
     shutil.copy2(program / f"{host}.exe", shim / "stub-host.exe")
     (shim / f"{host}.cmd").write_text('@echo off\r\n"%~dp0stub-host.exe" %*\r\n', encoding="ascii")
-    return {"program": program, "npm shim": shim}
+    return forms
 
 
 def composed_argv(output: str) -> list[str]:
@@ -97,3 +108,28 @@ def launches(start, env: dict[str, str], folder: Path, host: str = "claude") -> 
     if failed:
         raise AssertionError({"launches that failed": failed, "launches that passed": passed})
     return passed
+
+
+def forwarded_prompts(start, env: dict[str, str], folder: Path, host: str = "claude") -> list[str]:
+    """Forward each prompt of TAKEN and REFUSED to the npm shim form. `start` hands the launcher its
+    arguments as they are given here."""
+    directory = host_forms(folder, host)["npm shim"]
+    command = ["--no-tui", "--preset", "solo", "--yes", host]
+    passed, failed = [], []
+    for prompt in (*TAKEN, *REFUSED):
+        log = folder / f"forwarded {len(passed) + len(failed)}.jsonl"
+        done = start([*command, prompt], dict(env, PATH=str(directory) + os.pathsep + env["PATH"],
+                                              STUB_HOST_LOG=str(log)))
+        starts = [json.loads(line)["args"] for line in log.read_text(encoding="utf-8").splitlines()] if log.is_file() else []
+        sessions = [args for args in starts if "--session-id" in args]
+        if prompt in TAKEN:
+            holds = done.returncode == 0 and len(sessions) == 1 and prompt in sessions[0]
+        else:
+            holds = done.returncode == 2 and not starts and "cmd.exe" in done.stderr
+        (passed if holds else failed).append({
+            "prompt": prompt, "expected": "taken" if prompt in TAKEN else "refused",
+            "returncode": done.returncode, "starts of the stub host": starts if not holds else len(starts),
+            "stderr": done.stderr[-400:] if not holds else ""})
+    if failed:
+        raise AssertionError({"forwarded prompts that failed": failed, "forwarded prompts that passed": passed})
+    return [f"{row['prompt']!r} is {row['expected']}" for row in passed]

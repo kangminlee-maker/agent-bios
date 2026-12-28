@@ -47,6 +47,8 @@ with tempfile.TemporaryDirectory(prefix='agent-bios 한글 공백 ') as temp:
         return subprocess.run([str(app/'agent-launch.exe'), *arguments], cwd=project, env=scoped, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300)
     for row in launch_check.launches(start, env, home/'launch hosts'):
         checks.append('a configured launch starts its host with what it composed: {form}, {preset}, {command_line_length} characters'.format(**row))
+    for row in launch_check.forwarded_prompts(start, env, home/'launch hosts'):
+        checks.append('a prompt forwarded to an npm shim: ' + row)
     entries=cli('instructions','list','--json');assert any(i['ref']=='@agent-bios/core:korean-writing' for i in entries)
     for host in ('claude','codex'):
         snapshot=cli('instructions','snapshot','--host',host,'--json')

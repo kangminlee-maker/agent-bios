@@ -13478,6 +13478,9 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
             args.host,
             snapshot,
             include_global_instructions=plan["include_global_instructions"],
+            state_root=store.state_root,
+            materialize=False,
+            own=len(projected_args),
         )
     summary_stream = sys.stdout if tty or args.dry_run else sys.stderr
     if snapshot is not None:
@@ -13533,7 +13536,8 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         return instructions_session.launch(command, projected, store.state_root, args.host,
                                      snapshot, env=env,
                                      include_global_instructions=plan["include_global_instructions"],
-                                     launch_environment={REVIEW_SETTINGS_ENV: env[REVIEW_SETTINGS_ENV]})
+                                     launch_environment={REVIEW_SETTINGS_ENV: env[REVIEW_SETTINGS_ENV]},
+                                     own=len(projected_args))
     exec_backend(command, projected, env)
 
 
