@@ -123,9 +123,12 @@ def rename_folder(source, target, replace=False, stream=None) -> None:
                 raise RenameWaitExpired(refused.errno, refused.strerror, refused.filename,
                                      getattr(refused, 'winerror', None), refused.filename2) from refused
             if not noticed and waited >= LOCK_NOTICE_S:
-                print(f"agent-bios: waiting for another program to close the files of {source}; "
-                      f"giving up after {RENAME_WAIT_S:g} s", file=stream or sys.stderr, flush=True)
                 noticed = True
+                try:  # the line is for a person who waits; a stream that cannot take it changes nothing
+                    print(f"agent-bios: waiting for another program to close the files of {source}; "
+                          f"giving up after {RENAME_WAIT_S:g} s", file=stream or sys.stderr, flush=True)
+                except (OSError, ValueError):
+                    pass
             time.sleep(RENAME_RETRY_S)
 
 

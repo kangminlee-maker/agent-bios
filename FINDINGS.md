@@ -969,6 +969,9 @@ Not covered:
   is left under the folder's name.
 - The places that replace one file by renaming another over it. A scanner opens a file with sharing that
   lets its own rename through, and none of them was reported.
+- An installer of an earlier release that loads this release's store in its own process. It fails at the
+  store's import of `rename_folder`, as an installer before 0.20.1 does at `jsonl_lines_for`. An update
+  runs the installer of the release it installs.
 
 Alternatives:
 

@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import host_platform
@@ -117,6 +118,23 @@ class HostPlatformTests(unittest.TestCase):
                              'giving up after 0.4 s\n',said.getvalue())
             self.assertEqual((str(root/'held'),True,False),
                              (raised.exception.filename2,(root/'held.staging/file').is_file(),(root/'held').exists()))
+            # A stream that cannot take the line - closed, or a pipe nobody reads - does not end the wait.
+            class Broken(io.StringIO):
+                def write(self,text):
+                    raise BrokenPipeError(errno.EPIPE,'Broken pipe')
+            closed=io.StringIO()
+            closed.close()
+            for name,stream in (('unread',Broken()),('closed',closed)):
+                began=[]
+                def late(source,target):
+                    began.append(time.monotonic())
+                    if began[-1]-began[0]<.25:
+                        raise PermissionError(errno.EACCES,'Access is denied',str(source),5,str(target))
+                    return rename(source,target)
+                with patch.object(host_platform,'WINDOWS',True),patch.object(host_platform,'LOCK_NOTICE_S',.1),\
+                        patch.object(os,'rename',side_effect=late):
+                    host_platform.rename_folder(written(name+'.staging'),root/name,stream=stream)
+                self.assertEqual('text',(root/name/'file').read_text())
 
     def test_the_windows_lock_emulation_waits_no_longer_than_the_bound(self):
         # The emulation retried a blocking request forever; driven here through a primitive that

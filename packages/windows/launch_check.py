@@ -164,12 +164,13 @@ def launches(start, env: dict[str, str], folder: Path, host: str = "claude") -> 
 
 
 def read_meanwhile(start, env: dict[str, str], folder: Path, host: str = "claude", preset: str = "balanced",
-                   hold: float = 4.0, tries: int = 8) -> dict[str, object]:
+                   hold: float = 6.0, tries: int = 8) -> dict[str, object]:
     """Start a preset whose launch folder is not written yet while a reader holds a file of the new
     folder open for `hold` seconds. The launcher says what it waits for after two seconds of
     refused renames, so its own line tells that the rename was refused, and the launch is to start
-    its host all the same. The reader finds a file before the rename or not at all; a launch it was
-    too late for is started again, up to `tries` times."""
+    its host all the same: with what the dry run composed, from a folder that stands whole under
+    its name. The reader finds a file before the rename or not at all; a launch it was too late for
+    is started again, up to `tries` times."""
     directory = host_forms(folder, host)["program"]
     scoped = dict(env, PATH=str(directory) + os.pathsep + env["PATH"])
     command = ["--no-tui", "--preset", preset, "--yes"]
@@ -185,7 +186,8 @@ def read_meanwhile(start, env: dict[str, str], folder: Path, host: str = "claude
     seen = []
     for attempt in range(1, tries + 1):
         # A folder that stands is used as it is: the launch writes one only where none stands.
-        shutil.rmtree(launch_folder, ignore_errors=True)
+        if launch_folder.exists():
+            shutil.rmtree(launch_folder)
         log = folder / f"read meanwhile {attempt}.jsonl"
         reader = subprocess.Popen([sys.executable, "-c", READER, str(launch_folder.parent), str(hold)],
                                   stdout=subprocess.PIPE, text=True)
@@ -206,6 +208,17 @@ def read_meanwhile(start, env: dict[str, str], folder: Path, host: str = "claude
                      "seconds": round(took, 1), "stderr": done.stderr[-600:] if done.returncode else ""})
         if done.returncode or len(starts) != 1:
             raise AssertionError({"read meanwhile": "the launch did not start its host", "launches": seen})
+        started = list(starts[0]["args"])
+        if "--session-id" in started:
+            at = started.index("--session-id")
+            del started[at:at + 2]
+        left = sorted(entry.name for entry in launch_folder.parent.iterdir() if ".staging-" in entry.name)
+        prompt = launch_folder / "system-prompt.md"
+        if started != composed[1:] or not prompt.is_file() or not prompt.stat().st_size or left:
+            raise AssertionError({"read meanwhile": "the host was not started from the launch folder as composed",
+                                  "arguments as composed": started == composed[1:],
+                                  "prompt file": prompt.is_file() and prompt.stat().st_size,
+                                  "staging folders left": left, "launches": seen})
         if held and waited:
             if took < hold:
                 raise AssertionError({"read meanwhile": "the launch ended before the reader let go", "launches": seen})
