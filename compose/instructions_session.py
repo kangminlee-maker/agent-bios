@@ -243,14 +243,14 @@ def app_default_delivery(state_root):
     return text, tiers
 
 
-def _settings_with_exclusion(value, path, cwd):
-    """The --settings `value`, a JSON object written inline or in the file it names, as inline
-    JSON whose claudeMdExcludes holds `path` too; None where it is no such object."""
+def _settings_with_exclusion(value, path):
+    """The --settings `value`, a JSON object written inline, as inline JSON whose
+    claudeMdExcludes holds `path` too; None where it is no such object. A value that names a
+    file is not read: what the file holds would become part of the command line, which other
+    processes on the machine can read."""
     try:
-        if not value.lstrip().startswith('{'):
-            value = (pathlib.Path(cwd) / value).read_text(encoding='utf-8-sig')
         settings = json.loads(value)
-    except (OSError, ValueError):
+    except ValueError:
         return None
     excluded = settings.get('claudeMdExcludes', []) if isinstance(settings, dict) else None
     if not isinstance(excluded, list):
@@ -275,7 +275,7 @@ def _denied_tools(options):
     return ' '.join(named)
 
 
-def app_default_session_args(argv, state_root, cwd):
+def app_default_session_args(argv, state_root):
     """The arguments of a Claude session the launcher starts, as it is started while app
     defaults are on: one --settings that leaves their text out, and each of their child tiers
     denied. They are added at the start and never recorded, so a resumed session follows the
@@ -301,9 +301,9 @@ def app_default_session_args(argv, state_root, cwd):
             flag, joined, value = options[index].partition('=')
             if not joined:
                 value = options[index + 1] if index + 1 < len(options) else ''
-            merged = _settings_with_exclusion(value, text, cwd)
+            merged = _settings_with_exclusion(value, text)
             if merged is None:
-                _reads_app_default_text('the --settings given is not a JSON object or a file holding one')
+                _reads_app_default_text('the --settings given is a file or is not a JSON object, and is passed on as it is')
             else:
                 options[index:index + (1 if joined else 2)] = ['--settings', merged]
     # In front, where a prompt or a subcommand forwarded to the CLI follows them.
@@ -1491,7 +1491,7 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
         pinned = _verified_launch_snapshot(state_root, {'path': record['snapshot_path'], 'content_ref': record['content_ref']})
         argv = record['argv']
         native = host_command(command, ['resume', resume_id, *argv] if host == 'codex' else
-                              app_default_session_args(['--resume', resume_id, *argv], state_root, record['cwd']))
+                              app_default_session_args(['--resume', resume_id, *argv], state_root))
         if host == 'claude':
             validate_claude_plugins(command, pinned, record['cwd'], env)
             validate_launch_files(command, state_root, argv, record['cwd'], env)
@@ -1520,8 +1520,7 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
     record['requested_session_id'] = requested_id
     intents, _ = session_paths(state_root)
     atomic_json(intents / record['intent_id'] / 'journal.json', record)
-    native = host_command(command, app_default_session_args(['--session-id', requested_id, *argv],
-                                                            state_root, cwd))
+    native = host_command(command, app_default_session_args(['--session-id', requested_id, *argv], state_root))
     _no_server_running()
     child = subprocess.Popen(native, cwd=cwd, env=env)
     try:

@@ -6052,7 +6052,7 @@ def session_start_args(host: str, args: list[str], state_root: pathlib.Path | No
     session = app_defaults_module() if host == "claude" else None
     if session is None:
         return args
-    return session.app_default_session_args(args, state_root or app_defaults_state_root(), os.getcwd())
+    return session.app_default_session_args(args, state_root or app_defaults_state_root())
 
 
 def exec_backend(command: str, args: list[str], env: dict[str, str] | None = None) -> NoReturn:

@@ -636,17 +636,28 @@ class LauncherDeliveryTests(AppDefaultsFixture, unittest.TestCase):
     def test_a_forwarded_settings_object_keeps_its_keys(self):
         self.use()
         given = {"model": "mine", "claudeMdExcludes": ["/mine.md"]}
-        named = Path.cwd() / "mine.json"
-        named.write_text(json.dumps(given), encoding="utf-8")
         merged = {"model": "mine", "claudeMdExcludes": ["/mine.md", self.text]}
-        for forward in (("--settings", json.dumps(given)), (f"--settings={json.dumps(given)}",),
-                        ("--settings", "mine.json"), ("--settings", str(named))):
+        for forward in (("--settings", json.dumps(given)), (f"--settings={json.dumps(given)}",)):
             for words in (("--preset", "solo"), ("--preset", "vanilla"), ("--no-tui",)):
                 with self.subTest(forward=forward, words=words):
                     argv, error = self.launch(*words, "claude", "--", *forward)
                     self.assertEqual([merged], self.settings(argv), argv)
                     self.assertEqual(TIER_DENIES, self.denies(argv))
                     self.assertNotIn("app default text", error)
+
+    def test_a_settings_file_is_passed_on_unread(self):
+        """What a settings file holds stays out of the command line, where other processes read it."""
+        self.use()
+        named = Path.cwd() / "mine.json"
+        named.write_text(json.dumps({"env": {"A_KEY": "HELD-IN-THE-FILE"}}), encoding="utf-8")
+        for forward in (("--settings", "mine.json"), ("--settings", str(named)), (f"--settings={named}",)):
+            for preview in ((), ("--dry-run",)):
+                with self.subTest(forward=forward, preview=bool(preview)):
+                    argv, error = self.launch(*preview, "--preset", "vanilla", "claude", "--", *forward)
+                    self.assertEqual(list(forward), argv[-len(forward):])
+                    self.assertNotIn("HELD-IN-THE-FILE", "\0".join(argv))
+                    self.assertEqual(TIER_DENIES, self.denies(argv))
+                    self.assertEqual(1, error.count("also reads the app default text"), error)
 
     def test_settings_that_cannot_be_merged_are_passed_on_and_said(self):
         self.use()
