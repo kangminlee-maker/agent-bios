@@ -5,7 +5,7 @@
 Build an instruction library you can inspect, edit, and reuse. Choose what each
 CLI session or Codex app task uses, while preserving your existing global instruction files.
 
-[0.21.6 release notes](docs/releases/0.21.6.md)
+[0.21.7 release notes](docs/releases/0.21.7.md)
 
 ## Purpose
 
