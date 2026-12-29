@@ -1268,10 +1268,10 @@ class AppDefaults:
                     "items": [{"path": str(path), "sha256": hashlib.sha256(data).hexdigest()}
                               for path, data in files.items()]}}})
             replace(target, before, after)
-            replace(instructions, text_before, text_after, 0o644)
-            for (path, leave), mode in zip(leaving, (0o600, 0o644)):
+            replace(instructions, text_before, text_after)
+            for path, leave in leaving:
                 old, gone = _settled(path, leave)
-                replace(path, old, gone, mode)
+                replace(path, old, gone)
         return {"state": "on", **result}
 
     def use(self, preset: str | None = None, *, host: str | None = None,
@@ -1399,7 +1399,7 @@ class AppDefaults:
         if not dry_run:
             with _all_or_nothing(remove) as replace:
                 replace(path, before, after)
-                replace(instructions, text_before, text_after, 0o644)
+                replace(instructions, text_before, text_after)
                 for item in remove:
                     item.unlink()
                 forget()

@@ -624,7 +624,8 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
                     self.assertNotIn(b"\n", written.replace(b"\r\n", b""))
                 if original is None:
                     self.assertTrue(written.startswith(BLOCK_OPEN.encode()))
-                    self.assertEqual(0o644, self.agents.stat().st_mode & 0o777)
+                    # A file app defaults make holds the person's selection: theirs alone to read.
+                    self.assertEqual(0o600, self.agents.stat().st_mode & 0o777)
                 self.assertEqual("on", self.state_of()["state"])
                 self.assertEqual("off", self.off()["state"])
                 self.assertEqual((SETTINGS.encode(), original), self.person_files())
