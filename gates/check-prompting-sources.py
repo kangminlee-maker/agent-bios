@@ -19,6 +19,18 @@ all `--online` claims.
     python3 gates/check-prompting-sources.py --online    # + fetch and compare, discloses
     python3 gates/check-prompting-sources.py --self-test  # offline controls
 
+WHERE THE PINS LIVE. Each prompting guide's frontmatter carries `derived_at` and `source_pins`
+(document name + sha256 + `pinned_at`); `gates/prompting-sources.json` maps the document names
+to URLs. The URL lives author-side on purpose: `gates/check-endpoints.py` forbids a shipped
+file from carrying an endpoint URL, and an exemption for documentation metadata would weaken
+a real product property for nothing.
+
+WHEN TO RUN `--online`. When a model binding changes, and before trusting either guide.
+`launch/check-prompting-targets.sh` only compares the models the launch config binds with the
+ones a guide lists, so one line added to `targets:` satisfies it; whether the guide was
+re-derived for that model is for a person. Re-read each source this tool reports as moved and
+revise the guidance before updating `derived_at`.
+
 WHAT THE PINS ARE, AND WHAT THEY ARE NOT. A pin is a baseline taken at `pinned_at`, not
 evidence that the guide was written from those bytes. When `pinned_at` is later than
 `derived_at`, the guide predates its own pin and has never been checked against it — a

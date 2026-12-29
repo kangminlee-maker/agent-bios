@@ -2,8 +2,9 @@
 """Keep the project purpose visible and single-sourced; do not judge its meaning.
 
 AGENTS.md owns the marked purpose block. README.md projects it and CLAUDE.md
-imports AGENTS.md. --emit updates only the README block. The offline gate and
-its planted negative controls run in check-parity.sh.
+imports AGENTS.md. --emit updates only the README block. AGENTS.md also stays
+within AGENTS_CEILING_BYTES, so a session holds the whole file. The offline
+gate and its planted negative controls run in check-parity.sh.
 """
 from __future__ import annotations
 
@@ -18,6 +19,11 @@ ROOT = Path(__file__).resolve().parents[1]
 START = "<!-- product-purpose:start -->"
 END = "<!-- product-purpose:end -->"
 SUBJECTS = ("AGENTS.md", "README.md", "CLAUDE.md", "gates/check-parity.sh")
+# A Codex session holds the first `project_doc_max_bytes` of a project's instruction files,
+# 32,768 by default and counted across the root file and any nested one, and drops the rest
+# without a notice. The root file every session here starts from stays under that, in UTF-8
+# bytes, with room left for a nested file.
+AGENTS_CEILING_BYTES = 32000
 
 
 def block(text: str, name: str) -> tuple[int, int, str]:
@@ -48,6 +54,10 @@ def problems(values: dict[str, str]) -> list[str]:
             failures.append("README.md: purpose differs from AGENTS.md; run --emit")
     except ValueError as exc:
         failures.append(str(exc))
+    size = len(values["AGENTS.md"].encode("utf-8"))
+    if size > AGENTS_CEILING_BYTES:
+        failures.append(f"AGENTS.md: {size} bytes exceed the {AGENTS_CEILING_BYTES}-byte ceiling; move a "
+                        "procedure beside its task and keep the line that says when to read it")
     if values["CLAUDE.md"].splitlines().count("@AGENTS.md") != 1:
         failures.append("CLAUDE.md: requires exactly one @AGENTS.md import")
     runner = values["gates/check-parity.sh"]
@@ -110,13 +120,24 @@ def self_test() -> None:
             result = run(values)
             if result.returncode == 0 or subject not in result.stdout + result.stderr:
                 raise AssertionError(f"{label}: did not fail by subject name")
+        # The ceiling counts bytes: a file exactly at it passes, one byte more fails, and so does
+        # a file that is over in bytes while still under in characters.
+        room = AGENTS_CEILING_BYTES - len(good["AGENTS.md"].encode("utf-8"))
+        if run(dict(good, **{"AGENTS.md": good["AGENTS.md"] + "x" * room})).returncode:
+            raise AssertionError("AGENTS.md exactly at its ceiling failed")
+        oversized = (("one byte over", "x" * (room + 1)), ("over in bytes only", "\u00e9" * (room // 2 + 1)))
+        for label, padding in oversized:
+            result = run(dict(good, **{"AGENTS.md": good["AGENTS.md"] + padding}))
+            if result.returncode == 0 or "AGENTS.md" not in result.stdout or "ceiling" not in result.stdout:
+                raise AssertionError(f"oversized AGENTS.md ({label}): did not fail by name")
         stale = dict(good, **{"README.md": good["README.md"].replace("Workers", "Other workers")})
         result = run(stale, "--emit")
         if result.returncode or (root / "README.md").read_text() != good["README.md"]:
             raise AssertionError("emit failed to preserve unrelated README text")
         if project(good) != good["README.md"]:
             raise AssertionError("projection is not idempotent")
-    print(f"check-product-purpose --self-test: OK (positive, {len(cases)} negative, emit, idempotence)")
+    print(f"check-product-purpose --self-test: OK (positive, {len(cases) + len(oversized)} negative, "
+          "ceiling boundary, emit, idempotence)")
 
 
 def main() -> int:
@@ -142,7 +163,7 @@ def main() -> int:
         print(f"check-product-purpose: FAIL {failure}")
     if failures:
         return 1
-    print("check-product-purpose: OK (AGENTS owner, README projection, CLAUDE import, parity calls)")
+    print("check-product-purpose: OK (AGENTS owner and size, README projection, CLAUDE import, parity calls)")
     return 0
 
 

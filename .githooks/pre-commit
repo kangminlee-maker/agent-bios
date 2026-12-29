@@ -19,7 +19,7 @@
 # check-package.sh is cheap and guards the one failure class that is invisible
 # from a clone: a runtime path the installer reads but the npm payload omits.
 # check-parity.sh owns everything else, each leg with its own --self-test. A commit runs the legs its
-# paths need; AGENTS.md section 3 holds the stages and the measured figures.
+# paths need; AGENTS.md section 3 holds the stages.
 set -u
 # A self-test's stop-at-first-failure mode is for a person narrowing one failure. The gates below judge
 # every control, so a setting inherited from the committer's shell is dropped before either runs.
