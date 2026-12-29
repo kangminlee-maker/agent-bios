@@ -571,6 +571,88 @@ class AppDefaultsTests(AppDefaultsFixture, unittest.TestCase):
         self.assertEqual(b"the person's edit\n", old.read_bytes())
         self.assertEqual((before, {}), (self.record.read_bytes(), tree(moved)))
 
+    def moved_while(self, during):
+        """`use` after the configuration folder moved, with `during` run once the new rule is
+        written; returns the old folder's rule, the new folder and the result."""
+        old, moved = self.claude / ITEMS[0], self.root / "moved"
+        other = AppDefaults(SOURCE, dict(self.env, CLAUDE_CONFIG_DIR=str(moved)))
+        write = instructions_app._write_bytes
+
+        def writing(path, data, *rest, **named):
+            write(path, data, *rest, **named)
+            if path == moved / ITEMS[0]:
+                during()
+
+        with patch.object(instructions_app, "_write_bytes", writing):
+            return old, moved, other.use(host="claude")["hosts"]["claude"]
+
+    def test_a_rule_another_program_removed_from_the_folder_left_behind_stays_gone(self):
+        self.use()
+        old, moved, result = self.moved_while(lambda: (self.claude / ITEMS[0]).unlink())
+        self.assertEqual("on", result["state"], result)
+        self.assertEqual(({}, set(ITEMS)), (tree(self.claude), {name for name, held in tree(moved).items() if held}))
+
+    def test_a_stop_after_the_folder_left_behind_is_cleared_puts_its_files_back(self):
+        """Another program puts a file of its own into the old folder, so the folder stays and the
+        call stops after the rule in it is gone."""
+        for taken_first in (False, True):
+            with self.subTest(old_rule_taken_by_another_program=taken_first):
+                self.defaults.off()
+                self.use()
+                before, record = tree(self.claude), self.record.read_bytes()
+                another = self.claude / "rules/another.md"
+                emptied, taken = AppDefaults._emptied, []
+
+                def taking(folders, gone):
+                    # After the files to remove are listed and before their bytes are kept.
+                    result = emptied(folders, gone)
+                    if taken_first and not taken:
+                        taken.append((self.claude / ITEMS[0]).unlink())
+                    return result
+
+                with patch.object(AppDefaults, "_emptied", staticmethod(taking)):
+                    old, moved, result = self.moved_while(lambda: another.write_bytes(b"another program's\n"))
+                self.assert_refused(result, another.parent)
+                another.unlink()
+                if taken_first:
+                    before.pop(ITEMS[0])
+                self.assertEqual((before, record, {}), (tree(self.claude), self.record.read_bytes(), tree(moved)))
+
+    def test_a_stop_right_after_a_file_is_replaced_puts_it_back(self):
+        self.use()
+        self.add_personal("never published to the folder")
+        before, record = tree(self.claude), self.record.read_bytes()
+        write, stopped = instructions_app._write_bytes, []
+
+        def stopping(path, data, *rest, **named):
+            write(path, data, *rest, **named)
+            if path == self.claude / ITEMS[0] and not stopped:
+                stopped.append(path)
+                raise OSError(f"stopped after: {path}")
+
+        with patch.object(instructions_app, "_write_bytes", stopping):
+            self.assert_refused(self.use(), self.claude / ITEMS[0])
+        self.assertEqual((before, record), (tree(self.claude), self.record.read_bytes()))
+
+    def test_a_refused_refresh_names_the_preset_chosen_since_it_began(self):
+        self.use()
+        use_host, first = AppDefaults._use_host, []
+
+        def chosen_first(manager, host, *rest, **named):
+            if host == "claude" and not first:
+                first.append(host)
+                with patch.object(AppDefaults, "_use_host", use_host):
+                    self.use("deep-review")
+                (self.claude / ITEMS[0]).write_bytes(b"the person's edit\n")
+            return use_host(manager, host, *rest, **named)
+
+        with patch.object(AppDefaults, "_use_host", chosen_first):
+            report = self.defaults.refresh()
+        self.assertEqual(("refused", "deep-review"),
+                         (report["hosts"]["claude"]["state"], report["hosts"]["claude"]["preset"]))
+        self.assertEqual("agent-bios app defaults use deep-review --host claude",
+                         instructions_app.refresh_refusals(report)[0][2])
+
     def test_a_refused_refresh_is_named_with_the_command_for_that_host_alone(self):
         report = {"hosts": {"claude": {"state": "on", "preset": "balanced"},
                             "codex": {"state": "refused", "preset": "deep-review", "reason": "why"}}}
@@ -1012,8 +1094,58 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
                 mine = SETTINGS.encode() + f"\n[agents.mine]\nconfig_file = {value}\n".encode()
                 self.settings.write_bytes(mine)
                 self.assertEqual("on", self.use()["state"])
-                self.assertEqual("off", self.off()["state"])
+                gone = self.off()
+                self.assertEqual(("off", []), (gone["state"], gone["kept"]))
                 self.assertEqual(mine, self.settings.read_bytes())
+
+    def test_a_stop_right_after_a_file_of_the_persons_is_replaced_puts_it_back(self):
+        write = instructions_app._write_bytes
+
+        def held():
+            return self.person_files(), self.record.exists(), [path.exists() for path in self.role_files]
+
+        for target in (self.settings, self.agents):
+            with self.subTest(stopped_after=target.name):
+                before, stopped = held(), []
+
+                def stopping(path, data, *rest, **named):
+                    write(path, data, *rest, **named)
+                    if path == target and not stopped:
+                        stopped.append(path)
+                        raise OSError(f"stopped after: {path}")
+
+                with patch.object(instructions_app, "_write_bytes", stopping):
+                    self.assert_refusal(self.use(), "stopped after")
+                self.assertEqual(before, held())
+
+    def test_a_stop_after_the_persons_file_is_removed_puts_it_back(self):
+        """`off` removes the instruction file that app defaults made, and its next step fails."""
+        self.agents.unlink()
+        self.use()
+
+        def held():
+            return self.person_files(), self.record.read_bytes(), [path.read_bytes() for path in self.role_files]
+
+        before, unlink = held(), Path.unlink
+
+        def failing(path, *rest, **named):
+            if path == self.role_files[0]:
+                raise PermissionError(f"held open: {path}")
+            return unlink(path, *rest, **named)
+
+        with patch.object(Path, "unlink", failing):
+            self.assert_refusal(self.off(), "held open")
+        self.assertEqual(before, held())
+        self.assertEqual("on", self.state_of()["state"])
+
+    def test_the_command_status_gives_is_one_a_shell_takes_as_shown(self):
+        profile = self.profiles.read_text(encoding="utf-8")
+        self.assertIn("[presets.balanced", profile)
+        self.profiles.write_text(profile.replace("[presets.balanced", '[presets."work mode"'), encoding="utf-8")
+        self.assertEqual("on", self.use("work mode")["state"])
+        self.add_personal("A-RULE-FOR-EVERY-THREAD")
+        self.assertIn(f"{self.agents}: the agent-bios block: behind; "
+                      "run agent-bios app defaults use 'work mode' --host codex", self.state_of()["changed"])
 
     def test_a_refused_refresh_names_the_preset_chosen_since_it_began(self):
         self.use()
@@ -1451,6 +1583,35 @@ class LauncherDeliveryTests(AppDefaultsFixture, unittest.TestCase):
     def assert_given_once(self, argv):
         self.assertEqual([{"claudeMdExcludes": [self.text]}], self.settings(argv), argv)
         self.assertEqual(TIER_DENIES, self.denies(argv), argv)
+
+    def test_a_state_folder_named_with_a_tilde_is_the_same_folder_to_every_launch(self):
+        """The installer and the store read a leading tilde as the home, and so does each launch:
+        it is handed what a launch under the folder's full name is handed."""
+        self.use()
+        kinds = {"configured": ("--preset", "balanced", "claude"), "vanilla": ("--preset", "vanilla", "claude"),
+                 "no preset": ("--no-tui", "claude")}
+
+        def options(argv):
+            return sorted({word for word in argv if word.startswith("--")})
+
+        def reviewer():
+            done = subprocess.run([sys.executable, str(SOURCE / "launch/agent-launch.py"), "--config",
+                                   str(self.profiles), "--run-reviewer", "claude", "a-model", "high"],
+                                  input="packet", text=True, capture_output=True, timeout=60)
+            self.assertEqual(0, done.returncode, done.stderr)
+            return self.settings((self.calls / "argv").read_text(encoding="utf-8").split("\0")[:-1])
+
+        named = {kind: options(self.launch(*words)[0]) for kind, words in kinds.items()}
+        reviewed = reviewer()
+        with patch.dict(os.environ, HOME=str(self.root), AGENT_BIOS_STATE_DIR="~/state"):
+            for kind, words in kinds.items():
+                with self.subTest(kind=kind):
+                    argv, error = self.launch(*words)
+                    self.assert_given_once(argv)
+                    self.assertEqual(named[kind], options(argv))
+                    self.assertNotIn("app default text", error)
+            self.assertEqual(reviewed, reviewer())
+        self.assertEqual([self.text], reviewed[0]["claudeMdExcludes"])
 
     def test_every_kind_of_session_is_handed_both_once(self):
         self.use()

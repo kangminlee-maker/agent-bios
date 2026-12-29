@@ -1245,7 +1245,7 @@ class AppDefaults:
                         raise AppError(f"{path}: reads back differently from what was written")
                 for path in stale:
                     last(path)
-                    path.unlink()
+                    path.unlink(missing_ok=True)  # Gone already where another program took it.
                 for folder in emptied:
                     folder.rmdir()
             except BaseException:
@@ -1261,7 +1261,7 @@ class AppDefaults:
                                 path.unlink(missing_ok=True)
                             else:
                                 _write_bytes(path, before[path])
-                        elif not os.path.lexists(path):
+                        elif before[path] is not None and not os.path.lexists(path):
                             _write_bytes(path, before[path])
                     for folder in self._emptied([str(folder) for folder in missing], []):
                         folder.rmdir()
@@ -1441,8 +1441,7 @@ class AppDefaults:
                 _, block = _with_block(data, instructions, held_block, selected)
                 if block["block"] != held_block["block"]:
                     behind.append(f"{instructions}: the agent-bios block")
-                differs = [f"{item}: behind; run agent-bios app defaults use {entry['preset']} --host codex"
-                           for item in behind]
+                differs = [f"{item}: behind; run {use_command('codex', entry['preset'])}" for item in behind]
         except (AppError, InstructionsStoreError, SessionError, TransactionError, OSError) as exc:
             differs.append(str(exc))
         return {"state": "changed", **view, "changed": differs} if differs else {"state": "on", **view}
@@ -1546,13 +1545,16 @@ class AppDefaults:
         return report
 
 
+def use_command(host: str, preset: str | None) -> str:
+    """The command that writes one host's app defaults again, as a POSIX shell takes it."""
+    return shlex.join(["agent-bios", "app", "defaults", "use", *([preset] if preset else []), "--host", host])
+
+
 def refresh_refusals(report: dict[str, Any] | None) -> list[tuple[str, str, str]]:
     """For each host a refresh refused: the host, the reason, and the command that brings that
     host, and no other, up to date once the reason is settled."""
     hosts = (report or {}).get("hosts") or {}
-    return [(host, str(entry.get("reason")),
-             shlex.join(["agent-bios", "app", "defaults", "use",
-                         *([entry["preset"]] if entry.get("preset") else []), "--host", host]))
+    return [(host, str(entry.get("reason")), use_command(host, entry.get("preset")))
             for host, entry in hosts.items() if entry.get("state") == "refused"]
 
 

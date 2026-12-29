@@ -1182,8 +1182,15 @@ Not covered:
   recorded.
 - A recorded role of a tier this release has no more goes with a refresh even where the person
   edited it: its role file is removed and the edited entry stays, unnamed.
-- The launcher reads `AGENT_BIOS_STATE_DIR` as written, where the installer expands a leading tilde:
-  with such a name a Claude session the installed wrapper starts reads the text twice.
+- A file of the product's that another program removes while a call runs comes back where a later
+  step of that call fails, and a refused `off` for Codex writes each role file again as it was read,
+  with the product's mode, whether or not the call had removed it.
+- The command a refusal and `status` give is quoted for a POSIX shell. A preset whose name begins
+  with a hyphen or is empty, which the preset screens do not make, and a Windows shell read it
+  otherwise.
+- A refused refresh names the preset the record holds right after the refusal; a host switched or
+  turned off in that instant is named with the one before.
+- An empty role folder stays where its parent takes no change.
 - No test protects the last read before `AGENTS.md` is replaced or a person's Codex file is removed,
   the reading of the record under the lock, the Codex role folder in the removal preview, the
   removal of a retired role file, the role `status` names, or the line the learning collector prints.

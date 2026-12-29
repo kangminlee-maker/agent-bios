@@ -6042,7 +6042,7 @@ def app_defaults_module():
 
 
 def app_defaults_state_root() -> pathlib.Path:
-    return pathlib.Path(os.environ.get("AGENT_BIOS_STATE_DIR", str(pathlib.Path.home() / ".local/share/agent-bios")))
+    return pathlib.Path(os.environ.get("AGENT_BIOS_STATE_DIR", str(pathlib.Path.home() / ".local/share/agent-bios"))).expanduser()
 
 
 def session_start_args(host: str, args: list[str], state_root: pathlib.Path | None = None) -> list[str]:
@@ -6078,7 +6078,7 @@ def private_instructions_enabled() -> bool:
     explicit = _instructions_environment("AGENT_BIOS_PRIVATE_INSTRUCTIONS", "AGENT_BIOS_PRIVATE_CORPUS")
     if explicit is not None:
         return explicit == "1"
-    state = pathlib.Path(os.environ.get("AGENT_BIOS_STATE_DIR", str(pathlib.Path.home() / ".local/share/agent-bios")))
+    state = pathlib.Path(os.environ.get("AGENT_BIOS_STATE_DIR", str(pathlib.Path.home() / ".local/share/agent-bios"))).expanduser()
     return (state / "runtime/private-install.json").is_file()
 
 
@@ -6089,7 +6089,7 @@ def instructions_package_root() -> pathlib.Path:
     source = pathlib.Path(__file__).resolve().parents[1]
     if any((source / "compose" / name).is_file() for name in ("instructions_store.py", "corpus_store.py")):
         return source
-    state = pathlib.Path(os.environ.get("AGENT_BIOS_STATE_DIR", str(pathlib.Path.home() / ".local/share/agent-bios")))
+    state = pathlib.Path(os.environ.get("AGENT_BIOS_STATE_DIR", str(pathlib.Path.home() / ".local/share/agent-bios"))).expanduser()
     try:
         root = pathlib.Path(json.loads((state / "runtime/private-install.json").read_text())["package_root"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
