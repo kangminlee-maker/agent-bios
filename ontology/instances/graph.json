@@ -2385,7 +2385,7 @@
         "quote": "agent-bios exists to let a worker keep one library of Instructions — rules,\nguides, and procedures for LLM agents — and choose what each Claude Code or\nCodex session uses, so the work follows the standards and context the worker\nhas chosen.",
         "enforcement": {
           "kind": "accepted",
-          "note": "Semantic alignment with the product purpose is judged in review, not reduced to a proxy gate. gates/check-product-purpose.py enforces only non-empty source presence, the README projection, the CLAUDE import, and its parity-suite calls, with planted negative controls. It does not certify that a model considered the purpose or that future capabilities are implemented.",
+          "note": "Semantic alignment with the product purpose is judged in review, not reduced to a proxy gate. gates/check-product-purpose.py enforces only non-empty source presence, the README projection, the CLAUDE import, its parity-suite calls, and the byte ceiling of AGENTS.md, with planted negative controls. It does not certify that a model considered the purpose or that future capabilities are implemented.",
           "site": null
         }
       }
@@ -2440,7 +2440,7 @@
     ]
   },
   "verdicts": {
-    "note": "Verdicts on apparent disagreements between sites; the five states and what each obliges are defined in AGENTS.md, 'Ontology rounds'. `transitional` lived under `purpose` before this block existed; purpose holds clauses, verdicts hold judgements about claims.",
+    "note": "Verdicts on apparent disagreements between sites; the five states and what each obliges are defined in ontology/rounds.md. `transitional` lived under `purpose` before this block existed; purpose holds clauses, verdicts hold judgements about claims.",
     "licensed_asymmetry": [
       {
         "id": "LA-1",

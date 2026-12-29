@@ -1,5 +1,17 @@
 #!/usr/bin/env python3
-"""Build or verify the offline UI wheel bundle; only --build uses the network."""
+"""Build or verify the offline UI wheel bundle; only --build uses the network.
+
+The shipped UI wheels and `compose/ui_runtime/manifest.json` are generated runtime content, and
+they change only through this tool:
+
+  1. Change `TEXTUAL_PIN` in `launch/provision-venv.sh`, which owns the pin.
+  2. Run `python3 gates/build-ui-runtime.py --build` to regenerate the bundle (network).
+  3. `--check` and `--self-test` run offline, in the parity umbrella, and validate the exact
+     wheel inventory, metadata, hashes, licenses and isolated loading.
+
+`compose/instructions_ui_runtime.py` owns temporary extraction and release at run time; the CLI
+entrypoints activate it before any Rich or Textual import.
+"""
 from __future__ import annotations
 
 import argparse

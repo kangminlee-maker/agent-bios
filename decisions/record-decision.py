@@ -37,7 +37,9 @@ action in a session transcript carries its own timestamp, so elapsed time is a
 projection over those instants, not a quantity anyone measures or stores. This
 file keeps only the instant a decision was made; `--timeline` derives duration
 by reading the action stream. Storing a precomputed interval would put a derived
-value outside its source and freeze it at the moment of writing.
+value outside its source and freeze it at the moment of writing. Tokens are no
+measure of work volume either: billed output is mostly thinking that never
+reaches the transcript, so a figure written here would be a guess.
 
 `--timeline` splits a span into active and idle. Consecutive actions closer than
 IDLE_S apart are active: a main context waiting on a background task is working,
