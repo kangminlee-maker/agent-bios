@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
+import types
 import unittest
 from unittest import mock
 
@@ -81,14 +83,49 @@ print(module.textual_importable())
         self.assertIn("terminal_renders_textual()", renderer, "the launch path must ask the same function")
         self.assertNotIn("TERM", renderer)
 
-    def test_windows_offers_no_zsh_shell_connection(self):
-        # The connection edits a zsh startup file; on Windows it would change nothing a
-        # bare claude does, so the mode menu does not offer it there.
+    def test_every_system_offers_the_shell_connection(self):
+        # Install connects zsh and, on Windows, PowerShell, so a person the connection brought to
+        # the launcher finds the way to turn it off in the mode menu on either system.
         lines = (fixtures.SOURCE / "launch/agent-launch.py").read_text(encoding="utf-8").splitlines()
         offers = [i for i, line in enumerate(lines)
                   if "mode_options.append(MenuOption(SHELL_CONNECTION_OPTION" in line]
         self.assertEqual(1, len(offers))
-        self.assertEqual('if os.name != "nt":', lines[offers[0] - 1].strip())
+        self.assertEqual("if private_instructions_enabled():", lines[offers[0] - 3].strip())
+        self.assertFalse([line for line in lines[offers[0] - 2:offers[0]] if line.strip().startswith("if ")])
+
+    def test_the_shell_menu_says_which_shell_a_restore_left_out(self):
+        catalog = tomllib.loads((fixtures.SOURCE / "launch/i18n/en.toml").read_text(encoding="utf-8"))
+        rows = [{"shell": "Windows PowerShell 5.1", "why": "policy", "detail": "Restricted"},
+                {"shell": "PowerShell 7", "why": "signed", "detail": "C:\\profile.ps1"},
+                {"shell": "PowerShell 7", "why": "failed", "detail": "it did not start"}]
+        profiles = ["C:\\five\\profile.ps1", "C:\\seven\\profile.ps1"]
+
+        class Manager:
+            windows = True
+
+            def status(self):
+                return {"enabled": False, "startup_path": os.pathsep.join(profiles), "startup_paths": profiles,
+                        "needs_action": []}
+
+            def apply(self, action, dry_run=False):
+                return {"enabled": False, "changed_paths": [], "unconnected": rows, "needs_action": []}
+
+        module = types.SimpleNamespace(ShellIntegration=lambda **_: Manager(), ShellIntegrationError=RuntimeError)
+        with mock.patch.dict(sys.modules, {"shell_integration": module}), \
+                mock.patch.object(launcher, "t", side_effect=catalog.__getitem__), \
+                mock.patch.object(launcher, "choose", side_effect=["restore", "apply", "back"]) as asked, \
+                mock.patch.object(launcher, "_instructions_info") as told:
+            launcher.shell_connection_menu(None)
+        # Each edition's profile that holds the block is a line of its own.
+        self.assertEqual([catalog["shell.disabled"], *profiles],
+                         asked.call_args_list[0].kwargs["instructions_lines"])
+        said = told.call_args.args[2]
+        self.assertEqual(catalog["shell.unmade"], said[0])
+        self.assertIn("Windows PowerShell 5.1", said[1])
+        self.assertIn("execution policy: Restricted", said[1])
+        self.assertIn("C:\\profile.ps1", said[2])
+        self.assertIn("signature", said[2])
+        self.assertEqual("PowerShell 7 is not connected: it did not start", said[3])
 
 
 class LaunchConsistencyTests(unittest.TestCase):

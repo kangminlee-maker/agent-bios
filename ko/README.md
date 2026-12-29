@@ -117,10 +117,10 @@ Codex CLI 세션은 마지막 인자를 `codex`로 바꾸면 됩니다.
 전체 경로는 어느 터미널에서나 동작합니다. `agent-bios install`은 런처를
 `~/.local/bin`에 설치합니다. macOS·Linux 설치 명령은 이후에 여는 터미널을 위해 이
 디렉터리를 `PATH`에 추가하지만, 설치를 실행한 그 터미널과 npm·소스 설치에서는 셸이 찾지
-않을 수 있습니다. `PATH`에 들어 있으면 `agent-launch`를 그대로 입력할 수 있고,
-`agent-bios shell restore`를 실행하면 `claude`나 `codex`만 입력해도 런처가
-열립니다(`agent-bios shell remove`로 되돌립니다). 설치는 두 가지가 갖춰지지
-않았을 때 그 사실을 알려줍니다.
+않을 수 있습니다. `PATH`에 들어 있으면 `agent-launch`를 그대로 입력할 수 있습니다.
+zsh와 PowerShell에서는 설치가 셸도 연결합니다. 그러면 `claude`나 `codex`만 입력해도
+런처가 열립니다(`agent-bios shell remove`로 끄고, `agent-bios shell restore`로 다시
+켭니다). 설치는 이 디렉터리가 `PATH`에 있는지와 셸 연결을 어떻게 했는지 알려줍니다.
 
 1. Builder 프리셋이나 **Custom**을 선택합니다.
 2. 모델·리뷰·권한을 확인합니다. **일부 프리셋은 권한 우회를 요청**하므로 프로젝트에 맞게 선택하세요.
@@ -145,9 +145,10 @@ Bash와 Python 3.12 이상이 필요하며, 소스를 받는 데 Node/npm은 필
 
 </details>
 
-일반 `claude`·`codex` 명령에는 지침이 자동 추가되지 않습니다.
-선택적인 [zsh 셸 연결](../docs/advanced-launch.md#optional-shell-connection)을 켜면
-인자 없는 대화형 명령을 런처로 연결할 수 있습니다. 기존 전역 설치가 있다면
+인자를 붙이거나 스크립트에서 부른 `claude`·`codex`, 그리고
+[셸 연결](../docs/advanced-launch.md#shell-connection)이 없는 셸의 `claude`·`codex`는
+CLI를 그대로 실행하며 지침이 추가되지 않습니다. 설치가 셸을 연결한 곳(zsh,
+PowerShell)에서는 `claude`나 `codex`만 입력하면 런처가 열립니다. 기존 전역 설치가 있다면
 [마이그레이션 안내](../docs/recovery.md#ownership-and-legacy-migration)를 먼저 확인하세요.
 
 ### Codex 앱에서

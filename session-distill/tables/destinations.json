@@ -325,17 +325,17 @@
         {
           "override": "AGENT_BIOS_STATE_DIR",
           "class": "install_roots",
-          "derived_at_line": 30
+          "derived_at_line": 80
         },
         {
           "override": "HOME",
           "class": "personal_layers",
-          "derived_at_line": 28
+          "derived_at_line": 78
         },
         {
           "override": "ZDOTDIR",
           "class": "launcher_shell_integration",
-          "derived_at_line": 29
+          "derived_at_line": 79
         }
       ],
       "fallbacks": [
@@ -349,7 +349,7 @@
         }
       ],
       "fallback_source": "launch/shell_integration.py",
-      "$comment": "Owns the shell connection: the .zshrc block under ZDOTDIR and the receipt and backups under the state root.",
+      "$comment": "Owns the shell connection: the .zshrc block under ZDOTDIR, on Windows the block in each PowerShell edition's profile at the path that edition reports for $PROFILE (no override names it), and the receipt and backups under the state root.",
       "release_1_invoked": false
     },
     {

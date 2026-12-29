@@ -786,7 +786,7 @@ AUTHOR_SIDE_FILES = {
     "compose/test_instructions_install.py": "author-side private installation and migration tests",
     "compose/test_instructions_session.py": "author-side session activation and pin tests",
     "compose/test_instructions_native.py": "author-side native opt-in and immutable plugin integration tests",
-    "compose/test_instructions_shell.py": "author-side optional shell lifecycle and recovery tests",
+    "compose/test_instructions_shell.py": "author-side shell connection lifecycle and recovery tests",
     "compose/test_instructions_understand.py": "author-side learning bundle and discovery provenance tests",
     "compose/test_instructions_understand_ui.py": "author-side learning session launcher and trophy UI tests",
     "learn/build-promotions.py":

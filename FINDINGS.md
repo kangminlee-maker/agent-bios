@@ -980,3 +980,99 @@ Alternatives:
 - The launch folder is read back before it is renamed, as the snapshot and the release are, so that a
   scanner is done with its files by then.
 - It stays.
+
+
+## F-79 — the shell connection is not in every shell, and in PowerShell it reads the typed line
+
+Install connects the person's shell so that `claude` or `codex` typed alone opens the launcher
+(`launch/shell_integration.py`, `docs/advanced-launch.md` § Shell connection): a block in `.zshrc`, and on
+Windows a block in the profile of each PowerShell edition. The PowerShell block defines no command and
+binds no key. It wraps `PSConsoleHostReadLine`, the function a PowerShell console calls for each line a
+person types and which PSReadLine defines: a line that is one of the two names alone is returned as
+`agent-launch <name>`, and every other line as it was read. After install writes a profile it starts that
+edition once, in a console that is not shown, and keeps the block only if that session reads its lines
+through the connection.
+
+The Windows qualification (`packages/windows/script-smoke.py` `connection`) runs this on Windows PowerShell
+5.1 with PSReadLine 2.0.0 and on PowerShell 7 with PSReadLine 2.4.5: it opens a session of each edition in a
+console of its own and writes key events to it. With the block, `claude`, `Claude` and `codex` alone start
+the launcher, also when the line is recalled from the history and under a profile that gives the Enter key
+a handler of its own; a call with arguments, among them a standalone `--`, an unquoted list and a
+single-dash argument with a colon, reaches the CLI as typed, with its piped input and with `$?` false
+after a status of 7; `AGENT_LAUNCH_TUI=0` makes the bare name run the CLI; and a function the person names
+`claude` runs in the launcher's place. Without the block every one of those lines reaches the CLI.
+
+Not covered:
+
+- Shells without a connection: bash and fish, cmd.exe and Git Bash. Install says so and names
+  `agent-launch claude`. zsh is recognised by `$SHELL`, so a person whose login shell is another one and who
+  starts zsh by hand is told there is no connection; `agent-bios shell restore` connects them.
+- A person's own `claude` or `codex` in zsh. The zsh connection takes the two names
+  (`launch/agent-launch.zsh`): an alias of the person's under either name is turned off and a function is
+  replaced, before each command, where the PowerShell block leaves a person's alias or function in
+  control. The options the alias added and what the function did around the CLI no longer apply, and
+  nothing on the screen says so; `shell-shadow.log` under the state directory holds one line for each name
+  in each shell. Up to 0.21.6 only a person who asked for the connection met this, and an update now
+  connects whoever has no choice recorded. `agent-bios shell remove` takes the connection out, and a new
+  terminal has the alias or the function again.
+- A PC whose execution policy refuses scripts: `Restricted`, `AllSigned`, or no scope defined, which is how
+  Windows PowerShell 5.1 comes on a Windows client. Install writes nothing for that edition and says so. A
+  policy that turns to refusing after the block was written makes each new window print PowerShell's own
+  refusal of the profile, until `agent-bios shell remove`.
+- A PowerShell window whose lines PSReadLine does not read: the PowerShell ISE, a session started for a
+  screen reader, a session held to the constrained language mode, and a host other than the console. The
+  block does nothing there, and install reports the edition as not connected where its one session shows
+  it.
+- What a profile does to `PSConsoleHostReadLine` after the block. A line that defines it anew takes the
+  connection off, and nothing reports that: install starts an edition only when it writes that edition's
+  profile. A line that wraps it and calls the one it found keeps the connection, and install's session,
+  which looks at the outermost function, reports that edition as not connected and puts its profile back.
+  An editor's terminal integration wraps the function after the profile has run; that was run with a
+  wrapper of the same shape, not with an editor.
+- A session into another computer or another process (`Enter-PSSession`, `Enter-PSHostProcess`). The
+  block returns the line as read where `$Host.IsRunspacePushed` is true. The property reads false in the
+  typed sessions of both editions; a session where it is true has not been run.
+- A profile that waits for an answer when it loads. The session install starts on it does not end, install
+  ends it at 60 seconds, and that edition is reported as not connected with its profile put back. A program
+  such a profile started stays running until it ends by itself.
+- A profile that someone writes while install has its edition started on it. Their bytes stand. Where that
+  session did not read its lines through the connection, the block stays in the profile with its row in the
+  record, `agent-bios shell` shows the edition as connected, and `agent-bios shell remove` takes the block
+  out.
+- The real launcher's menu opening from the typed line. The qualification puts a launcher that writes its
+  arguments down first on `PATH`, and no automated check drives the menu from a typed `claude`. A person's
+  own terminal program and PSReadLine releases other than the two above have not been run either.
+- A profile under a Documents folder that a sync service carries to another PC. The block holds no path, so
+  on a PC without agent-bios it finds no launcher and leaves every line as typed. The record stays on the PC
+  that wrote the block: removing or uninstalling there takes the block away from the other PC too, and an
+  agent-bios of another release on the other PC reads the block as edited and leaves it.
+- The line that says what install did, on an update by the one-line commands. `packages/posix/install.sh`
+  and the Windows bootstrap refresh the work environment without showing its output, so an update that
+  connects a shell, or finds it turned off, prints nothing about it; `agent-bios shell` shows the state.
+- An install of an earlier release over a state directory that holds the off record. That release reads
+  any record as a receipt of a zsh connection and refuses with `shell connection receipt does not match
+  HOME/ZDOTDIR`; `agent-bios shell restore` of this release leaves a receipt it reads.
+
+Alternatives:
+
+- A connection for bash and fish, by the same block and record in their startup files.
+- In zsh, leaving a name to the person's own alias or function where their startup files define it before
+  the block, as the PowerShell block does: for a connection install makes by default alone, or for every
+  connection. Weighed 2026-12-29 and not taken: the zsh connection keeps both names, and
+  `docs/advanced-launch.md` § Shell connection and the release note say what that does to an alias or a
+  function of the person's.
+- On Windows, a command file named `claude` ahead of the CLI on `PATH` in place of the profile block. It
+  would serve every shell under every execution policy; it takes the order of `PATH` as something agent-bios
+  owns, and every call would pass through it.
+- On Windows, functions named `claude` and `codex` in the profile in place of the line-reading function.
+  They serve a bare name typed in a script as well. Measured on both editions, 2026-12-28, with the CLI as
+  a program and as a command file: PowerShell binds a function's arguments by its own rules, so
+  `claude mcp add x -- npx -y pkg` reached the CLI without its `--` and `Bash,Read` as two arguments, and
+  `$?` was true after a failed call.
+- On Windows, a handler on the Enter key of PSReadLine in place of the line-reading function: the line
+  turns into `agent-launch claude` on the screen and in the history. Measured on both editions,
+  2026-12-28: it carries every line above where Enter has its standard binding. A profile that gives Enter
+  a handler of its own has to be left unconnected, and a profile line that sets the edit mode after the
+  block puts Enter back to its standard binding without a report.
+- The one-line update commands print the connection's line from the refresh they run.
+- It stays.

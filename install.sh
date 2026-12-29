@@ -171,9 +171,9 @@ agent-bios — manage private instructions content for explicitly activated sess
   agent-bios app session off   stop future delivery; earlier context requires a new task to exclude
   agent-bios app desktop       write the Claude Desktop extension file; you install it in Desktop
   agent-bios understand  list instructions learning bundles; --help shows session/discovery commands
-  agent-bios shell       show the optional zsh connection status
+  agent-bios shell       show the shell connection status (zsh; PowerShell on Windows)
   agent-bios shell restore   make bare claude/codex open the launcher TUI
-  agent-bios shell remove    return bare claude/codex to their native CLI
+  agent-bios shell remove    return bare claude/codex to their native CLI; later installs keep it off
   agent-bios migrate     preview legacy global cleanup; --apply --yes applies it
   agent-bios reset       preview reset; --apply --yes --expected-revision REV applies it
   agent-bios verify      verify the private runtime, baseline, and managed files
@@ -197,9 +197,10 @@ Launcher (run in an interactive terminal):
   agent-launch --understand BUNDLE claude   start an instruction understanding session
   agent-launch --preset balanced claude   launch with a named preset
 
-Shell connection is opt-in and changes only zsh startup wiring, not global
-AGENTS.md/CLAUDE.md. Restore/remove it from the TUI's Shell connection menu or
-the commands above. After restoring, open a new terminal or reload .zshrc.
+Install makes the shell connection when your shell is zsh and you have not turned
+it off. It changes only zsh startup wiring, not global AGENTS.md/CLAUDE.md.
+Restore/remove it from the TUI's Shell connection menu or the commands above.
+After restoring, open a new terminal or reload .zshrc.
 
 Flags: --dry-run       print actions without changing anything
        --interactive open the Textual installation wizard (default)

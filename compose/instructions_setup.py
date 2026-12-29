@@ -122,7 +122,7 @@ def dependency_inventory(repo: Path, environ: dict[str, str] | None = None, *,
             reason=f"Use the official installer, or install npm with Node.js {minimum}+ and rerun setup.")
     for identifier, title, role, purpose in (
         ("git", "Git", "workflow", "Clone updates, worktrees, and version-control workflows."),
-        ("zsh", "zsh", "optional shell connection", "Optional interception of bare host commands."),
+        ("zsh", "zsh", "shell connection", "Opens the launcher when claude or codex is typed alone in zsh."),
     ):
         path = paths[identifier]
         add(identifier, title, role, purpose, path=path, argv=[path, "--version"] if path else None,
@@ -241,12 +241,13 @@ def format_setup_result(result: dict[str, Any], language: str = "en", *, interfa
         return t("Use the returned review_id with agent-bios setup status or agent-bios setup resume before continuing.")
 
     def reachability_lines() -> list[str]:
-        """Name the two ways a finished install still cannot be reached.
+        """Say how the launcher is reached once the install is done.
 
         install() leaves a launcher in a directory the caller's PATH may not
-        carry, and the shell connection that reaches it for bare host commands is
-        opt-in. Neither is visible in the installed tree, so a summary that omits
-        them reports a success the caller cannot use. Absent facts say nothing.
+        carry, and whether typing a host's name alone opens it turns on the shell
+        connection: in place, turned off by the person, absent for their shell, or
+        left out for a reason. None of that is visible in the installed tree, so
+        the summary names each. Absent facts say nothing.
         """
         reach = result.get("launcher") or {}
         lines: list[str] = []
@@ -255,8 +256,28 @@ def format_setup_result(result: dict[str, Any], language: str = "en", *, interfa
                            path=str(reach.get("path")), directory=str(reach.get("directory"))))
             lines.append(t("Add {directory} to the PATH in your shell startup file, or run the launcher by its full path.",
                            directory=str(reach.get("directory"))))
-        if reach.get("shell_connected") is False:
-            lines.append(t("Typing claude or codex alone does not open the launcher: the optional shell connection is off. Turn it on with agent-bios shell restore."))
+        connection = reach.get("shell_connection") or {}
+        state, rows = connection.get("state"), connection.get("unconnected") or []
+        if state == "connected":
+            lines.append(t("Typing claude or codex alone in a new terminal opens the launcher: the shell connection is in {files}. Turn it off with agent-bios shell remove.",
+                           files=", ".join(str(path) for path in connection.get("startup_paths") or [])))
+        elif state == "off":
+            lines.append(t("Typing claude or codex alone starts that CLI itself: you turned the shell connection off. Turn it on with agent-bios shell restore."))
+        elif state == "none":
+            lines.append(t("Typing claude or codex alone starts that CLI itself: there is no shell connection for this shell. Open the launcher with agent-launch claude or agent-launch codex."))
+        elif state == "not_connected" and not rows:
+            lines.append(t("Typing claude or codex alone starts that CLI itself: the shell connection is not in place. Connect it with agent-bios shell restore, or open the launcher with agent-launch claude."))
+        for row in rows:
+            shell, detail = str(row.get("shell") or "The shell"), str(row.get("detail") or "")
+            if row.get("why") == "policy":
+                lines.append(t("{shell} is not connected: PowerShell on this PC does not run script files (execution policy: {policy}). Open the launcher with agent-launch claude. Once you have allowed local scripts yourself, agent-bios shell restore connects it.",
+                               shell=shell, policy=detail))
+            elif row.get("why") == "signed":
+                lines.append(t("{shell} is not connected: its profile {path} carries a signature and is left as it is. Open the launcher with agent-launch claude.",
+                               shell=shell, path=detail))
+            else:
+                lines.append(t("{shell} is not connected: {reason}. Open the launcher with agent-launch claude; once that is settled, agent-bios shell restore connects it.",
+                               shell=shell, reason=detail))
         return lines
 
     if result.get("cancelled"):

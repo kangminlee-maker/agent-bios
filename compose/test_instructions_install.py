@@ -151,7 +151,9 @@ class InstructionsInstallTests(_InstallerFixture):
         self.assertEqual(str(bin_root / "agent-launch"), absent["path"])
         self.assertEqual(str(bin_root), absent["directory"])
         self.assertFalse(absent["on_path"])
-        self.assertIs(False, absent["shell_connected"])
+        # This home's shell has no connection, and reporting writes none.
+        self.assertEqual({"state": "none", "startup_paths": [], "unconnected": []}, absent["shell_connection"])
+        self.assertFalse((self.state / "runtime" / "shell-connection.json").exists())
         for path in (f"/usr/bin:{bin_root}", f"{bin_root}/", f"{bin_root}//"):
             reachable = InstructionsInstaller(self.repo, {**self.env, "PATH": path}).launcher_reachability()
             self.assertTrue(reachable["on_path"], path)

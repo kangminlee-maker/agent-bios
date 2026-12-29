@@ -88,7 +88,7 @@ P1/P4/P6) — anchored at `compose/instructions_install.py InstructionsInstaller
 | Gate | asserts ← | **unguarded** | Runtime private verification and instructions tests check private writes |
 | PayloadEntry | owes_entry → | derived | check-package.sh greps real $REPO references rather than holding a list |
 | StateArtifact | projects_to → | partial | Private installation writes its ownership record, baseline reference and status |
-| ShellInterception | lockstep_with ← | partial | Optional shell restore owns the shell.zsh script and receipt; its bounded .zshrc block remains a user-owned region |
+| ShellInterception | lockstep_with ← | partial | The shell connection owns the shell.zsh script and receipt; its bounded block in .zshrc or a PowerShell profile remains a user-owned region |
 
 ### Verification checklist
 

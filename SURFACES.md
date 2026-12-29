@@ -105,11 +105,15 @@ installs global instructions nor enables native instructions hooks or agents.
   ownership checks in `compose/instructions_install.py`, session projection in
   `compose/instructions_session.py`, and launch-plan projection in
   `launch/agent-launch.py`. The accepted install plan writes its own `agent-launch`
-  entrypoint but does not replace `codex` or `claude` by default. The optional
-  `launch/shell_integration.py` owner restores/removes the shell connection from
-  the CLI and root TUI, reusing `launch/agent-launch.zsh` with native argument
-  passthrough and no added permission flags. It owns only its `.zshrc` block and
-  managed script; global instruction files are outside its write set.
+  entrypoint and does not replace the `codex` or `claude` programs. The
+  `launch/shell_integration.py` owner makes the shell connection at install where
+  the record holds no choice, and restores/removes it from the CLI and root TUI: a
+  bare interactive `claude` or `codex` opens the launcher, and every other call
+  reaches the CLI with native argument passthrough and no added permission flags.
+  zsh reuses `launch/agent-launch.zsh`; PowerShell gets a block in the profile
+  that wraps the function reading each typed line and defines no command. It owns
+  only its marked block in `.zshrc` or a PowerShell profile and its managed zsh
+  script; global instruction files are outside its write set.
   `SetupController` in `compose/instructions_setup.py` owns the reviewed setup plan and
   `compose/instructions_setup_ui.py` renders it; neither classifies imported content or
   activates a model session.

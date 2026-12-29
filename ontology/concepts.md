@@ -252,8 +252,8 @@ the entity relation, and neither half is currently gated.
 otherwise user-owned native state. Default private installation preserves global
 instructions, settings, and discovery directories. Explicit app registration owns
 only its verified discovery link through `compose/instructions_app.py`; it carries no
-selected instructions body and disables implicit invocation. Optional shell connection owns
-only its marked `.zshrc` span and managed script through
+selected instructions body and disables implicit invocation. The shell connection owns
+only its marked span in `.zshrc` or in a PowerShell profile, and its managed zsh script, through
 `launch/shell_integration.py`. Explicit migration can retire proven
 agent-bios spans the global installer wrote, imports, and registrations while preserving other content.
 Every region writer needs a corresponding scoped removal and conflict check.
