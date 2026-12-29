@@ -65,6 +65,22 @@ with tempfile.TemporaryDirectory(prefix='agent-bios 한글 공백 ') as temp:
     assert bridge_status['enabled'] is False
     assert cli('app', 'unregister', '--json')['registered'] is False
     checks.append('app bridge junction registration and explicit-off status')
+    # App defaults: on for both hosts, kept through an install, and off gives each file back.
+    states = lambda result: {host: entry['state'] for host, entry in result['hosts'].items()}
+    turned = cli('app', 'defaults', 'use', '--json')
+    assert states(turned) == {'claude': 'on', 'codex': 'on'}, turned
+    agents = home/'.codex/AGENTS.md'; settings = home/'.codex/config.toml'
+    assert agents.read_bytes().startswith(b'NATIVE KEEP\n<!-- agent-bios app defaults')
+    assert b'[agents.frontier]' in settings.read_bytes() and (home/'.claude/rules/agent-bios.md').is_file()
+    assert cli('install','--non-interactive')['stored']
+    kept = cli('app', 'defaults', 'status', '--json')
+    assert states(kept) == {'claude': 'on', 'codex': 'on'}, kept
+    stopped = cli('app', 'defaults', 'off', '--json')
+    assert states(stopped) == {'claude': 'off', 'codex': 'off'}, stopped
+    assert agents.read_bytes() == b'NATIVE KEEP' and not settings.exists()
+    assert not (home/'.claude/rules').exists() and not (home/'.claude/agents').exists()
+    assert not (home/'state/runtime/app-defaults.json').exists()
+    checks.append('app defaults on for both hosts, kept through an install, and off restores each file')
     ui_probe = 'import sys;sys.path.insert(0,sys.argv[1]);from pathlib import Path;from instructions_ui_runtime import activate_ui_runtime;activate_ui_runtime(Path(sys.argv[2]));from instructions_ui import InstructionsStudio;print("UI imports OK")'
     run([app/'python/python.exe', '-X', 'utf8', '-c', ui_probe, app/'package/compose', app/'package'],env=env)
     checks.append('bundled terminal UI imports without external Python dependencies')

@@ -864,6 +864,35 @@ class InstructionsInstaller:
         except (OSError, RuntimeError) as exc:
             return {"changed": False, "needs_action": [str(exc)]}
 
+    def _app_defaults(self):
+        try:
+            from .instructions_app import AppDefaults
+        except ImportError:
+            from instructions_app import AppDefaults
+        return AppDefaults(self.repo, self.env)
+
+    def _refresh_app_defaults(self, result: dict[str, Any]) -> None:
+        """After the install is committed, app defaults that are on follow it. A refused host
+        is reported with its reason and leaves the install a success."""
+        refreshed = self._app_defaults().refresh()
+        if refreshed["hosts"]:
+            result["app_defaults"] = refreshed
+
+    def _remove_app_defaults(self, dry_run: bool) -> dict[str, Any] | None:
+        """`app defaults off` for a step that removes the product: its result, or None where
+        app defaults are off. A host it refuses stops the step."""
+        try:
+            manager = self._app_defaults()
+            if not os.path.lexists(manager.record):
+                return None
+            result = manager.off(dry_run=dry_run)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise InstallError(str(exc)) from exc
+        refused = [entry["reason"] for entry in result["hosts"].values() if entry["state"] == "refused"]
+        if refused:
+            raise InstallError("app defaults cannot be removed: " + "; ".join(refused))
+        return result
+
     def setup_extras(self, plan: dict[str, Any], dry_run: bool = False) -> dict[str, Any]:
         try:
             from .instructions_import import capture
@@ -1067,6 +1096,7 @@ class InstructionsInstaller:
             raise
         if not nested:
             result["shell_connection"] = self._connect_shell()
+            self._refresh_app_defaults(result)
         return result
 
     def _finish_install_transaction(self, journal: Path, data: dict[str, Any], store: Any,
@@ -1291,6 +1321,7 @@ class InstructionsInstaller:
             if not _inside(release, self.runtime / "releases") or release.is_symlink() or not release.is_dir():
                 raise InstallError("private install record has unsafe package root")
             self._validate_owned_record(record, release)
+        self._remove_app_defaults(True)  # A refusal here stops the uninstall before it removes anything.
         shell_removed: list[str] = []
         try:
             manager = self._shell_manager()
@@ -1299,9 +1330,12 @@ class InstructionsInstaller:
                 shell_removed = manager.apply("forget", dry_run)["changed_paths"]
         except (OSError, RuntimeError) as exc:
             raise InstallError(str(exc)) from exc
+        removal = self._remove_app_defaults(dry_run)
+        app_defaults = {"app_defaults": removal} if removal else {}
         if record is None:
             app = self._app_lifecycle("remove", dry_run)
-            return {"removed": shell_removed, "preserved": ["no private install record"], "app_bridge": app}
+            return {"removed": shell_removed, "preserved": ["no private install record"], "app_bridge": app,
+                    **app_defaults}
         removed: list[str] = list(shell_removed)
         preserved: list[str] = []
         for entry in [record.get("launcher"), *(record.get("config_files") or [])]:
@@ -1330,7 +1364,7 @@ class InstructionsInstaller:
         # not enumerated or deleted here.  No whole state-root removal occurs.
         app = self._app_lifecycle("remove", dry_run)
         return {"removed": removed, "preserved": preserved, "app_bridge": app,
-                "retained": [str(self.user_root), str(self.state_root / "sessions")]}
+                "retained": [str(self.user_root), str(self.state_root / "sessions")], **app_defaults}
 
     def _reset_layout(self, record: dict[str, Any], release: Path) -> tuple[list[Path], Path, Path, list[tuple[Path, bytes, int]]]:
         local = [self.launch_root / name for name in ("presets.local.toml", "review-methods.local.toml", "launcher.local.toml")]
@@ -1369,10 +1403,13 @@ class InstructionsInstaller:
         secret_before = self._file_version(secret, allow_bytes=False)
         pending = pending_status(self.state_root)
         learning = self._learning_versions()
+        removal = self._remove_app_defaults(True)
+        app_defaults = {"app_defaults": removal} if removal else {}
         fingerprint = hashlib.sha256(_canonical({"record": _sha256(self.record_path), "runtime": self._file_version(self.runtime / "state.json"),
                                                  "user": self._file_version(self.user_root / "state.json"), "targets": targets,
-                                                 "secret": secret_before, "learning": learning, "pending": pending["transactions"]})).hexdigest()
-        return {"preview": True, "expected_revision": fingerprint, "pending": pending,
+                                                 "secret": secret_before, "learning": learning, "pending": pending["transactions"],
+                                                 **app_defaults})).hexdigest()
+        return {"preview": True, **app_defaults, "expected_revision": fingerprint, "pending": pending,
                 "archive": [entry["path"] for entry in targets if entry["archive"] and entry["before"]["exists"]],
                 "delete_without_archive": [str(secret)] if secret_before["exists"] else [],
                 "restore_defaults": [entry["path"] for entry in targets if not entry["archive"]],
@@ -1442,6 +1479,9 @@ class InstructionsInstaller:
             if not (self._matches_version(secret, prior) or not secret.exists()):
                 raise InstallError("reset token changed; obtain a fresh preview")
             release = Path(self._old_record()["package_root"])
+            removal = self._remove_app_defaults(False)
+            if removal:
+                data["app_defaults"] = removal
             archive = Path(data["archive"])
             data.update({"state": "APPLYING", "phase": "archive"}); _atomic_json(journal, data)
             for entry in targets:
@@ -1466,7 +1506,8 @@ class InstructionsInstaller:
                 elif secret.exists():
                     raise InstallError("reset token changed; obtain a fresh preview")
             data.update({"state": "COMMITTED", "phase": "complete", "committed_at": int(time.time())}); _atomic_json(journal, data)
-            return {"preview": False, "reset": data["result"], "archive": data["archive"], "retained": data["retained"], "recovered": True}
+            return {"preview": False, "reset": data["result"], "archive": data["archive"], "retained": data["retained"], "recovered": True,
+                    **({"app_defaults": data["app_defaults"]} if "app_defaults" in data else {})}
         except BaseException as exc:
             data.update({"state": "NEEDS_RECOVERY", "error": type(exc).__name__}); _atomic_json(journal, data); raise
 
@@ -2082,6 +2123,7 @@ class InstructionsInstaller:
         # The private install this migration ends in connects the shell as any install does, once
         # the startup files the migration cleaned are no longer held to their journaled state.
         result["shell_connection"] = self._connect_shell()
+        self._refresh_app_defaults(result)
         return result
 
     @_serialized

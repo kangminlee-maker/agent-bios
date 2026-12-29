@@ -183,6 +183,28 @@ outside the session's working directory, so project scope stays excluded there t
 Windows and `roots/list` are unverified. Local tests do not establish that a given Desktop
 version loads the bundle.
 
+## App defaults
+
+`agent-bios app defaults` writes into the host configuration that sessions started
+without the launcher read; `compose/instructions_app.py` is the writer. It relies on
+these host behaviours:
+
+- Claude Code reads a rule in the user `rules/` folder and agents in the user `agents/`
+  folder, in a CLI session and in the desktop app's Code tab, and a child agent reads
+  the rule too. A launcher session needs the per-call `claudeMdExcludes` to leave one
+  rule file out and `--disallowedTools "Agent(<name>)"` to refuse an agent type.
+- Codex reads the home `AGENTS.md`, and a role under `[agents.<name>]` with
+  `description` and `config_file` in the home `config.toml`, in the CLI and in the
+  desktop app. The desktop app's threads do not receive `developer_instructions` from
+  that file, which is why the selection text is carried by `AGENTS.md`. Where
+  `AGENTS.override.md` is in the home, Codex leaves `AGENTS.md` unread.
+- Codex's `project_doc_max_bytes`, 32,768 by default, cuts project instruction files
+  only; above it a session shows one warning line that counts the home file too.
+
+Measured on Claude Code 2.1.358, Codex CLI 0.180.0 and both desktop apps, 2026-12-29
+(`FINDINGS.md` F-80). The desktop apps' versions were not recorded, and no test here
+starts an app.
+
 ## Instruction import
 
 Local instruction import also needs no model SDK or parser framework. Standard-library

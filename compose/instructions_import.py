@@ -23,8 +23,10 @@ import tempfile
 from typing import Any
 
 try:
+    from instructions_session import APP_DEFAULTS_BLOCK_CLOSE, APP_DEFAULTS_BLOCK_OPEN
     from instructions_store import InstructionsStoreError, ValidationError, _canonical, _digest, _utcnow
 except ImportError:
+    from .instructions_session import APP_DEFAULTS_BLOCK_CLOSE, APP_DEFAULTS_BLOCK_OPEN
     from .instructions_store import InstructionsStoreError, ValidationError, _canonical, _digest, _utcnow
 
 
@@ -124,7 +126,29 @@ def discover(environ: dict[str, str] | None = None,
     return {"sources": sources, "omitted": omitted}
 
 
+def _own_text(text: str) -> str:
+    """`text` without the block app defaults keeps in it, from its first line to its last. The
+    block is the product's and changes without the person, so it is no part of their source."""
+    def bare(line: str) -> str:
+        return line.removeprefix("\ufeff").rstrip("\r\n")
+
+    lines, kept, index = text.splitlines(keepends=True), [], 0
+    while index < len(lines):
+        if bare(lines[index]) == APP_DEFAULTS_BLOCK_OPEN:
+            close = next((at for at in range(index + 1, len(lines))
+                          if bare(lines[at]) == APP_DEFAULTS_BLOCK_CLOSE), None)
+            if close is not None:
+                if lines[index].startswith("\ufeff"):
+                    kept.append("\ufeff")
+                index = close + 1
+                continue
+        kept.append(lines[index])
+        index += 1
+    return "".join(kept)
+
+
 def _read_source(source: dict[str, Any]) -> tuple[bytes, str]:
+    """The person's own text in the file, as bytes and as text."""
     path = _safe_source_path(source)
     directories = []
     try:
@@ -155,7 +179,8 @@ def _read_source(source: dict[str, Any]) -> tuple[bytes, str]:
         _safe_source_path(source)
         if version(before) != version(after) or version(after) != version(path.stat()):
             raise ValidationError("instruction source changed while being read")
-        return body, body.decode("utf-8")
+        text = _own_text(body.decode("utf-8"))
+        return text.encode("utf-8"), text
     except (OSError, UnicodeError) as exc:
         raise ValidationError(f"cannot capture instruction source: {path}: {exc}") from exc
     finally:

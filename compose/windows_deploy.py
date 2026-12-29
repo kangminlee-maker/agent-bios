@@ -836,8 +836,11 @@ class Deployment:
             with self._private_installer(binding) as installer:
                 if hasattr(installer, "_active_intents") and installer._active_intents():
                     raise DeploymentError("active instructions activation requires completion before application removal")
-                installer.uninstall()
+                report = installer.uninstall() or {}
             retained = self.integration.remove(self.root, platform)
+            # App default files the person changed stay, and the result names them.
+            for entry in (report.get("app_defaults") or {}).get("hosts", {}).values():
+                retained.extend(entry.get("kept", []))
             for relative, digest in commands.items():
                 path = self.root / relative
                 reject_symlink_ancestors(path)

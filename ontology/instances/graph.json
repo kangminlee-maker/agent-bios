@@ -469,7 +469,7 @@
       ],
       "guard": "partial",
       "anchor": "launch/shell_integration.py, compose/instructions_install.py, codex/config-additions.toml, compose/instructions_app.py, compose/app_bridge/agents/openai.yaml",
-      "desc": "A bounded managed span or discovery entry in user-owned native state: the shell connection's block and explicit app bridge registration; globals remain preserved outside explicit migration cleanup",
+      "desc": "A bounded managed span or discovery entry in user-owned native state: the shell connection's block, explicit app bridge registration, and the recorded lines app defaults add to the Codex home's config.toml and AGENTS.md; other text in those files is preserved",
       "evidence": "allow_implicit_invocation: false"
     },
     {
@@ -1754,6 +1754,12 @@
         "canonical_term": "**Instructions**",
         "trigger": "—",
         "bindings": "`agent-bios instructions`, Instructions Studio, `compose/instructions_catalog.py`, `compose/instructions_store.py`, `compose/instructions.py`, `compose/instructions_ui.py`, `compose/instructions_import.py`, `compose/instructions_app.py`, and their `launch/agent-launch.py` clients. Legacy command/module/env aliases and schema-v1 physical storage remain explicit compatibility interfaces; see `docs/instructions-compatibility.md`."
+      },
+      {
+        "concept": "One launcher preset's child tiers and the saved instruction selection, written into a host's user configuration for sessions started without the launcher; off until a person turns it on. Distinct from a launch (one session, per call) and from the app bridge (one task, on request)",
+        "canonical_term": "**app defaults**",
+        "trigger": "—",
+        "bindings": "`agent-bios app defaults use` / `status` / `off`, `AppDefaults` in `compose/instructions_app.py`, `app_default_delivery` and `app_default_session_args` in `compose/instructions_session.py`, state-root `runtime/app-defaults.json` and `runtime/app-defaults/`, `SURFACES.md` \"App defaults\""
       },
       {
         "concept": "A finite guided dialogue about why a coherent instruction bundle exists, its context, mechanisms and limits. Distinct from session learning (capture) and session distill (mining): compact entry guidance and requested pages expose pinned effective instructions as learning data; supporting guides are references, not an unbounded question queue. A meaningful user-first discovery may save a requested-only personal note and unlock a persistent UI trophy; semantic originality remains a judgment, not a provenance-check claim",
