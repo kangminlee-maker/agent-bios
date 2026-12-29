@@ -177,7 +177,7 @@
 
     <owl:Class rdf:about="http://agent-bios.local/ontology/agent-bios/UserOwnedFileRegion">
         <rdfs:label>UserOwnedFileRegion</rdfs:label>
-        <rdfs:comment>A bounded managed span or discovery entry in user-owned native state: the shell connection's block and explicit app bridge registration; globals remain preserved outside explicit migration cleanup. On 2 route(s): migrate, shell-connection; guard partial</rdfs:comment>
+        <rdfs:comment>A bounded managed span or discovery entry in user-owned native state: the shell connection's block, explicit app bridge registration, and the recorded lines app defaults add to the Codex home's config.toml and AGENTS.md; other text in those files is preserved. On 2 route(s): migrate, shell-connection; guard partial</rdfs:comment>
         <ont:icon>🔀</ont:icon>
         <ont:color>#7719AA</ont:color>
     </owl:Class>

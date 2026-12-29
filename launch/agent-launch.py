@@ -1654,7 +1654,8 @@ def deep_review_text() -> str:
     ) + "."
 
 
-def reviewer_argv(host: str, executable: str, model: str, effort: str, folder: str) -> list[str]:
+def reviewer_argv(host: str, executable: str, model: str, effort: str, folder: str,
+                  excluded: str | None = None) -> list[str]:
     """The whole command line of one reviewer on `host`, working in `folder`.
 
     Both hosts give a reviewer the same reach: files readable anywhere, writes inside its
@@ -1668,7 +1669,8 @@ def reviewer_argv(host: str, executable: str, model: str, effort: str, folder: s
     Claude: the permission mode named here, so the user's default mode decides nothing,
     REVIEWER_TOOLS and nothing else, no configured tool servers, no session file,
     CLAUDE_REVIEWER_SETTINGS, and the shell sandboxed wherever Claude Code has a sandbox —
-    on native Windows it has none, and there the tool list stands alone."""
+    on native Windows it has none, and there the tool list stands alone. `excluded` is an
+    instruction file a Claude reviewer leaves out, the app default text."""
     if host == "codex":
         return [
             executable, "exec", "-s", "workspace-write", "-C", folder,
@@ -1687,6 +1689,8 @@ def reviewer_argv(host: str, executable: str, model: str, effort: str, folder: s
         settings = dict(CLAUDE_REVIEWER_SETTINGS)
         if os.name != "nt":
             settings["sandbox"] = CLAUDE_REVIEWER_SANDBOX
+        if excluded:
+            settings["claudeMdExcludes"] = [excluded]
         return argv + ["--settings", json.dumps(settings, separators=(",", ":"))]
     raise LaunchError(
         f"no reviewer runs on host {host!r}; known hosts: {', '.join(LAUNCH_HOSTS)}"
@@ -1869,6 +1873,8 @@ def run_reviewer_command(host: str, model: str, effort: str, config_path: pathli
             "reviewer runs under its tool list alone",
             file=sys.stderr,
         )
+    session = app_defaults_module() if host == "claude" else None
+    excluded = session.app_default_delivery(app_defaults_state_root())[0] if session else None
     signals = TerminationSignals()
     folder = None
     process = None
@@ -1878,7 +1884,7 @@ def run_reviewer_command(host: str, model: str, effort: str, config_path: pathli
             with signals.held():
                 folder = tempfile.mkdtemp(prefix="reviewer-")
                 process = subprocess.Popen(
-                    reviewer_argv(host, executable, model, effort, folder), cwd=folder,
+                    reviewer_argv(host, executable, model, effort, folder, excluded), cwd=folder,
                     env=environment_without_review_settings(),
                     start_new_session=os.name != "nt",
                 )
@@ -6023,6 +6029,32 @@ def host_start_refusal(command: str, args: list[str]) -> str | None:
     return start_refusal(command, args)
 
 
+def app_defaults_module():
+    """The session module, which knows what a Claude process is told about app defaults; None
+    for a launcher that stands without it, which has no app defaults to read."""
+    root = pathlib.Path(__file__).resolve().parents[1] / "compose"
+    if not (root / "instructions_session.py").is_file():
+        return None
+    if str(root) not in sys.path:
+        sys.path.append(str(root))
+    import instructions_session
+    return instructions_session
+
+
+def app_defaults_state_root() -> pathlib.Path:
+    return pathlib.Path(os.environ.get("AGENT_BIOS_STATE_DIR", str(pathlib.Path.home() / ".local/share/agent-bios"))).expanduser()
+
+
+def session_start_args(host: str, args: list[str], state_root: pathlib.Path | None = None) -> list[str]:
+    """`args` of a session this launcher starts itself, as it is started: a Claude session
+    reads its instructions once while app defaults are on. A session with an instruction
+    snapshot is given the same by instructions_session.launch."""
+    session = app_defaults_module() if host == "claude" else None
+    if session is None:
+        return args
+    return session.app_default_session_args(args, state_root or app_defaults_state_root())
+
+
 def exec_backend(command: str, args: list[str], env: dict[str, str] | None = None) -> NoReturn:
     refusal = host_start_refusal(command, args)
     if refusal:
@@ -6046,7 +6078,7 @@ def private_instructions_enabled() -> bool:
     explicit = _instructions_environment("AGENT_BIOS_PRIVATE_INSTRUCTIONS", "AGENT_BIOS_PRIVATE_CORPUS")
     if explicit is not None:
         return explicit == "1"
-    state = pathlib.Path(os.environ.get("AGENT_BIOS_STATE_DIR", str(pathlib.Path.home() / ".local/share/agent-bios")))
+    state = pathlib.Path(os.environ.get("AGENT_BIOS_STATE_DIR", str(pathlib.Path.home() / ".local/share/agent-bios"))).expanduser()
     return (state / "runtime/private-install.json").is_file()
 
 
@@ -6057,7 +6089,7 @@ def instructions_package_root() -> pathlib.Path:
     source = pathlib.Path(__file__).resolve().parents[1]
     if any((source / "compose" / name).is_file() for name in ("instructions_store.py", "corpus_store.py")):
         return source
-    state = pathlib.Path(os.environ.get("AGENT_BIOS_STATE_DIR", str(pathlib.Path.home() / ".local/share/agent-bios")))
+    state = pathlib.Path(os.environ.get("AGENT_BIOS_STATE_DIR", str(pathlib.Path.home() / ".local/share/agent-bios"))).expanduser()
     try:
         root = pathlib.Path(json.loads((state / "runtime/private-install.json").read_text())["package_root"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -6176,20 +6208,23 @@ def understand_initial_prompt(prompt_path: str) -> str:
             "Do not fabricate user answers or continue before the user replies.")
 
 
-def installed_config_path() -> pathlib.Path:
+def installed_config_path(home: pathlib.Path | None = None) -> pathlib.Path:
     """The profile an installation reads with nothing named: the installed one, else the
     one this package carries."""
-    installed = pathlib.Path.home() / ".config/agent-launch/profiles.toml"
+    installed = (home or pathlib.Path.home()) / ".config/agent-launch/profiles.toml"
     if installed.is_file():
         return installed
     return pathlib.Path(__file__).resolve().parent.parent / "launch/agent-launch.toml"
 
 
-def default_config_path() -> pathlib.Path:
-    explicit = os.environ.get("AGENT_LAUNCH_CONFIG")
+def default_config_path(environ: dict[str, str] | None = None,
+                        home: pathlib.Path | None = None) -> pathlib.Path:
+    """The profile a launch reads: the one `AGENT_LAUNCH_CONFIG` names, else the installed one.
+    A caller that works for another environment names it and its home."""
+    explicit = (os.environ if environ is None else environ).get("AGENT_LAUNCH_CONFIG")
     if explicit:
         return pathlib.Path(explicit).expanduser()
-    return installed_config_path()
+    return installed_config_path(home)
 
 
 def pin_config(config_path: pathlib.Path) -> None:
@@ -13381,7 +13416,8 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
             raise LaunchError("instructions launch options require --preset NAME or an interactive configured launch")
         # The bare launch: nothing decides policy but the backend's own bare-launch
         # arguments. Every other path below projects the preset's policy instead.
-        exec_backend(command, [*bare_args, *args.forward], environment_without_review_settings())
+        exec_backend(command, session_start_args(args.host, [*bare_args, *args.forward]),
+                     environment_without_review_settings())
 
     interactive_setup = (not args.preset and not args.understand) or args.custom
     if interactive_setup:
@@ -13511,6 +13547,8 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
             materialize=False,
             own=len(projected_args),
         )
+    if args.dry_run:
+        projected = session_start_args(args.host, projected, store.state_root if store else None)
     summary_stream = sys.stdout if tty or args.dry_run else sys.stderr
     if snapshot is not None:
         print(f"  Instructions snapshot {snapshot['content_ref']} · private · next session only", file=summary_stream)
@@ -13570,7 +13608,7 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
                                      include_global_instructions=plan["include_global_instructions"],
                                      launch_environment={REVIEW_SETTINGS_ENV: env[REVIEW_SETTINGS_ENV]},
                                      own=len(projected_args))
-    exec_backend(command, projected, env)
+    exec_backend(command, session_start_args(args.host, projected), env)
 
 
 if __name__ == "__main__":

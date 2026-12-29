@@ -1059,6 +1059,10 @@ def main():
         return
     result = store.capture_learning(host, record)
     print(f"collect-learning: OK host={host} learning_id={result['learning_id']} · private source; future activated sessions")
+    from instructions_app import refresh_refusals
+    for name, reason, command in refresh_refusals(result.get("app_defaults")):
+        print(f"collect-learning: app defaults for {name} were not updated: {reason}. "
+              f"Once that is settled, run: {command}", file=sys.stderr)
     if not args.no_upload:
         summary = drain_under_lock(destination, lambda: drain_uploads(
             home, jsonl_path=destination / 'events.jsonl',

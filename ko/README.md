@@ -147,7 +147,8 @@ Bash와 Python 3.12 이상이 필요하며, 소스를 받는 데 Node/npm은 필
 
 인자를 붙이거나 스크립트에서 부른 `claude`·`codex`, 그리고
 [셸 연결](../docs/advanced-launch.md#shell-connection)이 없는 셸의 `claude`·`codex`는
-CLI를 그대로 실행하며 지침이 추가되지 않습니다. 설치가 셸을 연결한 곳(zsh,
+CLI를 그대로 실행하며, [앱 기본값](docs/advanced-launch.md#앱-기본값)을 켜지 않았다면
+지침이 추가되지 않습니다. 설치가 셸을 연결한 곳(zsh,
 PowerShell)에서는 `claude`나 `codex`만 입력하면 런처가 열립니다. 기존 전역 설치가 있다면
 [마이그레이션 안내](../docs/recovery.md#ownership-and-legacy-migration)를 먼저 확인하세요.
 
@@ -182,6 +183,22 @@ agent-bios app desktop
 지침을 요청하면, 확장이 저장된 선택을 그 대화에만 맥락으로 돌려줍니다. 요청하기 전에는
 아무것도 추가되지 않고, 이미 진행 중인 대화에 저절로 들어가지도 않습니다.
 [Desktop 사용·확인·한계 →](../docs/setup.md#use-instructions-in-claude-desktop)
+
+### 런처 없이 여는 세션
+
+Claude 데스크톱 앱의 Code 탭, Codex 데스크톱 앱, CLI가 그대로 실행되는 `claude`나 `codex`도
+저장된 지침 선택과 preset 하나의 child tier로 시작할 수 있습니다. 직접 켜기 전에는 꺼져
+있습니다.
+
+```bash
+agent-bios app defaults use
+agent-bios app defaults status
+agent-bios app defaults off
+```
+
+`use`는 Claude와 Codex의 사용자 설정에 쓰므로 그 컴퓨터에서 해당 host의 모든 세션이 읽습니다.
+`off`는 쓴 것을 지웁니다.
+[앱 기본값이 쓰는 것·거부하는 경우·남기는 것 →](docs/advanced-launch.md#앱-기본값)
 
 ## 내 지침 라이브러리
 
@@ -246,7 +263,8 @@ agent-bios app desktop
 ## 통제할 수 있는 범위
 
 - 기본 설치는 전역 지침·호스트 탐색 디렉터리·훅 설정을 덮어쓰지 않습니다.
-  기존 전역 설치의 정리는 별도 마이그레이션입니다.
+  기존 전역 설치의 정리는 별도 마이그레이션이며,
+  [앱 기본값](docs/advanced-launch.md#앱-기본값)은 직접 켠 뒤에만 host의 사용자 설정에 씁니다.
 - 체크박스를 켜도 native 실행 동의·신뢰·권한을 우회하지 않습니다.
 - `agent-bios verify`는 저장된 내용과 관리 파일을 검사합니다.
   `activation: unverified`는 모델이 읽었다는 증명이 아니라는 뜻입니다.
@@ -264,7 +282,7 @@ agent-bios app desktop
 | 지침 편집·선택·복원 | [Instructions](../docs/instructions.md) |
 | 고정본·저장·검증 범위 | [세션 모델](../docs/session-model.md) |
 | 설치 충돌·마이그레이션·초기화 | [복구](../docs/recovery.md) |
-| 프리셋·셸 연결·전역 지침·native 기능·리뷰 | [실행 설정](docs/advanced-launch.md) |
+| 프리셋·셸 연결·전역 지침·앱 기본값·native 기능·리뷰 | [실행 설정](docs/advanced-launch.md) |
 | 학습과 발견 저장 | [Understand!](../docs/understand.md) |
 | 도구와 버전 | [의존성](../DEPENDENCIES.md) |
 | 저장소 개발 | [기여 안내](CONTRIBUTING.md) — checkout 필요 |

@@ -31,6 +31,19 @@ import unicodedata
 # existed, which is a different fact and must never share this name.
 ROLLOUT_UNRESOLVED = 'rollout_unresolved'
 
+# What `agent-bios app defaults` keeps (instructions_app.AppDefaults): its record, under the state
+# folder, and its instruction text, under the Claude configuration folder the record names.
+APP_DEFAULTS_RECORD = 'runtime/app-defaults.json'
+APP_DEFAULTS_TEXT = 'rules/agent-bios.md'
+# The first and the last line of the block it keeps in Codex's home instruction file. A session
+# reads both lines, so each one states a fact.
+APP_DEFAULTS_BLOCK_OPEN = ('<!-- agent-bios app defaults keeps this block; '
+                           '"agent-bios app defaults off --host codex" removes it. -->')
+APP_DEFAULTS_BLOCK_CLOSE = ('<!-- The agent-bios app defaults block ends here. '
+                            'Text below this line belongs to the owner of this file. -->')
+# Claude reads a claudeMdExcludes entry as a glob, so a path holding one of these is not a literal.
+GLOB_CHARACTERS = '*?[]{}()!+@|\\'
+
 
 class SessionError(RuntimeError):
     pass
@@ -156,7 +169,7 @@ def _claude_global_instruction_patterns(env, cwd, check_paths=True):
     path = pathlib.Path(os.path.normpath(unicodedata.normalize('NFC', configured))) / 'CLAUDE.md'
     # Claude's exclusion API uses globs and adds resolved-path variants. Restrict
     # the adapter to literal, unambiguous roots so it cannot exclude project files.
-    if any(char in str(path) for char in '*?[]{}()!+@|\\'):
+    if any(char in str(path) for char in GLOB_CHARACTERS):
         raise SessionError('global instruction exclusion does not support glob metacharacters in the config path; keep inclusion enabled')
     rules = path.parent / 'rules'
     if check_paths:
@@ -203,6 +216,104 @@ def _settings_values(argv):
         elif token.startswith('--settings='):
             values.append(token.split('=', 1)[1])
     return values
+
+
+def _reads_app_default_text(why):
+    print(f'agent-bios: this session also reads the app default text: {why}', file=sys.stderr)
+
+
+def app_default_delivery(state_root):
+    """What a Claude process started here has to be told about app defaults: the path of their
+    text, for claudeMdExcludes, and their child tiers' names; (None, []) where they are off for
+    Claude. Where the record cannot be read, or Claude would not read the path literally, there
+    is no path, and a line on stderr says the session reads that text too."""
+    record = pathlib.Path(state_root) / APP_DEFAULTS_RECORD
+    if not os.path.lexists(record):
+        return None, []
+    try:
+        entry = json.loads(record.read_text(encoding='utf-8'))['hosts'].get('claude')
+        if entry is None:
+            return None, []
+        folder = pathlib.Path(entry['folder'])
+        items = [pathlib.Path(item['path']) for item in entry['items']]
+        if not folder.is_absolute():
+            raise ValueError(folder)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        _reads_app_default_text(f'their record cannot be read: {record}')
+        return None, []
+    tiers = [path.stem for path in items if path.parent == folder / 'agents']
+    text = str(folder / APP_DEFAULTS_TEXT)
+    if any(char in text for char in GLOB_CHARACTERS):
+        _reads_app_default_text(f'its path holds a character Claude reads as a pattern: {text}')
+        return None, tiers
+    return text, tiers
+
+
+def _settings_with_exclusion(value, path):
+    """The --settings `value`, a JSON object written inline, as inline JSON whose
+    claudeMdExcludes holds `path` too; None where it is no such object. A value that names a
+    file is not read: what the file holds would become part of the command line, which other
+    processes on the machine can read."""
+    try:
+        settings = json.loads(value)
+    except ValueError:
+        return None
+    excluded = settings.get('claudeMdExcludes', []) if isinstance(settings, dict) else None
+    if not isinstance(excluded, list):
+        return None
+    if path not in excluded:
+        excluded = [*excluded, path]
+    return json.dumps({**settings, 'claudeMdExcludes': excluded}, ensure_ascii=False)
+
+
+def _denied_tools(options):
+    """What the --disallowedTools arguments of `options` name, as one string."""
+    named, listing = [], False
+    for token in options:
+        flag, _, value = token.partition('=')
+        if flag in ('--disallowedTools', '--disallowed-tools'):
+            named.append(value)
+            listing = not value
+        elif token.startswith('-'):
+            listing = False
+        elif listing:
+            named.append(token)
+    return ' '.join(named)
+
+
+def app_default_session_args(argv, state_root):
+    """The arguments of a Claude session the launcher starts, as it is started while app
+    defaults are on: one --settings that leaves their text out, and each of their child tiers
+    denied. They are added at the start and never recorded, so a resumed session follows the
+    state of that moment. Where app defaults are off, `argv` as it is."""
+    text, tiers = app_default_delivery(state_root)
+    boundary = argv.index('--') if '--' in argv else len(argv)
+    options, tail = list(argv[:boundary]), list(argv[boundary:])
+    added = []
+    denied = _denied_tools(options)
+    missing = [f'Agent({name})' for name in tiers if f'Agent({name})' not in denied]
+    if missing:
+        # One token: the option takes a list, and would take a following prompt as part of it.
+        added.append('--disallowedTools=' + ' '.join(missing))
+    if text is not None:
+        named = [index for index, token in enumerate(options)
+                 if token == '--settings' or token.startswith('--settings=')]
+        if not named:
+            added += ['--settings', json.dumps({'claudeMdExcludes': [text]}, ensure_ascii=False)]
+        elif len(named) > 1:
+            _reads_app_default_text('more than one --settings is given, and Claude takes the last')
+        else:
+            index = named[0]
+            flag, joined, value = options[index].partition('=')
+            if not joined:
+                value = options[index + 1] if index + 1 < len(options) else ''
+            merged = _settings_with_exclusion(value, text)
+            if merged is None:
+                _reads_app_default_text('the --settings given is a file or is not a JSON object, and is passed on as it is')
+            else:
+                options[index:index + (1 if joined else 2)] = ['--settings', merged]
+    # In front, where a prompt or a subcommand forwarded to the CLI follows them.
+    return [*added, *options, *tail]
 
 
 def _record_instruction_choice(record, env, check_paths=True):
@@ -668,10 +779,31 @@ def launch_files(state_root, files, materialize=True):
     return _verified_launch_files(state_root, root)
 
 
+def tier_file(name, definition):
+    """One child tier as the agent file Claude reads: `name`, `description`, `model`, `effort` and
+    `tools` in its head and the prompt as its body, which Claude gives the child as its system
+    prompt."""
+    if (not isinstance(name, str) or not re.fullmatch('[a-z][a-z0-9-]*', name)
+            or not isinstance(definition, dict) or set(definition) - TIER_FIELDS
+            or not all(isinstance(definition.get(key), str) and definition[key]
+                       for key in ('description', 'prompt', 'model'))
+            or not isinstance(definition.get('effort', ''), str)
+            or not all(isinstance(tool, str) and re.fullmatch('[A-Za-z][A-Za-z0-9_]*', tool)
+                       for tool in definition.get('tools', []))):
+        raise SessionError(f'child agent definition {name!r} has a field this launch cannot deliver by file')
+    head = [f'name: {name}',
+            f"description: {json.dumps(definition['description'], ensure_ascii=False)}",
+            f"model: {json.dumps(definition['model'], ensure_ascii=False)}"]
+    if definition.get('effort'):
+        head.append(f"effort: {json.dumps(definition['effort'], ensure_ascii=False)}")
+    if definition.get('tools'):
+        head.append('tools: ' + ', '.join(definition['tools']))
+    return '\n'.join(['---', *head, '---', '', definition['prompt'].strip('\n'), ''])
+
+
 def _tier_plugin(agents):
     """The child tiers the launcher projected as `--agents`, as the files of a session plugin:
-    one `agents/<tier>.md` per definition, its prompt as the body, which Claude gives the child
-    as its system prompt. Returns the files and the tiers' names."""
+    one `agents/<tier>.md` per definition. Returns the files and the tiers' names."""
     try:
         definitions = json.loads(agents)
     except ValueError as exc:
@@ -683,22 +815,7 @@ def _tier_plugin(agents):
                 'author': {'name': 'agent-bios'}}
     files = {f'{TIER_PLUGIN}/.claude-plugin/plugin.json': json.dumps(manifest, indent=2) + '\n'}
     for name, definition in definitions.items():
-        if (not isinstance(name, str) or not re.fullmatch('[a-z][a-z0-9-]*', name)
-                or not isinstance(definition, dict) or set(definition) - TIER_FIELDS
-                or not all(isinstance(definition.get(key), str) and definition[key]
-                           for key in ('description', 'prompt', 'model'))
-                or not isinstance(definition.get('effort', ''), str)
-                or not all(isinstance(tool, str) and re.fullmatch('[A-Za-z][A-Za-z0-9_]*', tool)
-                           for tool in definition.get('tools', []))):
-            raise SessionError(f'child agent definition {name!r} has a field this launch cannot deliver by file')
-        head = [f'name: {name}',
-                f"description: {json.dumps(definition['description'], ensure_ascii=False)}",
-                f"model: {json.dumps(definition['model'], ensure_ascii=False)}"]
-        if definition.get('effort'):
-            head.append(f"effort: {json.dumps(definition['effort'], ensure_ascii=False)}")
-        if definition.get('tools'):
-            head.append('tools: ' + ', '.join(definition['tools']))
-        files[f'{TIER_PLUGIN}/agents/{name}.md'] = '\n'.join(['---', *head, '---', '', definition['prompt'].strip('\n'), ''])
+        files[f'{TIER_PLUGIN}/agents/{name}.md'] = tier_file(name, definition)
     return files, list(definitions)
 
 
@@ -1379,7 +1496,8 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
             _claude_exclusion_version(command, record['cwd'], env)
         pinned = _verified_launch_snapshot(state_root, {'path': record['snapshot_path'], 'content_ref': record['content_ref']})
         argv = record['argv']
-        native = host_command(command, ['resume', resume_id, *argv] if host == 'codex' else ['--resume', resume_id, *argv])
+        native = host_command(command, ['resume', resume_id, *argv] if host == 'codex' else
+                              app_default_session_args(['--resume', resume_id, *argv], state_root))
         if host == 'claude':
             validate_claude_plugins(command, pinned, record['cwd'], env)
             validate_launch_files(command, state_root, argv, record['cwd'], env)
@@ -1408,7 +1526,7 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
     record['requested_session_id'] = requested_id
     intents, _ = session_paths(state_root)
     atomic_json(intents / record['intent_id'] / 'journal.json', record)
-    native = host_command(command, ['--session-id', requested_id, *argv])
+    native = host_command(command, app_default_session_args(['--session-id', requested_id, *argv], state_root))
     _no_server_running()
     child = subprocess.Popen(native, cwd=cwd, env=env)
     try:

@@ -180,6 +180,10 @@ working folder, but the extension cannot see it, so project-scoped instructions 
 excluded there as well. This route was measured on Claude Desktop 2.16120.0 for macOS;
 Windows is not supported yet.
 
+The extension hands text over on request. To have the Code tab, the Codex desktop app
+and a CLI run without the launcher start with the saved selection, turn on
+[app defaults](advanced-launch.md#app-defaults).
+
 ## Use instructions in a Codex app task
 
 Choose **Connect to the Codex app** during setup, or explicitly run:

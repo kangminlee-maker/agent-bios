@@ -147,6 +147,25 @@ claude-desktop`이 preview나 use 때 식별자를 만든다. Desktop 2.16120.0(
 그곳에서도 프로젝트 범위 지침은 제외된다. Windows와 `roots/list`는 확인하지 않았다.
 로컬 테스트만으로 특정 Desktop 버전이 번들을 불러온다고 보장하지 않는다.
 
+## 앱 기본값
+
+`agent-bios app defaults`는 런처 없이 시작한 세션이 읽는 host 설정에 쓴다. 쓰는 코드는
+`compose/instructions_app.py`다. 다음 host 동작에 의존한다.
+
+- Claude Code는 CLI 세션과 데스크톱 앱의 Code 탭에서 사용자 `rules/` 폴더의 규칙과 사용자
+  `agents/` 폴더의 agent를 읽고, child agent도 그 규칙을 읽는다. 런처 세션에는 규칙 파일
+  하나를 빼는 호출별 `claudeMdExcludes`와 agent type을 거부하는
+  `--disallowedTools "Agent(<name>)"`가 필요하다.
+- Codex는 CLI와 데스크톱 앱에서 home의 `AGENTS.md`와, home `config.toml`의
+  `[agents.<name>]`에 `description`·`config_file`로 정의한 role을 읽는다. 데스크톱 앱의 thread는
+  그 파일의 `developer_instructions`를 받지 않으므로 지침 선택 본문은 `AGENTS.md`에 싣는다.
+  home에 `AGENTS.override.md`가 있으면 Codex는 `AGENTS.md`를 읽지 않는다.
+- Codex의 `project_doc_max_bytes`(기본 32,768)는 프로젝트 지침 파일만 자른다. 넘으면 세션이
+  home 파일까지 센 경고 한 줄을 보인다.
+
+Claude Code 2.1.358, Codex CLI 0.180.0, 두 데스크톱 앱에서 2026-12-29에 측정했다(`FINDINGS.md`
+F-80). 데스크톱 앱 버전은 기록하지 않았고, 여기의 어떤 테스트도 앱을 실행하지 않는다.
+
 ## 지침 import
 
 로컬 지침 import에는 model SDK나 별도 parser framework가 필요 없다.

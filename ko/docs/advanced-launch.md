@@ -33,6 +33,8 @@
 Claude는 지원 버전에서 `claudeMdExcludes`를 사용한다. 현재 Codex 어댑터는 선택적인
 전역 문서 제외를 지원하지 않는다. 설정 충돌·심볼릭 링크 등 경계와 버전 조건은
 [영문 전역 지침 안내](../../docs/advanced-launch.md#global-instruction-files)에 있다.
+[앱 기본값](#앱-기본값)이 켜져 있으면 Vanilla와 일반 CLI 실행은 그 host에 쓴 것도 함께
+로드한다. Claude를 런처로 실행할 때는 그 본문을 뺀다.
 
 ## Native 훅과 에이전트
 
@@ -91,6 +93,120 @@ PowerShell에서는 Windows PowerShell 5.1과, `pwsh.exe`가 PATH에 있을 때 
 연결이 쓴 것은 모두 `runtime/shell-connection.json`에 기록하고, 사용자 파일은 바꾸기
 전에 `runtime/shell-backups/`에 백업한다. 제거는 시작 파일의 다른 내용을 그대로 둔다.
 사용자가 수정한 관리 파일이나 블록은 덮어쓰지 않고 충돌을 알린다.
+
+## 앱 기본값
+
+런처가 시작하지 않은 세션 — Claude 데스크톱 앱의 Code 탭, Codex 데스크톱 앱, CLI가 그대로
+실행되는 `claude`나 `codex` — 은 런처에서 preset도 지침 선택도 받지 않는다. 앱 기본값
+(app defaults)은 이런 세션에 preset 하나의 child tier와 저장된 지침 선택을 준다. 런처의
+대화형 선택은 관여하지 않는다.
+
+```sh
+agent-bios app defaults use [PRESET] [--host claude|codex] [--dry-run]
+agent-bios app defaults status
+agent-bios app defaults off [--host claude|codex] [--dry-run]
+```
+
+`use`를 실행하기 전까지 꺼져 있고, 설치와 업데이트는 켜지 않는다. `--host`가 없으면 `use`와
+`off`는 두 host를 각각 처리하며, 고른 host가 거부되면 명령은 2로 끝난다. 없는 Codex home은
+absent로 보고하고 만들지 않는다. `--host codex`로 지정하면 거부한다.
+
+`PRESET`은 launch profile의 런처 preset이고, 생략하면 Builder 모드의 기본 preset(배포값은
+`balanced`)이다. delegation이 꺼진 preset(`solo`, `vanilla`)은 거부하고, 빈 지침 선택도
+거부한다. host마다 켤 때 쓴 preset을 유지한다. 지침 선택은 프로젝트를 밝히지 않는 앱이 받는
+저장된 선택이므로, 특정 프로젝트에 묶인 항목은 빠진다. main 모델, effort 수준, 권한 모드는
+전달하지 않으며 앱 자체의 설정이 정한다.
+
+### 쓰는 것
+
+Claude에는 Claude 설정 폴더(`CLAUDE_CONFIG_DIR`, 없으면 home의 `.claude`)에 제품의 파일 네
+개를 쓴다.
+
+| 파일 | 담는 것 |
+| --- | --- |
+| `rules/agent-bios.md` | 지침 선택 본문과 agent type 이름을 알리는 한 문장 |
+| `agents/frontier.md`, `agents/workhorse.md`, `agents/sweep.md` | child tier 하나씩, preset의 모델·effort·tools |
+
+이 이름의 파일이 있는데 앱 기본값이 쓴 것이 아닐 때, 제품이 쓴 파일이 수정되었을 때,
+심볼릭 링크일 때 `use`는 그 파일을 지목해 거부한다.
+
+Codex에는 제품의 role 파일을 state 폴더의 `runtime/app-defaults/codex/` 아래에 두고, Codex
+home(`CODEX_HOME`, 없으면 home의 `.codex`)에 있는 사용자의 파일 두 개 끝에 줄을 더한다. 없는
+파일은 본인만 읽을 수 있게 만든다.
+
+| 파일 | 더하는 것 |
+| --- | --- |
+| `config.toml` | tier마다 주석 한 줄, `[agents.<tier>]`, `description`, 그 tier의 role 파일을 가리키는 `config_file` |
+| `AGENTS.md` | 여는 주석 줄과 닫는 주석 줄 사이의 블록 하나: 지침 선택 본문과 role 이름을 알리는 한 문장 |
+
+앱 기본값은 기록한 줄만 소유한다. 두 파일의 나머지 내용은 그대로이며, `AGENTS.md`에 직접
+쓰는 글은 블록 밖에 둔다. 지침 가져오기를 위해 지침 파일을 capture할 때는 `AGENTS.md`를
+블록 없이 읽는다. `config.toml`에는 인증 정보가 있을 수 있으므로 사본을 남기지 않고,
+그 값을 출력하거나 저장하지 않는다.
+
+Codex host는 통째로 켜진다. 어느 한 파일이 거부되면 두 파일 모두 그대로 둔다.
+
+- 같은 이름의 role이나 블록의 줄이 앱 기본값의 기록 없이 있거나, 기록한 role이나 블록이
+  수정된 경우
+- `config.toml`이 심볼릭 링크이거나 TOML로 읽히지 않는 경우, 또는 `agents` 설정의 작성 형태
+  때문에 role을 더하면 다른 설정이 바뀌는 경우
+- `AGENTS.md`가 심볼릭 링크이거나 UTF-8 텍스트가 아닌 경우
+- Codex home에 `AGENTS.override.md`가 있는 경우. Codex는 이 파일을 읽고 `AGENTS.md`는 읽지
+  않는다.
+- 다른 프로그램이 파일을 계속 바꾸는 경우. 파일을 바꿔 넣기 직전 마지막 단계에서 한 번 더
+  읽고, 그때 다른 저장이 보이면 쓰지 않는다.
+
+### 상태, 끄기, 최신 유지
+
+`status`는 host마다 `off`, `on`, `changed`(무엇이 다른지 함께), `behind`(다시 쓰면 바뀌는 것이
+있음)를 알린다. Codex에서는 뒤처진 것을 `changed` 아래에 늘어놓고, 각 줄에 그것을 맞추는
+`use` 명령을 붙인다. launch profile의 preset을 바꾼 경우도 `use`를 다시 실행할 때까지 이렇게
+보인다.
+
+`off`는 `use`가 쓴 것을 지우고, 다른 것이 파일을 바꾸지 않았다면 바이트까지 원래대로
+돌려준다. 사용자가 바꾼 것은 그 자리에 두고 이름을 알리며 2로 끝난다. Codex role 파일은 모두
+지운다. 사용자가 수정한 role 항목은 없는 파일을 가리키게 되고, Codex는 그런 role을 뺀다.
+이름을 바꿨지만 여전히 role 파일을 가리키는 role과 `AGENTS.md`의 두 번째 블록도 그 자리에
+두고 같은 방식으로 이름을 알린다. `off`는 파일을 지울 폴더(기록의 폴더 포함)가 모두 변경을
+받는지 먼저 확인하고, 그렇지 않은 폴더가 있으면 아무것도 지우기 전에 거부한다. 중간에 실패한
+지우기는 지운 파일을 되돌린다. 접근 권한이 아예 없는 폴더, 읽을 수 없는 role 파일, 되돌리는
+중에 난 두 번째 실패는 host의 일부를 남길 수 있고, 그때는 `status`와 `use`가 남은 것의
+이름을 알린다.
+
+설치, 업데이트, 저장된 선택의 변경, 학습 capture 뒤에는 기록한 preset으로, 기록에 적힌 폴더에
+앱 기본값을 다시 쓴다. `CLAUDE_CONFIG_DIR`나 `CODEX_HOME`을 옮긴 뒤에는 `use`를 다시 실행한다.
+손으로 지운 앱 기본값의 줄이나 파일은 다음 쓰기 때 다시 생기므로, 없애려면 `off`를 쓴다. 다시
+쓰기가 거부되어도 그 작업은 성공으로 끝난다. 설치 요약, 학습 collector, Studio가 그 host만
+맞추는 `use` 명령과 함께 한 줄로 알려 준다. 한 줄 설치 명령으로 한 업데이트는 요약을 보이지
+않으므로 `status`로 확인한다. 그런 다시 쓰기가 진행되는 동안 `off`로 끈 host는 꺼진 채로
+남는다.
+`agent-bios uninstall`과 `reset`은 `off`처럼 앱 기본값을 지운다. 지우기가 거부되면 아무것도
+지우기 전에 그 단계를 멈춘다.
+
+### 누가 읽는가
+
+그 컴퓨터에서 해당 host의 모든 세션이 런처를 거치든 아니든 읽으며, host의 사용자 설정을 읽는
+다른 도구도 읽는다. Claude Desktop의 chat 대화는
+[Desktop 확장](../../docs/setup.md#use-instructions-in-claude-desktop)으로 지침 선택을 받는다.
+
+**런처가 시작하는 Claude 세션**은 Vanilla와 재개 세션을 포함한 모든 실행에서 런처의 전달만 한
+번 받는다. 런처는 호출별 `claudeMdExcludes`로 앱 기본값 본문을 빼고 agent type `frontier`,
+`workhorse`, `sweep`을 거부한다. 리뷰 entry가 시작하는 reviewer도 본문을 뺀다. 본문을 뺄 수
+없는 경우에는 실행을 계속하고, 세션은 그 본문도 읽으며, stderr 한 줄이 이를 알린다: native
+Windows, 파일을 가리키는 `--settings`를 전달한 경우, `--settings`가 둘 이상인 경우, Claude가
+패턴으로 읽을 설정 경로, 읽을 수 없는 기록.
+
+**런처가 시작하는 Codex 세션**은 바뀌지 않는다. 런처의 전달을 그대로 받고 Codex home의
+`AGENTS.md`도 읽으므로 지침 선택이 두 번 들어간다. 그 세션이 띄우는 child도 role 파일과
+`AGENTS.md`에서 한 번씩, 두 번 받는다. 리뷰 entry가 Codex에서 시작하는 reviewer는 전에는
+읽지 않던 블록을 읽는다. Codex에는 프로세스 하나에서만 home 파일을 빼는 설정이 없다. 배포된
+지침 선택을 한 번 읽는 데 입력 토큰 약 6,300개가 든다. 같은 이름의 role은 런처의 것이
+`config.toml`의 것을 대신한다. Solo나 Vanilla Codex 실행도 앱 기본값이 켜져 있으면 세 role이
+목록에 있고 블록을 읽는다.
+
+home과 프로젝트의 지침 파일 합계가 32,768바이트를 넘으면 Codex는 세션을 시작할 때 경고 한
+줄을 보인다. 내용은 모두 전달된다.
+이 경로의 측정값과 다루지 않는 것은 `FINDINGS.md` F-80에 있다.
 
 ## 리뷰와 스크립트 실행
 

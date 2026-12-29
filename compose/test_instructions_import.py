@@ -138,6 +138,38 @@ class InstructionsImportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, "changed since capture"):
             instructions_import.prepare_items(self.store, self.payload(captured), {})
 
+    def test_a_source_is_read_without_the_block_app_defaults_keeps_in_it(self):
+        from instructions_session import APP_DEFAULTS_BLOCK_CLOSE as CLOSE, APP_DEFAULTS_BLOCK_OPEN as OPEN
+        home = self.codex / "AGENTS.md"
+        own, below = "## Personal\nAnswer briefly.\n", "Below the block.\n"
+
+        def block(*lines, eol="\n"):
+            return eol.join([OPEN, *lines, CLOSE]) + eol
+
+        home.write_text(own + block("Product rule one.", "Product rule two.") + below)
+        captured = self.capture([home])
+        source = captured["sources"][0]
+        self.assertEqual(own + below, source["text"])
+        self.assertEqual(_digest((own + below).encode()), source["source_digest"])
+        # The block changes without the person: the reviewed source is still the same one.
+        home.write_text(own + block("Product rule three.") + below)
+        instructions_import.verify_import_sources(self.store, captured)
+        home.write_text(own + below)
+        instructions_import.verify_import_sources(self.store, captured)
+        # The person's own text is the source.
+        home.write_text(own + block("Product rule three.") + "Below the block, changed.\n")
+        with self.assertRaisesRegex(ValidationError, "changed since capture"):
+            instructions_import.verify_import_sources(self.store, captured)
+        for name, text, read in (
+                ("CRLF", "Mine.\r\n" + block("Product.", eol="\r\n") + "Below.\r\n", "Mine.\r\nBelow.\r\n"),
+                ("no closing line", f"Mine.\n{OPEN}\nKept as it is.\n", f"Mine.\n{OPEN}\nKept as it is.\n"),
+                ("the block alone", block("Product."), "")):
+            with self.subTest(name):
+                home.write_bytes(text.encode())
+                source = {"path": str(home), "root": str(self.codex), "scope": {"kind": "global"},
+                          "hosts": ["codex"]}
+                self.assertEqual((read.encode(), read), instructions_import._read_source(source))
+
     def test_changed_source_fifo_is_rejected_without_blocking_a_plan(self):
         payload = self.payload()
         self.path.unlink()
