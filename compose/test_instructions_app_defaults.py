@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,7 +14,9 @@ from unittest.mock import patch
 
 import instructions_app
 from instructions_app import AppDefaults
-from instructions_install import InstructionsInstaller
+from instructions_install import InstallError, InstructionsInstaller
+from instructions_setup import format_setup_result
+from instructions_setup_i18n import translate
 from instructions_session import TIER_PLUGIN, _tier_plugin
 from instructions_store import InstructionsStore
 from instructions_transaction import confirmed_release
@@ -21,6 +24,8 @@ from instructions_transaction import confirmed_release
 SOURCE = Path(__file__).resolve().parents[1]
 ITEMS = ("rules/agent-bios.md", "agents/frontier.md", "agents/workhorse.md", "agents/sweep.md")
 SWEEP_BINDING = '[hosts.claude.tiers.sweep]\nmodel = "claude-haiku-5-5"'
+REFUSED_LINE = ("App defaults for {host} were not updated: {reason}. Once that is settled, "
+                "run the command {command}.")
 
 
 def tree(root: Path) -> dict:
@@ -46,7 +51,12 @@ class AppDefaultsTests(unittest.TestCase):
                         CLAUDE_CONFIG_DIR=str(self.claude), CODEX_HOME=str(self.home / ".codex"),
                         AGENT_BIOS_STATE_DIR=str(self.state), AGENT_BIOS_INSTRUCTIONS_DIR=str(self.user),
                         AGENT_BIOS_UPDATE_CHECK="0", AGENT_LAUNCH_LANG="en", PYTHONDONTWRITEBYTECODE="1")
-        InstructionsInstaller(SOURCE, self.env).install("builder-base")
+        # A selection change reads the process environment, so it is the fixture's.
+        environment = patch.dict(os.environ, self.env, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.installer = InstructionsInstaller(SOURCE, self.env)
+        self.first_install = self.installer.install("builder-base")
         self.profiles = self.home / ".config/agent-launch/profiles.toml"
         self.defaults = AppDefaults(SOURCE, self.env)
         self.record = self.state / "runtime/app-defaults.json"
@@ -69,8 +79,10 @@ class AppDefaultsTests(unittest.TestCase):
         store.apply(plan["plan_id"], expected_revision=plan["expected_revision"])
 
     def add_personal(self, text):
-        self.apply({"operation": "create", "item": {"title": "App defaults fixture", "body": text,
-                    "surface": "always", "tier": "env-personal", "domains": ["personal"], "kind": "rule"}})
+        """A selection change that app defaults have not followed yet."""
+        with patch.object(AppDefaults, "refresh", return_value={"hosts": {}}):
+            self.apply({"operation": "create", "item": {"title": "App defaults fixture", "body": text,
+                        "surface": "always", "tier": "env-personal", "domains": ["personal"], "kind": "rule"}})
 
     def assert_refused(self, result, path):
         self.assertEqual("refused", result["state"], result)
@@ -255,11 +267,54 @@ class AppDefaultsTests(unittest.TestCase):
         self.use()
         moved = self.root / "moved-config"
         self.defaults = AppDefaults(SOURCE, {**self.env, "CLAUDE_CONFIG_DIR": str(moved)})
-        self.assertEqual("behind", self.state_of()["state"])
         self.assertEqual("on", self.use()["state"])
+        self.assertEqual(sorted(str(moved / name) for name in ITEMS), sorted(self.state_of()["items"]))
         self.assertFalse(self.claude.exists())
         self.off()
         self.assertFalse(moved.exists())
+
+    def test_a_refresh_and_status_keep_to_the_folder_the_items_are_in(self):
+        self.use()
+        before = tree(self.claude)
+        another = self.root / "another-config"
+        elsewhere = AppDefaults(SOURCE, {**self.env, "CLAUDE_CONFIG_DIR": str(another)})
+        self.assertEqual("on", elsewhere.status()["hosts"]["claude"]["state"])
+        self.assertEqual("on", elsewhere.refresh()["hosts"]["claude"]["state"])
+        self.assertEqual(before, tree(self.claude))
+        self.assertFalse(another.exists())
+
+    def test_a_folder_that_takes_no_write_leaves_the_host_as_it_was(self):
+        self.use()
+        self.add_personal("never published to the folder")
+        before, record = tree(self.claude), self.record.read_bytes()
+        write = instructions_app._write_bytes
+
+        def refusing(path, data):
+            if path.is_relative_to(self.claude):
+                raise PermissionError(f"read-only: {path}")
+            write(path, data)
+
+        with patch.object(instructions_app, "_write_bytes", refusing):
+            self.assert_refused(self.use(), self.claude / "rules/agent-bios.md")
+        self.assertEqual((before, record), (tree(self.claude), self.record.read_bytes()))
+        self.assertEqual("behind", self.state_of()["state"])
+
+    def test_a_captured_lesson_reaches_the_text_and_only_while_on(self):
+        store = InstructionsStore(confirmed_release(self.state), self.state, self.user)
+
+        def capture(index, lesson):
+            return store.capture_learning("claude", {
+                "schema_version": 1, "learning_id": f"{index:08d}-1111-4111-8111-111111111111",
+                "lesson": lesson, "domain": "unclassified", "created": "2026-09-13T00:00:00Z",
+                "supporting_sessions": ["claude:abcd1234"]})
+
+        self.assertNotIn("app_defaults", capture(1, "LESSON-WHILE-OFF"))
+        self.assertFalse(self.claude.exists())
+        self.use()
+        captured = capture(2, "LESSON-WHILE-ON")
+        self.assertEqual("on", captured["app_defaults"]["hosts"]["claude"]["state"], captured)
+        self.assertIn(b"LESSON-WHILE-ON", (self.claude / "rules/agent-bios.md").read_bytes())
+        self.assertEqual("on", self.state_of()["state"])
 
     def test_the_record_has_exactly_its_shape(self):
         used = self.use()
@@ -267,7 +322,7 @@ class AppDefaultsTests(unittest.TestCase):
         self.assertEqual({
             "schema_version": 1, "preset": "balanced",
             "hosts": {"claude": {
-                "content_ref": used["content_ref"],
+                "folder": str(self.claude), "content_ref": used["content_ref"],
                 "created_dirs": sorted(str(self.claude / name) for name in ("", "agents", "rules")),
                 "items": [{"path": str(self.claude / name),
                            "sha256": hashlib.sha256((self.claude / name).read_bytes()).hexdigest()}
@@ -302,6 +357,143 @@ class AppDefaultsTests(unittest.TestCase):
         self.assertEqual("on", command("status")[1]["state"])
         self.assertEqual("off", command("off")[1]["state"])
         self.assertFalse(self.claude.exists())
+
+    def release_with_another_sweep_model(self):
+        """A copy of this package whose shipped SWEEP binding differs, to update to."""
+        package = self.root / "next-release"
+        listed = json.loads((SOURCE / "package.json").read_text(encoding="utf-8"))["files"]
+        for relative in ["package.json", *(entry for entry in listed if not entry.startswith("!"))]:
+            source, target = SOURCE / relative, package / relative
+            if source.is_dir():
+                shutil.copytree(source, target, dirs_exist_ok=True,
+                                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            elif source.is_file():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+        profiles = package / "launch/agent-launch.toml"
+        shipped = profiles.read_text(encoding="utf-8")
+        self.assertIn(SWEEP_BINDING, shipped)
+        profiles.write_text(shipped.replace(
+            SWEEP_BINDING, '[hosts.claude.tiers.sweep]\nmodel = "claude-sonnet-5-6"'), encoding="utf-8")
+        return InstructionsInstaller(package, self.env)
+
+    def test_an_update_brings_the_items_up_to_the_new_release(self):
+        self.assertNotIn("app_defaults", self.first_install)
+        self.assertNotIn("app_defaults", self.installer.install())
+        self.use()
+        sweep = self.claude / "agents/sweep.md"
+        self.assertIn(b"claude-haiku-5-5", sweep.read_bytes())
+        updated = self.release_with_another_sweep_model().install()
+        self.assertEqual("on", updated["app_defaults"]["hosts"]["claude"]["state"], updated["app_defaults"])
+        self.assertIn(b"claude-sonnet-5-6", sweep.read_bytes())
+        self.assertEqual("on", self.state_of()["state"])
+
+    def test_a_refused_refresh_leaves_the_update_a_success_and_is_summarized(self):
+        self.use()
+        edited = self.claude / "agents/workhorse.md"
+        edited.write_bytes(b"edited by the person\n")
+        before, record = tree(self.claude), self.record.read_bytes()
+        updated = self.release_with_another_sweep_model().install()
+        self.assertTrue(updated["stored"])
+        refused = updated["app_defaults"]["hosts"]["claude"]
+        self.assert_refused(refused, edited)
+        self.assertEqual((before, record), (tree(self.claude), self.record.read_bytes()))
+        finished = {"applied": True, "plan": {}, "installation": updated}
+        unrecorded = {"applied": True, "plan": {}, "installation": self.first_install}
+        for language in ("en", "ko", "ja"):
+            line = translate(language, REFUSED_LINE, host="claude", reason=refused["reason"],
+                             command="agent-bios app defaults use balanced")
+            summary = format_setup_result(finished, language).split("\n")
+            self.assertIn(line, summary)
+            summary.remove(line)
+            self.assertEqual(format_setup_result(unrecorded, language).split("\n"), summary)
+            if language != "en":
+                self.assertNotIn("App defaults for", line)
+
+    def test_a_selection_change_rewrites_the_text_and_only_while_on(self):
+        store = InstructionsStore(confirmed_release(self.state), self.state, self.user)
+
+        def apply(text):
+            plan = store.plan({"operation": "create", "item": {"title": "Selection change", "body": text,
+                               "surface": "always", "tier": "env-personal", "domains": ["personal"], "kind": "rule"}})
+            return store.apply(plan["plan_id"], expected_revision=plan["expected_revision"])
+
+        self.assertNotIn("app_defaults", apply("WHILE-OFF"))
+        self.assertFalse(self.claude.exists())
+        self.use()
+        changed = apply("WHILE-ON")
+        self.assertEqual("on", changed["app_defaults"]["hosts"]["claude"]["state"], changed["app_defaults"])
+        self.assertIn(b"WHILE-ON", (self.claude / "rules/agent-bios.md").read_bytes())
+        self.assertEqual("on", self.state_of()["state"])
+
+        (self.claude / "rules/agent-bios.md").write_bytes(b"edited by the person\n")
+        refused = apply("AFTER-AN-EDIT")
+        self.assertIn("revision", refused)
+        self.assert_refused(refused["app_defaults"]["hosts"]["claude"], self.claude / "rules/agent-bios.md")
+
+    def add_the_persons_files(self):
+        for name in ("rules/mine.md", "agents/mine.md", "CLAUDE.md"):
+            target = self.claude / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"the person's own " + name.encode())
+        return tree(self.claude)
+
+    def test_uninstall_removes_the_items_and_the_record(self):
+        before = self.add_the_persons_files()
+        self.use()
+        everything = tree(self.root)
+        preview = self.installer.uninstall(dry_run=True)
+        self.assertEqual(everything, tree(self.root))
+        self.assertLessEqual({str(self.claude / name) for name in ITEMS},
+                             set(preview["app_defaults"]["hosts"]["claude"]["remove"]))
+        result = self.installer.uninstall()
+        self.assertEqual("off", result["app_defaults"]["hosts"]["claude"]["state"])
+        self.assertEqual(before, tree(self.claude))
+        self.assertFalse(self.record.exists())
+        self.assertNotIn("app_defaults", self.installer.uninstall())
+
+    def test_uninstall_leaves_an_edited_item_and_names_it(self):
+        self.use()
+        edited = self.claude / "agents/frontier.md"
+        edited.write_bytes(b"edited by the person\n")
+        result = self.installer.uninstall()
+        self.assertEqual([str(edited)], result["app_defaults"]["hosts"]["claude"]["kept"])
+        self.assertEqual(b"edited by the person\n", edited.read_bytes())
+        self.assertFalse(self.record.exists())
+
+    def test_uninstall_stops_before_removing_anything_where_off_is_refused(self):
+        self.use()
+        target = self.claude / "agents/sweep.md"
+        target.unlink()
+        target.symlink_to(self.root / "elsewhere")
+        everything = tree(self.root)
+        with self.assertRaises(InstallError) as refused:
+            self.installer.uninstall()
+        self.assertIn(str(target), str(refused.exception))
+        self.assertEqual(everything, tree(self.root))
+
+    def test_reset_lists_the_items_and_applying_removes_them(self):
+        before = self.add_the_persons_files()
+        self.assertNotIn("app_defaults", self.installer.reset())
+        self.use()
+        everything = tree(self.claude)
+        preview = self.installer.reset()
+        self.assertEqual(everything, tree(self.claude))
+        self.assertLessEqual({str(self.claude / name) for name in ITEMS},
+                             set(preview["app_defaults"]["hosts"]["claude"]["remove"]))
+
+        sweep = self.claude / "agents/sweep.md"
+        written = sweep.read_bytes()
+        sweep.write_bytes(b"edited after the preview\n")
+        with self.assertRaisesRegex(InstallError, "stale"):
+            self.installer.reset(apply=True, yes=True, expected_revision=preview["expected_revision"])
+        self.assertTrue(self.record.exists())
+        sweep.write_bytes(written)
+
+        result = self.installer.reset(apply=True, yes=True, expected_revision=preview["expected_revision"])
+        self.assertEqual("off", result["app_defaults"]["hosts"]["claude"]["state"])
+        self.assertEqual(before, tree(self.claude))
+        self.assertFalse(self.record.exists())
 
 
 if __name__ == "__main__":

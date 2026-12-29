@@ -280,6 +280,15 @@ def format_setup_result(result: dict[str, Any], language: str = "en", *, interfa
                                shell=shell, reason=detail))
         return lines
 
+    def app_defaults_lines() -> list[str]:
+        """One line for each host whose app defaults the install could not bring up to date."""
+        installation = result.get("installation") or {}
+        hosts = (installation.get("app_defaults") or {}).get("hosts") or {}
+        return [t("App defaults for {host} were not updated: {reason}. Once that is settled, run the command {command}.",
+                  host=host, reason=str(entry.get("reason")),
+                  command=" ".join(filter(None, ("agent-bios app defaults use", entry.get("preset")))))
+                for host, entry in hosts.items() if entry.get("state") == "refused"]
+
     if result.get("cancelled"):
         if result.get("cancelled_after_start"):
             lines = [t("Setup stopped after the current operation finished.")]
@@ -317,6 +326,7 @@ def format_setup_result(result: dict[str, Any], language: str = "en", *, interfa
         if completed:
             lines.append(t("Dependencies installed: {dependencies}.", dependencies=", ".join(completed)))
         lines.extend(reachability_lines())
+        lines.extend(app_defaults_lines())
         lines.append(recovery_hint() if interface == "conversation" else t("Open Instructions Studio: agent-bios instructions (terminal or Codex app terminal panel)."))
         return "\n".join(lines)
     if not result.get("applied"):
@@ -357,6 +367,7 @@ def format_setup_result(result: dict[str, Any], language: str = "en", *, interfa
                 request = t("Use $agent-bios to import capture {capture_id}", capture_id=captured["capture_id"])
             lines.append(t("In Codex: {request}", request=request))
     lines.extend(reachability_lines())
+    lines.extend(app_defaults_lines())
     lines.append(t("Continue in the conversation using the returned verified entrypoint.") if interface == "conversation"
                  else t("Open Instructions Studio: agent-bios instructions (terminal or Codex app terminal panel)."))
     return "\n".join(lines)

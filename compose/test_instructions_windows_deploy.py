@@ -42,6 +42,7 @@ class Installer:
         self.fail = False
         self.active = False
         self.env = None
+        self.report = None
 
     def install(self):
         self.installs += 1
@@ -54,6 +55,7 @@ class Installer:
     def uninstall(self):
         self.uninstalls += 1
         self.record_path.unlink(missing_ok=True)
+        return self.report
 
     def _active_intents(self):
         return ["active"] if self.active else []
@@ -626,7 +628,10 @@ class WindowsDeploymentTests(unittest.TestCase):
         command = self.root / "bin/agent-launch.cmd"
         command.write_text("user customized")
         binding = self.binding()
+        edited = str(self.root / "app-default-the-person-edited.md")
+        self.installer.report = {"app_defaults": {"hosts": {"claude": {"state": "off", "kept": [edited]}}}}
         result = self.subject.uninstall()
+        self.assertIn(edited, result["retained_paths"])
         self.assertEqual(self.installer.uninstalls, 1)
         self.assertEqual(personal.read_text(), "personal instructions")
         self.assertEqual(command.read_text(), "user customized")

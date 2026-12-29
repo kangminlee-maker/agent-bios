@@ -30,12 +30,12 @@ import zipfile
 
 try:
     from instructions_session import SessionError, tier_file
-    from instructions_store import InstructionsStore, InstructionsStoreError
+    from instructions_store import APP_DEFAULTS_RECORD, InstructionsStore, InstructionsStoreError
     from instructions_transaction import (environment_value, TransactionError, confirmed_release, guard_pending,
                                     reject_symlink_ancestors, transaction_lock)
 except ImportError:
     from .instructions_session import SessionError, tier_file
-    from .instructions_store import InstructionsStore, InstructionsStoreError
+    from .instructions_store import APP_DEFAULTS_RECORD, InstructionsStore, InstructionsStoreError
     from .instructions_transaction import (environment_value, TransactionError, confirmed_release, guard_pending,
                                      reject_symlink_ancestors, transaction_lock)
 
@@ -670,7 +670,7 @@ class AppDefaults:
     def __init__(self, repo: Path, environ: dict[str, str] | None = None):
         self.repo = Path(repo).absolute()
         self.env, self.home, self.state_root, self.user_root = _roots(environ)
-        self.record = self.state_root / "runtime/app-defaults.json"
+        self.record = self.state_root / APP_DEFAULTS_RECORD
 
     def _release(self) -> Path:
         reject_symlink_ancestors(self.state_root)
@@ -686,11 +686,11 @@ class AppDefaults:
             raise AppError(f"CLAUDE_CONFIG_DIR is not an absolute path: {configured!r}")
         return Path(os.path.normpath(unicodedata.normalize("NFC", configured)))
 
-    def _render(self, host: str, preset: str | None, *, dry_run: bool) -> tuple[str, str, dict[Path, bytes]]:
-        """One host's app default files: (preset name, ContentRef, {path: bytes}). A dry run
-        writes nothing; otherwise the snapshot whose files the text names is published."""
+    def _render(self, host: str, preset: str | None, folder: Path, *,
+                dry_run: bool) -> tuple[str, str, dict[Path, bytes]]:
+        """One host's app default files under `folder`: (preset name, ContentRef, {path: bytes}).
+        A dry run writes nothing; otherwise the snapshot whose files the text names is published."""
         release = self._release()
-        folder = self._claude_folder()
         text_path = folder / "rules/agent-bios.md"
         launcher = _launcher_module(release)
         config_path = launcher.default_config_path(self.env, self.home)
@@ -730,7 +730,8 @@ class AppDefaults:
         hosts = value.get("hosts")
         if (value.get("schema_version") != SCHEMA_VERSION or not isinstance(value.get("preset"), str)
                 or not isinstance(hosts, dict)
-                or not all(isinstance(entry, dict) and isinstance(entry.get("content_ref"), str)
+                or not all(isinstance(entry, dict) and absolute(entry.get("folder"))
+                           and isinstance(entry.get("content_ref"), str)
                            and isinstance(entry.get("created_dirs"), list)
                            and all(absolute(folder) for folder in entry["created_dirs"])
                            and isinstance(entry.get("items"), list)
@@ -775,17 +776,21 @@ class AppDefaults:
             if not self._unchanged(path, owned[path]):
                 raise AppError(f"{path}: changed since app defaults wrote it; move it away first")
 
-    def _use_host(self, host: str, preset: str | None, dry_run: bool) -> dict[str, Any]:
+    def _use_host(self, host: str, preset: str | None, dry_run: bool, *,
+                  in_place: bool = False) -> dict[str, Any]:
+        """Write one host's items and record them. `in_place` keeps to the folder the record
+        names, whatever this process's environment says; otherwise the environment names it."""
         self._release()  # A refusal here leaves the state folder without a lock file.
         with contextlib.nullcontext() if dry_run else transaction_lock(self.state_root):
             record = self._record()
             entry = (record or {}).get("hosts", {}).get(host)
             owned = self._owned(entry) if entry else {}
             previous_folders = entry["created_dirs"] if entry else []
-            name, content_ref, items = self._render(host, preset, dry_run=True)
+            target = Path(entry["folder"]) if in_place and entry else self._claude_folder()
+            name, content_ref, items = self._render(host, preset, target, dry_run=True)
             self._refuse_targets(items, owned)
             if not dry_run:
-                name, content_ref, items = self._render(host, name, dry_run=False)
+                name, content_ref, items = self._render(host, name, target, dry_run=False)
             # Recorded paths that this rendering no longer has: the configuration folder moved.
             stale = [path for path in owned if path not in items and os.path.lexists(path)]
             emptied = self._emptied([folder for folder in previous_folders
@@ -800,31 +805,39 @@ class AppDefaults:
             previous_record = self.record.read_bytes() if record else None
             updated = {"schema_version": SCHEMA_VERSION, "preset": name,
                        "hosts": {**(record["hosts"] if record else {}), host: {
-                           "content_ref": content_ref, "created_dirs": sorted(created),
+                           "folder": str(target), "content_ref": content_ref,
+                           "created_dirs": sorted(created),
                            "items": [{"path": str(path), "sha256": hashlib.sha256(data).hexdigest()}
                                      for path, data in items.items()]}}}
             _write_json(self.record, updated)
+            changed: list[Path] = []
             try:
                 for path, data in items.items():
                     _write_bytes(path, data)
+                    changed.append(path)
                     if path.read_bytes() != data:
                         raise AppError(f"{path}: reads back differently from what was written")
                 for path in stale:
                     path.unlink()
+                    changed.append(path)
                 for folder in emptied:
                     folder.rmdir()
             except BaseException:
-                for path, data in before.items():
-                    if data is None:
-                        path.unlink(missing_ok=True)
+                # Undo what this call changed. A write that failed left its file as it was, so a
+                # folder that takes no write is left alone and the record still goes back.
+                try:
+                    for path in changed:
+                        if before[path] is None:
+                            path.unlink(missing_ok=True)
+                        else:
+                            _write_bytes(path, before[path])
+                    for folder in self._emptied([str(folder) for folder in missing], []):
+                        folder.rmdir()
+                finally:
+                    if previous_record is None:
+                        self.record.unlink(missing_ok=True)
                     else:
-                        _write_bytes(path, data)
-                for folder in self._emptied([str(folder) for folder in missing], []):
-                    folder.rmdir()
-                if previous_record is None:
-                    self.record.unlink()
-                else:
-                    _write_bytes(self.record, previous_record)
+                        _write_bytes(self.record, previous_record)
                 raise
             return {"state": "on", **result}
 
@@ -837,6 +850,23 @@ class AppDefaults:
             except (AppError, InstructionsStoreError, SessionError, TransactionError, OSError) as exc:
                 results[name] = {"state": "refused", "reason": str(exc)}
         return {"dry_run": dry_run, "record": str(self.record), "hosts": results}
+
+    def refresh(self) -> dict[str, Any]:
+        """`use` again with the recorded preset, in the folder the record names, for every host
+        the record holds."""
+        results = {}
+        try:
+            record = self._record()
+        except (OSError, RuntimeError, ValueError) as exc:
+            record = None
+            results = {host: {"state": "refused", "reason": str(exc)} for host in APP_DEFAULT_HOSTS}
+        for host in APP_DEFAULT_HOSTS:
+            if record and host in record["hosts"]:
+                try:
+                    results[host] = self._use_host(host, record["preset"], False, in_place=True)
+                except (OSError, RuntimeError, ValueError) as exc:
+                    results[host] = {"state": "refused", "preset": record["preset"], "reason": str(exc)}
+        return {"record": str(self.record), "hosts": results}
 
     def status(self) -> dict[str, Any]:
         record = self._record()
@@ -854,7 +884,7 @@ class AppDefaults:
                 results[host] = {"state": "changed", **view, "changed": changed}
                 continue
             try:
-                _, content_ref, items = self._render(host, record["preset"], dry_run=True)
+                _, content_ref, items = self._render(host, record["preset"], Path(entry["folder"]), dry_run=True)
                 current = content_ref == entry["content_ref"] and owned == {
                     path: hashlib.sha256(data).hexdigest() for path, data in items.items()}
                 results[host] = {"state": "on" if current else "behind", **view}

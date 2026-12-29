@@ -57,6 +57,9 @@ LEARNING_FIELDS = {"schema_version", "learning_id", "lesson", "domain", "created
                    "criteria", "classification", "proposed_domain", "context"}
 LEARNING_ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
+# Where `agent-bios app defaults` records what it wrote, under the state folder.
+APP_DEFAULTS_RECORD = "runtime/app-defaults.json"
+
 
 class InstructionsStoreError(RuntimeError):
     pass
@@ -1496,6 +1499,25 @@ class InstructionsStore:
             return {key: plan[key] for key in ("schema_version", "plan_id", "expected_revision", "result_revision", "details")}
 
     def apply(self, plan_id: str, expected_revision: str | None = None) -> dict[str, Any]:
+        result = self._apply_plan(plan_id, expected_revision)
+        refreshed = self._refresh_app_defaults()
+        if refreshed:
+            result["app_defaults"] = refreshed
+        return result
+
+    def _refresh_app_defaults(self) -> dict[str, Any] | None:
+        """Bring app defaults that are on up to what sessions now receive, after a change is
+        applied or a lesson is captured. None where they are off, and inside an installer's
+        operation, which refreshes or removes them itself."""
+        if operation_scope_active(self.state_root) or not os.path.lexists(self.state_root / APP_DEFAULTS_RECORD):
+            return None
+        app = importlib.import_module("compose.instructions_app" if __package__ else "instructions_app")
+        environ = {**os.environ, "AGENT_BIOS_STATE_DIR": str(self.state_root),
+                   "AGENT_BIOS_INSTRUCTIONS_DIR": str(self.user_root),
+                   "AGENT_BIOS_CORPUS_DIR": str(self.user_root)}
+        return app.AppDefaults(self.repo, environ).refresh()
+
+    def _apply_plan(self, plan_id: str, expected_revision: str | None) -> dict[str, Any]:
         _safe_part(plan_id, "plan id")
         with self._lock():
             self._recover_locked()
@@ -1822,4 +1844,8 @@ class InstructionsStore:
                 handle.write(_canonical(event).decode("utf-8") + "\n")
                 handle.flush()
                 os.fsync(handle.fileno())
-            return {"host": host, "learning_id": event["learning_id"], "digest": _digest(event), "revision": self._authoring_revision(self._runtime_state(), self._user_state())}
+            result = {"host": host, "learning_id": event["learning_id"], "digest": _digest(event), "revision": self._authoring_revision(self._runtime_state(), self._user_state())}
+        refreshed = self._refresh_app_defaults()
+        if refreshed:
+            result["app_defaults"] = refreshed
+        return result
