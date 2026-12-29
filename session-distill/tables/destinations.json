@@ -30,10 +30,25 @@
         {
           "override": "HOME",
           "class": "personal_layers",
-          "derived_at_line": 103
+          "derived_at_line": 124
+        },
+        {
+          "override": "AGENT_BIOS_STATE_DIR",
+          "class": "install_roots",
+          "derived_at_line": 125
+        },
+        {
+          "override": "CLAUDE_CONFIG_DIR",
+          "class": "install_roots",
+          "derived_at_line": 844
+        },
+        {
+          "override": "CODEX_HOME",
+          "class": "install_roots",
+          "derived_at_line": 920
         }
       ],
-      "$comment": "Writes the desktop app bridge's files under the owner's home.",
+      "$comment": "Writes the desktop app bridge's files under the owner's home, and app defaults' files under the state folder and the Claude and Codex homes.",
       "channels": {
         "path_arguments": {
           "tokens": [

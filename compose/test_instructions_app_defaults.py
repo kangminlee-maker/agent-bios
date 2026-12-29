@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -68,8 +69,9 @@ class AppDefaultsFixture:
     def tearDown(self):
         self.temporary.cleanup()
 
-    def use(self, preset=None, **options):
-        return self.defaults.use(preset, **options)["hosts"]["claude"]
+    def use(self, preset=None, *, host=None, **options):
+        hosts = self.defaults.use(preset, host=host, **options)["hosts"]
+        return hosts[host or "claude"]
 
     def off(self, **options):
         return self.defaults.off(**options)["hosts"]["claude"]
@@ -326,9 +328,9 @@ class AppDefaultsTests(AppDefaultsFixture, unittest.TestCase):
         used = self.use()
         record = json.loads(self.record.read_bytes())
         self.assertEqual({
-            "schema_version": 1, "preset": "balanced",
+            "schema_version": 1,
             "hosts": {"claude": {
-                "folder": str(self.claude), "content_ref": used["content_ref"],
+                "preset": "balanced", "folder": str(self.claude), "content_ref": used["content_ref"],
                 "created_dirs": sorted(str(self.claude / name) for name in ("", "agents", "rules")),
                 "items": [{"path": str(self.claude / name),
                            "sha256": hashlib.sha256((self.claude / name).read_bytes()).hexdigest()}
@@ -502,6 +504,420 @@ class AppDefaultsTests(AppDefaultsFixture, unittest.TestCase):
         self.assertFalse(self.record.exists())
 
 
+SENTINEL = "sk-stand-in-credential-5c1f0d"
+ROLES = ("frontier", "workhorse", "sweep")
+SETTINGS = f"""model = "a-model"
+
+[model_providers.mine]
+experimental_bearer_token = "{SENTINEL}"
+"""
+
+
+class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.codex = self.home / ".codex"
+        self.codex.mkdir()
+        self.settings = self.codex / "config.toml"
+        self.settings.write_bytes(SETTINGS.encode())
+        self.settings.chmod(0o640)
+        self.role_files = [self.state / f"runtime/app-defaults/codex/{name}.toml" for name in ROLES]
+
+    def use(self, preset=None, host="codex", **options):
+        return self.checked(self.defaults.use(preset, host=host, **options))["hosts"]["codex"]
+
+    def off(self, **options):
+        return self.checked(self.defaults.off(host="codex", **options))["hosts"]["codex"]
+
+    def state_of(self):
+        return self.checked(self.defaults.status())["hosts"]["codex"]
+
+    def checked(self, report):
+        """No output, and nothing but the person's own file, holds what their file holds."""
+        self.assertNotIn(SENTINEL, json.dumps(report))
+        holding = [path for path in self.root.rglob("*") if path.is_file() and not path.is_symlink()
+                   and SENTINEL.encode() in path.read_bytes()]
+        self.assertLessEqual(len(holding), 1, holding)
+        self.assertNotIn(self.record, holding)
+        return report
+
+    def roles(self):
+        return tomllib.loads(self.settings.read_bytes().decode().removeprefix("\ufeff")).get("agents", {})
+
+    def test_use_appends_the_three_roles(self):
+        before = self.settings.read_bytes()
+        used = self.use()
+        self.assertEqual("on", used["state"], used)
+        after = self.settings.read_bytes()
+        self.assertTrue(after.startswith(before), after)
+        added = after[len(before):].decode()
+        self.assertEqual(3, added.count(instructions_app.CODEX_ROLE_COMMENT + "\n[agents."))
+        parsed, old = tomllib.loads(after.decode()), tomllib.loads(before.decode())
+        self.assertEqual(old, {key: value for key, value in parsed.items() if key != "agents"})
+        self.assertEqual(list(ROLES), list(parsed["agents"]))
+        for name, path in zip(ROLES, self.role_files):
+            self.assertEqual({"description", "config_file"}, set(parsed["agents"][name]))
+            self.assertEqual(str(path), parsed["agents"][name]["config_file"])
+            self.assertTrue(path.is_file(), path)
+        self.assertEqual(0o640, self.settings.stat().st_mode & 0o777)
+        self.assertEqual(["config.toml"], [path.name for path in self.codex.iterdir()])
+        self.assertEqual("on", self.state_of()["state"])
+        entry = json.loads(self.record.read_bytes())["hosts"]["codex"]
+        self.assertEqual({"preset", "content_ref", "items", "person_files"}, set(entry))
+        (held,) = entry["person_files"]
+        self.assertEqual(("settings", str(self.settings), False, ""),
+                         (held["kind"], held["path"], held["created"], held["added_line_end"]))
+        self.assertEqual(added, "".join(role["lines"] for role in held["entries"]))
+
+    def test_the_roles_are_a_launchs_for_the_preset(self):
+        used = self.use()
+        launcher = instructions_app._launcher_module(confirmed_release(self.state))
+        config = launcher.load_config(self.profiles)
+        config["hosts"]["codex"]["agent_templates"] = {
+            name: str(confirmed_release(self.state) / f"codex/agents/{name}.toml") for name in ROLES}
+        plan = launcher.build_plan(config, "codex", "balanced")
+        store = InstructionsStore(confirmed_release(self.state), self.state, self.user)
+        snapshot = store.snapshot("codex", cwd=Path(os.path.abspath(os.sep)), dry_run=True)
+        self.assertEqual(used["content_ref"], snapshot["content_ref"])
+        plan["instructions_instruction_text"] = snapshot["instruction_text"]
+        for name, description, _, content in launcher.child_agent_registrations(plan):
+            self.assertEqual(description, self.roles()[name]["description"])
+            self.assertEqual(content.encode(), Path(self.roles()[name]["config_file"]).read_bytes())
+
+    def test_use_then_off_gives_the_file_back_byte_for_byte(self):
+        cases = {"a line end": SETTINGS.encode(), "no line end": SETTINGS.rstrip("\n").encode(),
+                 "CRLF": SETTINGS.replace("\n", "\r\n").encode(), "a byte order mark": b"\xef\xbb\xbf" + SETTINGS.encode(),
+                 "empty": b"", "no file": None}
+        for case, original in cases.items():
+            with self.subTest(case=case):
+                if original is None:
+                    self.settings.unlink()
+                else:
+                    self.settings.write_bytes(original)
+                self.assertEqual("on", self.use()["state"])
+                self.assertEqual(set(ROLES), set(self.roles()))
+                written = self.settings.read_bytes()
+                if case == "CRLF":
+                    self.assertNotIn(b"\n", written.replace(b"\r\n", b""))
+                self.assertEqual("on", self.state_of()["state"])
+                self.assertEqual("off", self.off()["state"])
+                self.assertEqual(original, self.settings.read_bytes() if self.settings.exists() else None)
+                self.assertFalse(self.record.exists())
+                self.assertFalse((self.state / "runtime/app-defaults").exists())
+
+    def test_what_the_app_writes_in_the_file_stays_through_off(self):
+        def the_app_saves(text):
+            text = 'approvals_reviewer = "user"\n' + text.replace('model = "a-model"', 'model = "another"')
+            return (text + '\n[projects."/work"]\ntrust_level = "trusted"\n'
+                    '\n[agents.mine]\ndescription = "mine"\n')
+
+        self.use()
+        self.settings.write_bytes(the_app_saves(self.settings.read_bytes().decode()).encode())
+        self.assertEqual("on", self.state_of()["state"])
+        self.assertEqual("off", self.off()["state"])
+        self.assertEqual(the_app_saves(SETTINGS), self.settings.read_bytes().decode())
+
+    def test_a_changed_entry_stays_and_is_named(self):
+        changes = {
+            "a changed line": lambda text: text.replace('description = "', 'description = "my ', 1),
+            "a key below": lambda text: text.replace(
+                '\n' + instructions_app.CODEX_ROLE_COMMENT + '\n[agents.workhorse]',
+                '\n# mine\nnickname_candidates = ["f"]\n' + instructions_app.CODEX_ROLE_COMMENT + '\n[agents.workhorse]'),
+        }
+        for case, change in changes.items():
+            with self.subTest(case=case):
+                self.settings.write_bytes(SETTINGS.encode())
+                self.use()
+                edited = change(self.settings.read_bytes().decode())
+                self.settings.write_bytes(edited.encode())
+                self.assertEqual("changed", self.state_of()["state"])
+                again = self.use()
+                self.assert_refusal(again, "agents.frontier")
+                self.assertEqual(edited.encode(), self.settings.read_bytes())
+                report = self.checked(self.defaults.off(host="codex"))["hosts"]["codex"]
+                self.assertEqual("off", report["state"])
+                self.assertEqual([f"{self.settings}: [agents.frontier]"], report["kept"])
+                self.assertEqual(["frontier"], list(self.roles()))
+                self.assertEqual([False, False, False], [path.exists() for path in self.role_files])
+                self.assertFalse(self.record.exists())
+                self.assert_refusal(self.use(), "agents.frontier")
+
+    def assert_refusal(self, result, *named):
+        self.assertEqual("refused", result["state"], result)
+        for word in named:
+            self.assertIn(word, result["reason"])
+
+    def assert_nothing_written(self, *named):
+        before = (tree(self.codex), tree(self.state / "sessions"))
+        self.assert_refusal(self.use(), *named)
+        self.assertEqual(before, (tree(self.codex), tree(self.state / "sessions")))
+        self.assertFalse(self.record.exists())
+        self.assertFalse((self.state / "runtime/app-defaults").exists())
+
+    def test_refusals_write_nothing(self):
+        for case, content, named in (
+                ("a role of the person's", SETTINGS + '\n[agents.frontier]\ndescription = "mine"\n', "frontier"),
+                ("an inline agents table", "agents = { mine = { description = \"d\" } }\n" + SETTINGS, "tables"),
+                ("not TOML", SETTINGS + f"api_key = {SENTINEL}\n", "does not parse")):
+            with self.subTest(case=case):
+                self.settings.write_bytes(content.encode())
+                self.assert_nothing_written(str(self.settings), named)
+        self.settings.unlink()
+        self.settings.mkdir()
+        self.assert_nothing_written(str(self.settings), "regular file")
+        self.settings.rmdir()
+        elsewhere = self.root / "dotfiles.toml"
+        elsewhere.write_bytes(SETTINGS.encode())
+        self.settings.symlink_to(elsewhere)
+        self.assert_nothing_written(str(self.settings))
+        self.assertEqual(SETTINGS.encode(), elsewhere.read_bytes())
+
+    def test_a_file_that_keeps_changing_is_refused_and_one_change_is_read_again(self):
+        read = instructions_app._settings_bytes
+        for changes, state in ((100, "refused"), (1, "on")):
+            with self.subTest(changes=changes):
+                seen = []
+
+                def changing(path):
+                    seen.append(path)
+                    data = read(path)
+                    if len(seen) % 2 == 0 and len(seen) <= 2 * changes:
+                        return data + b"# saved meanwhile\n"
+                    return data
+
+                with patch.object(instructions_app, "_settings_bytes", changing):
+                    if state == "refused":
+                        self.assert_nothing_written("changing this file")
+                    else:
+                        self.assertEqual("on", self.use()["state"])
+
+    def test_a_failed_write_leaves_the_codex_host_as_it_was(self):
+        write = instructions_app._write_bytes
+
+        def failing(path, data, mode=None):
+            if path == self.settings:
+                raise PermissionError(f"read-only: {path}")
+            write(path, data, mode)
+
+        with patch.object(instructions_app, "_write_bytes", failing):
+            self.assert_refusal(self.use(), "read-only")
+        self.assertEqual(SETTINGS.encode(), self.settings.read_bytes())
+        self.assertFalse(self.record.exists())
+        self.assertEqual([False] * 3, [path.exists() for path in self.role_files])
+
+    def test_a_refresh_after_a_selection_change_leaves_the_persons_file_alone(self):
+        self.use()
+        before = (self.settings.read_bytes(), self.settings.stat().st_mtime_ns)
+        roles = [path.read_bytes() for path in self.role_files]
+        self.add_personal("A-RULE-FOR-THE-CHILDREN")
+        differs = self.state_of()
+        self.assertEqual("changed", differs["state"])
+        self.assertIn("behind", " ".join(differs["changed"]))
+        self.assertEqual("on", self.checked(self.defaults.refresh())["hosts"]["codex"]["state"])
+        self.assertEqual(before, (self.settings.read_bytes(), self.settings.stat().st_mtime_ns))
+        for path, old in zip(self.role_files, roles):
+            self.assertNotEqual(old, path.read_bytes())
+            self.assertIn(b"A-RULE-FOR-THE-CHILDREN", path.read_bytes())
+        self.assertEqual("on", self.state_of()["state"])
+
+    def test_each_host_is_chosen_on_its_own(self):
+        claude = lambda: (tree(self.claude), self.defaults.status()["hosts"]["claude"])
+        self.profiles.with_name("presets.local.toml").write_text(
+            '[presets.mine]\nlabel = "Mine"\ndescription = "d"\nmode = "builder"\nmain_tier = "helm"\n'
+            'review_setup = "none"\ndelegation = true\ncodex_execution_policy = "standard"\n'
+            'claude_permission_mode = "standard"\n', encoding="utf-8")
+        self.assertEqual(["claude"], list(self.defaults.use(host="claude")["hosts"]))
+        self.assertEqual(SETTINGS.encode(), self.settings.read_bytes())
+        held = claude()
+        self.assertEqual("on", self.use("mine")["state"])
+        self.assertEqual(held, claude())
+        self.assertEqual(("mine", "on"), (self.state_of()["preset"], self.state_of()["state"]))
+        self.assertEqual({"claude": "on", "codex": "on"},
+                         {host: entry["state"] for host, entry in self.defaults.refresh()["hosts"].items()})
+        self.assertEqual(held, claude())
+        self.assertEqual("off", self.off()["state"])
+        self.assertEqual(held, claude())
+        self.assertEqual(SETTINGS.encode(), self.settings.read_bytes())
+        self.assertEqual("on", self.use()["state"])
+        codex = self.settings.read_bytes()
+        self.defaults.off(host="claude")
+        self.assertEqual(codex, self.settings.read_bytes())
+        self.assertEqual("on", self.state_of()["state"])
+        both = self.checked(self.defaults.use())["hosts"]
+        self.assertEqual(["on", "on"], [both[host]["state"] for host in ("claude", "codex")])
+        both = self.checked(self.defaults.off())["hosts"]
+        self.assertEqual(["off", "off"], [both[host]["state"] for host in ("claude", "codex")])
+        self.assertEqual(SETTINGS.encode(), self.settings.read_bytes())
+
+    def test_a_missing_codex_home_is_reported_and_never_made(self):
+        shutil.rmtree(self.codex)
+        report = self.defaults.use()["hosts"]
+        self.assertEqual(("on", "absent"), (report["claude"]["state"], report["codex"]["state"]))
+        self.assert_refusal(self.use(), str(self.codex))
+        self.assertFalse(self.codex.exists())
+
+    def test_a_home_that_moved_takes_the_roles_with_it(self):
+        self.use()
+        moved = self.root / "other-codex"
+        moved.mkdir()
+        elsewhere = AppDefaults(SOURCE, {**self.env, "CODEX_HOME": str(moved)})
+        self.assertEqual("on", elsewhere.refresh()["hosts"]["codex"]["state"])
+        self.assertEqual([], list(moved.iterdir()))
+        self.assertEqual("on", elsewhere.use(host="codex")["hosts"]["codex"]["state"])
+        self.assertEqual(SETTINGS.encode(), self.settings.read_bytes())
+        self.assertIn("agents", tomllib.loads((moved / "config.toml").read_text()))
+        self.assertEqual("off", elsewhere.off()["hosts"]["codex"]["state"])
+        self.assertEqual([], list(moved.iterdir()))
+
+    def test_only_the_mapping_handed_in_names_the_codex_home(self):
+        decoy = self.root / "decoy"
+        (decoy / ".codex").mkdir(parents=True)
+        (decoy / ".codex/config.toml").write_bytes(b"not = [ TOML")
+        untouched = tree(decoy)
+        for mapping in (self.env, {key: value for key, value in self.env.items() if key != "CODEX_HOME"}):
+            with self.subTest(named="CODEX_HOME" in mapping), \
+                    patch.dict(os.environ, HOME=str(decoy), CODEX_HOME=str(decoy / ".codex")):
+                defaults = AppDefaults(SOURCE, mapping)
+                for report in (defaults.use(host="codex"), defaults.status(), defaults.refresh()):
+                    self.assertEqual("on", report["hosts"]["codex"]["state"], report)
+                self.assertIn("agents", tomllib.loads(self.settings.read_text()))
+                self.assertEqual("off", defaults.off(host="codex")["hosts"]["codex"]["state"])
+                self.assertEqual(SETTINGS.encode(), self.settings.read_bytes())
+                self.assertEqual(untouched, tree(decoy))
+
+    def release_with_another_sweep_description(self):
+        package = self.root / "next-release"
+        listed = json.loads((SOURCE / "package.json").read_text(encoding="utf-8"))["files"]
+        for relative in ["package.json", *(entry for entry in listed if not entry.startswith("!"))]:
+            source, target = SOURCE / relative, package / relative
+            if source.is_dir():
+                shutil.copytree(source, target, dirs_exist_ok=True,
+                                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            elif source.is_file():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+        template = package / "codex/agents/sweep.toml"
+        text = template.read_text(encoding="utf-8")
+        self.assertIn('description = "Read-only checks', text)
+        template.write_text(text.replace('description = "Read-only checks', 'description = "New checks'),
+                            encoding="utf-8")
+        return InstructionsInstaller(package, self.env)
+
+    def test_an_update_rewrites_the_lines_that_changed(self):
+        self.use()
+        self.settings.write_bytes(self.settings.read_bytes() + b'\n[agents.mine]\ndescription = "mine"\n')
+        before = self.settings.read_bytes().decode()
+        updated = self.release_with_another_sweep_description().install()
+        self.assertEqual("on", updated["app_defaults"]["hosts"]["codex"]["state"], updated["app_defaults"])
+        after = self.settings.read_bytes().decode()
+        self.assertEqual(before.replace('description = "Read-only checks', 'description = "New checks'), after)
+        self.assertEqual("on", self.state_of()["state"])
+        self.assertEqual("off", self.off()["state"])
+        self.assertEqual(SETTINGS + '\n[agents.mine]\ndescription = "mine"\n', self.settings.read_bytes().decode())
+
+    def test_a_refused_codex_refresh_is_summarized(self):
+        self.use()
+        self.settings.write_bytes(self.settings.read_bytes().replace(b'description = "', b'description = "my ', 1))
+        updated = self.installer.install()
+        refused = updated["app_defaults"]["hosts"]["codex"]
+        self.assert_refusal(refused, "agents.frontier")
+        line = translate("ko", REFUSED_LINE, host="codex", reason=refused["reason"],
+                         command="agent-bios app defaults use balanced")
+        self.assertIn(line, format_setup_result({"applied": True, "plan": {}, "installation": updated}, "ko"))
+
+    def test_a_selection_change_and_a_captured_lesson_reach_the_roles(self):
+        self.use()
+        with patch.dict(os.environ, self.env, clear=True):
+            self.apply({"operation": "create", "item": {"title": "Applied", "body": "APPLIED-RULE",
+                        "surface": "always", "tier": "env-personal", "domains": ["personal"], "kind": "rule"}})
+            self.assertIn(b"APPLIED-RULE", self.role_files[0].read_bytes())
+            store = InstructionsStore(confirmed_release(self.state), self.state, self.user)
+            captured = store.capture_learning("codex", {
+                "schema_version": 1, "learning_id": "00000000-0000-4000-8000-000000000001",
+                "lesson": "A-CAPTURED-LESSON", "domain": "personal", "created": "2026-01-01T00:00:00Z",
+                "supporting_sessions": ["session"]})
+        self.assertEqual("on", captured["app_defaults"]["hosts"]["codex"]["state"], captured)
+        self.assertEqual("on", self.state_of()["state"])
+
+    def test_uninstall_and_reset_remove_the_roles(self):
+        for step in ("uninstall", "reset"):
+            with self.subTest(step=step):
+                self.use()
+                before = tree(self.root)
+                run = (lambda: self.installer.uninstall(dry_run=True)) if step == "uninstall" else self.installer.reset
+                preview = self.checked(run())
+                self.assertEqual(SETTINGS.encode(), self.settings.read_bytes()[:len(SETTINGS)])
+                self.assertEqual(before[self.settings.relative_to(self.root).as_posix()], self.settings.read_bytes())
+                listed = preview["app_defaults"]["hosts"]["codex"]["remove"]
+                self.assertIn(f"{self.settings}: [agents.sweep]", listed)
+                done = self.checked(self.installer.uninstall() if step == "uninstall" else self.installer.reset(
+                    apply=True, yes=True, expected_revision=preview["expected_revision"]))
+                self.assertEqual("off", done["app_defaults"]["hosts"]["codex"]["state"])
+                self.assertEqual(SETTINGS.encode(), self.settings.read_bytes())
+                self.assertFalse(self.record.exists())
+                if step == "uninstall":
+                    self.installer.install("builder-base")
+
+    def test_uninstall_names_a_kept_entry_and_stops_where_the_file_is_refused(self):
+        self.use()
+        used = self.settings.read_bytes()
+        self.settings.write_bytes(used + b"not toml [\n")
+        everything = tree(self.root)
+        with self.assertRaisesRegex(InstallError, "does not parse"):
+            self.installer.uninstall()
+        self.assertEqual(everything, tree(self.root))
+        self.settings.write_bytes(used.replace(b'description = "', b'description = "my ', 1))
+        result = self.checked(self.installer.uninstall())
+        self.assertIn(f"{self.settings}: [agents.frontier]", result["app_defaults"]["hosts"]["codex"]["kept"])
+        self.assertEqual(["frontier"], list(self.roles()))
+
+    def test_an_environment_without_a_home_reads_the_home_the_installer_reads(self):
+        """Windows names no HOME; Codex then lives under the home the rest of the product finds."""
+        env = {key: value for key, value in self.env.items() if key not in ("HOME", "CODEX_HOME")}
+        with patch.object(Path, "home", return_value=self.home):
+            self.assertEqual(self.settings, AppDefaults(SOURCE, env)._codex_settings())
+
+    def test_a_file_changed_after_it_was_read_is_not_replaced(self):
+        self.settings.write_bytes(b'model = "theirs"\n')
+        with self.assertRaises(instructions_app.AppError):
+            instructions_app._replace_settings(self.settings, b'model = "read"\n', b'model = "ours"\n')
+        self.assertEqual(b'model = "theirs"\n', self.settings.read_bytes())
+
+    def test_two_hosts_each_keep_their_own_preset(self):
+        self.use("deep-review")
+        self.checked(self.defaults.use("balanced", host="claude"))
+        self.checked(self.defaults.off(host="claude"))
+        self.assertEqual("deep-review", self.state_of()["preset"])
+        self.assertEqual("deep-review", self.checked(self.defaults.refresh())["hosts"]["codex"]["preset"])
+
+    def test_the_command_takes_a_host_and_exits_2_where_something_stays(self):
+        def command(*arguments):
+            done = subprocess.run([sys.executable, str(SOURCE / "compose/instructions_app.py"), "--repo", str(SOURCE),
+                                   "defaults", *arguments], env=self.env, cwd=self.home,
+                                  text=True, capture_output=True, timeout=60)
+            self.assertNotIn(SENTINEL, done.stdout + done.stderr)
+            return done.returncode, json.loads(done.stdout)["hosts"], done.stderr
+
+        code, hosts, _ = command("use", "--host", "codex")
+        self.assertEqual((0, ["codex"]), (code, list(hosts)))
+        self.settings.write_bytes(self.settings.read_bytes().replace(b'description = "', b'description = "my ', 1))
+        code, hosts, error = command("off", "--host", "codex")
+        self.assertEqual(2, code, hosts)
+        self.assertIn("agents.frontier", error)
+        code, hosts, _ = command("use", "--host", "claude")
+        self.assertEqual((0, ["claude"]), (code, list(hosts)))
+        text = self.claude / "rules/agent-bios.md"
+        text.write_text("mine\n", encoding="utf-8")
+        code, hosts, error = command("off", "--host", "claude")
+        self.assertEqual(2, code, hosts)
+        self.assertIn(str(text), error)
+        text.unlink()
+        shutil.rmtree(self.codex)
+        code, hosts, _ = command("use")
+        self.assertEqual((0, "absent"), (code, hosts["codex"]["state"]))
+        self.assertEqual(2, command("use", "--host", "codex")[0])
+
+
 FAKE_CLAUDE = """#!/bin/sh
 if [ "$1 $2" = "plugin validate" ]; then echo '{"success":true,"manifest":{"errors":[],"warnings":[]}}'; exit 0; fi
 if [ "$1" = "--version" ]; then echo '2.1.263 (Claude Code)'; exit 0; fi
@@ -604,7 +1020,12 @@ class LauncherDeliveryTests(AppDefaultsFixture, unittest.TestCase):
         for kind in ("solo", "vanilla", "bare"):
             argv = self.launch(*words[kind])[0]
             self.assertEqual(([], []), (self.settings(argv), self.denies(argv)), argv)
-        self.use()
+        (self.home / ".codex").mkdir()
+        self.assertEqual("on", self.use(host="codex") and self.defaults.status()["hosts"]["codex"]["state"])
+        # Roles for Codex alone tell a Claude session nothing.
+        argv = self.launch(*words["solo"])[0]
+        self.assertEqual(([], []), (self.settings(argv), self.denies(argv)), argv)
+        self.assertEqual(["on", "on"], [entry["state"] for entry in self.defaults.use()["hosts"].values()])
         for kind, argv in off.items():
             self.assertEqual(argv, self.launch(*words[kind])[0], kind)
 

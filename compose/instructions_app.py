@@ -22,8 +22,10 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import stat
 import sys
 import tempfile
+import tomllib
 import unicodedata
 from typing import Any
 import zipfile
@@ -60,10 +62,17 @@ DESKTOP_INLINE_FLOOR = 49_152
 DESKTOP_BUNDLE_MEMBERS = ("manifest.json", "server/desktop.json", "server/host_platform.py",
                           "server/instructions_transaction.py", "server/server.py")
 # The hosts whose app default files this release renders.
-APP_DEFAULT_HOSTS = ("claude",)
+APP_DEFAULT_HOSTS = ("claude", "codex")
+# The line above each role app defaults adds to a person's Codex settings file.
+CODEX_ROLE_COMMENT = ("# agent-bios app defaults. To remove these roles, run: "
+                      "agent-bios app defaults off --host codex")
 
 
 class AppError(RuntimeError):
+    pass
+
+
+class CodexHomeAbsent(AppError):
     pass
 
 
@@ -86,7 +95,7 @@ def _write_json(path: Path, value: dict[str, Any]) -> None:
     _write_bytes(path, _json_bytes(value))
 
 
-def _write_bytes(path: Path, data: bytes) -> None:
+def _write_bytes(path: Path, data: bytes, mode: int | None = None) -> None:
     reject_symlink_ancestors(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
@@ -95,6 +104,8 @@ def _write_bytes(path: Path, data: bytes) -> None:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
+        if mode is not None:
+            os.chmod(temporary, mode)
         os.replace(temporary, path)
     finally:
         if os.path.lexists(temporary):
@@ -663,9 +674,158 @@ def _launcher_module(release: Path):
     return module
 
 
+def _settings_bytes(path: Path) -> bytes | None:
+    """A person's settings file as it is, or None where there is none."""
+    reject_symlink_ancestors(path)
+    if not os.path.lexists(path):
+        return None
+    if not path.is_file():
+        raise AppError(f"{path}: not a regular file; put a regular file there, then run again")
+    return path.read_bytes()
+
+
+def _settings_text(data: bytes | None, path: Path) -> tuple[str, dict[str, Any]]:
+    """The file's text and what it parses to. Neither error nor cause quotes the file."""
+    try:
+        text = (data or b"").decode("utf-8")
+        return text, tomllib.loads(text.removeprefix("\ufeff"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        raise AppError(f"{path}: does not parse as TOML; correct it, then run again") from None
+
+
+def _same_settings(expected: dict[str, Any], text: str) -> bool:
+    """Whether `text` parses to `expected`; an empty `agents` table and none are the same."""
+    def canonical(data: dict[str, Any]) -> str:
+        return json.dumps({key: value for key, value in data.items() if key != "agents" or value},
+                          sort_keys=True, default=repr)
+    try:
+        return canonical(tomllib.loads(text.removeprefix("\ufeff"))) == canonical(expected)
+    except tomllib.TOMLDecodeError:
+        return False
+
+
+def _role_lines(name: str, description: str, config_file: str, eol: str) -> str:
+    def string(value: str) -> str:
+        return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+    return eol.join([CODEX_ROLE_COMMENT, f"[agents.{name}]", f"description = {string(description)}",
+                     f"config_file = {string(config_file)}"]) + eol
+
+
+def _role_span(text: str, lines: str) -> tuple[int, int] | None:
+    """Where `lines` stand in `text` as one run with nothing added to its table, or None."""
+    start = text.find(lines)
+    while start >= 0:
+        if start == 0 or text[start - 1] in "\n\ufeff":
+            stop = start + len(lines)
+            following = next((line.strip() for line in text[stop:].split("\n")
+                              if line.strip() and not line.strip().startswith("#")), "[")
+            return (start, stop) if following.startswith("[") else None
+        start = text.find(lines, start + 1)
+    return None
+
+
+def _role_states(text: str, parsed: dict[str, Any], entries: list[dict[str, str]]) -> dict[str, Any]:
+    """Each recorded role as the file holds it: the span of its lines, "edited" or "gone"."""
+    agents = parsed.get("agents")
+    return {entry["name"]: "gone" if not isinstance(agents, dict) or entry["name"] not in agents
+            else _role_span(text, entry["lines"]) or "edited" for entry in entries}
+
+
+def _with_roles(data: bytes | None, path: Path, held: dict[str, Any] | None,
+                roles: dict[str, tuple[str, str]]) -> tuple[bytes, dict[str, Any]]:
+    """The settings file with `roles` ({name: (description, config file)}), and the record of
+    the lines that are the product's. `held` is the record of lines already in this file: a run
+    still as written is rewritten in place, and a missing one is added at the end."""
+    text, parsed = _settings_text(data, path)
+    first = text.find("\n")
+    eol = "\r\n" if first > 0 and text[first - 1] == "\r" else "\n"
+    states = _role_states(text, parsed, held["entries"]) if held else {}
+    agents = parsed.get("agents") if isinstance(parsed.get("agents"), dict) else {}
+    for name in roles:
+        if states.get(name) == "edited":
+            raise AppError(f"{path}: the lines of [agents.{name}] were changed since app defaults wrote them; "
+                           "remove that role, then run again")
+        if name in agents and not isinstance(states.get(name), tuple):
+            raise AppError(f"{path}: it already has a role named {name}; rename or remove [agents.{name}] first")
+    lines = {name: _role_lines(name, *role, eol) for name, role in roles.items()}
+    new = text
+    for (start, stop), name in sorted(((span, name) for name, span in states.items()
+                                       if isinstance(span, tuple)), reverse=True):
+        new = new[:start] + lines[name] + new[stop:]
+    added = held["added_line_end"] if held else ""
+    missing = [name for name in roles if not isinstance(states.get(name), tuple)]
+    if missing:
+        if new.removeprefix("\ufeff") and not new.endswith("\n"):
+            new, added = new + eol, eol
+        new += "".join(lines[name] for name in missing)
+    expected = {**parsed, "agents": {**agents, **{
+        name: {"description": description, "config_file": config_file}
+        for name, (description, config_file) in roles.items()}}}
+    if not _same_settings(expected, new):
+        raise AppError(f"{path}: the three roles cannot be added at its end without changing other "
+                       "settings; write `agents` as tables ([agents.name]), then run again")
+    return new.encode("utf-8"), {
+        "kind": "settings", "path": str(path), "added_line_end": added,
+        "created": data is None or bool(held and held["created"]),
+        "entries": [{"name": name, "lines": lines[name]} for name in roles]}
+
+
+def _without_roles(data: bytes | None, path: Path,
+                   held: dict[str, Any]) -> tuple[bytes | None, list[str], list[str]]:
+    """The settings file without the recorded runs that are still as written: (its bytes, None
+    for no file; the roles taken out; the roles that stay because their lines were changed)."""
+    if data is None:
+        return None, [], []
+    text, parsed = _settings_text(data, path)
+    states = _role_states(text, parsed, held["entries"])
+    spans = sorted(state for state in states.values() if isinstance(state, tuple))
+    taken = [name for name, state in states.items() if isinstance(state, tuple)]
+    kept = [name for name, state in states.items() if state == "edited"]
+    new, at = "", 0
+    for start, stop in spans:
+        new, at = new + text[at:start], stop
+    new += text[at:]
+    added = held["added_line_end"]
+    if spans and added and new == text[:spans[0][0]] and new.endswith(added):
+        new = new[:-len(added)]
+    expected = parsed if not taken else {**parsed, "agents": {
+        name: value for name, value in parsed["agents"].items() if name not in taken}}
+    if not _same_settings(expected, new):
+        raise AppError(f"{path}: removing the recorded lines would change other settings; "
+                       "remove the roles by hand, then run again")
+    if held["created"] and not new.strip():
+        return None, taken, kept
+    return new.encode("utf-8"), taken, kept
+
+
+def _settled(path: Path, rewrite: Any) -> tuple[bytes | None, Any]:
+    """(the file's bytes, `rewrite` of them), from a read that a second read still agrees with."""
+    for _ in range(2):
+        before = _settings_bytes(path)
+        planned = rewrite(before)
+        if _settings_bytes(path) == before:
+            return before, planned
+    raise AppError(f"{path}: another program is changing this file; close it there, then run again")
+
+
+def _replace_settings(path: Path, before: bytes | None, after: bytes | None) -> None:
+    """Put `after` where `before` was read, keeping the file's mode; None removes the file."""
+    if after == before:
+        return
+    if _settings_bytes(path) != before:
+        raise AppError(f"{path}: another program is changing this file; close it there, then run again")
+    if after is None:
+        path.unlink(missing_ok=True)
+        return
+    if not path.parent.is_dir():
+        raise AppError(f"{path.parent}: there is no Codex home here")
+    _write_bytes(path, after, 0o600 if before is None else stat.S_IMODE(path.stat().st_mode))
+
+
 class AppDefaults:
-    """Own the files that give sessions started without the launcher the saved instructions
-    selection and one preset's child tiers. The record present means on, absent means off."""
+    """Own what gives sessions started without the launcher one preset's child tiers and, for
+    Claude, the saved instructions selection: files of the product's and, for Codex, lines in the
+    person's settings file. The record holds each host that is on; absent means off."""
 
     def __init__(self, repo: Path, environ: dict[str, str] | None = None):
         self.repo = Path(repo).absolute()
@@ -686,16 +846,18 @@ class AppDefaults:
             raise AppError(f"CLAUDE_CONFIG_DIR is not an absolute path: {configured!r}")
         return Path(os.path.normpath(unicodedata.normalize("NFC", configured)))
 
-    def _render(self, host: str, preset: str | None, folder: Path, *,
-                dry_run: bool) -> tuple[str, str, dict[Path, bytes]]:
-        """One host's app default files under `folder`: (preset name, ContentRef, {path: bytes}).
-        A dry run writes nothing; otherwise the snapshot whose files the text names is published."""
+    def _plan(self, host: str, preset: str | None) -> tuple[Path, Any, str, dict[str, Any], Path]:
+        """The release, its launcher, the preset's name, its plan for `host` and the launch
+        settings file read; refused where the preset gives no child tiers."""
         release = self._release()
-        text_path = folder / APP_DEFAULTS_TEXT
         launcher = _launcher_module(release)
         config_path = launcher.default_config_path(self.env, self.home)
         try:
             config = launcher.load_config(config_path)
+            if host == "codex" and "codex" in config["hosts"]:
+                # The templates a private launch reads: the release's own.
+                config["hosts"]["codex"]["agent_templates"] = {
+                    tier: str(release / "codex/agents" / f"{tier}.toml") for tier in launcher.SPAWNABLE_TIERS}
             name = preset if preset is not None else launcher.mode_default_preset(
                 config["presets"], launcher.DEFAULT_PRESET_MODE)
             if name is None:
@@ -703,20 +865,65 @@ class AppDefaults:
             plan = launcher.build_plan(config, host, name)
             if launcher.plan_projects_nothing(plan) or not plan["delegation"]:
                 raise AppError(f"{config_path}: preset {name} defines no child tiers (delegation is off)")
+        except launcher.LaunchError as exc:
+            raise AppError(f"{config_path}: {exc}") from exc
+        return release, launcher, name, plan, config_path
+
+    def _selection(self, host: str, *, dry_run: bool, wanted_by: Path) -> tuple[str, str]:
+        """(ContentRef, text) of the saved selection for `host`, as delivered to an app that
+        names no project."""
+        desktop = host == "claude"
+        snapshot = AppSessions(self.repo, self.env, host="claude-desktop" if desktop else "codex")._snapshot(
+            selection=None, selection_mode=None, cwd=None if desktop else Path(os.path.abspath(os.sep)),
+            dry_run=dry_run)
+        if not snapshot["instruction_text"].strip():
+            raise AppError(f"the saved instructions selection is empty: there is no text for {wanted_by}")
+        return snapshot["content_ref"], snapshot["instruction_text"]
+
+    def _render(self, host: str, preset: str | None, folder: Path, *,
+                dry_run: bool) -> tuple[str, str, dict[Path, bytes]]:
+        """Claude's app default files under `folder`: (preset name, ContentRef, {path: bytes}).
+        A dry run writes nothing; otherwise the snapshot whose files the text names is published."""
+        _, launcher, name, plan, config_path = self._plan(host, preset)
+        try:
             agents = json.loads(launcher.claude_agents(plan))
         except launcher.LaunchError as exc:
             raise AppError(f"{config_path}: {exc}") from exc
-        # Delivered as to an app that names no project.
-        snapshot = AppSessions(self.repo, self.env, host="claude-desktop")._snapshot(
-            selection=None, selection_mode=None, cwd=None, dry_run=dry_run)
-        text = snapshot["instruction_text"]
-        if not text.strip():
-            raise AppError(f"the saved instructions selection is empty: there is no text for {text_path}")
+        text_path = folder / APP_DEFAULTS_TEXT
+        content_ref, text = self._selection(host, dry_run=dry_run, wanted_by=text_path)
         spawn = f"Spawn child tiers as the agent types {', '.join(agents)}."
         items = {text_path: (text.rstrip("\n") + f"\n\n{spawn}\n").encode("utf-8")}
         for tier, definition in agents.items():
             items[folder / "agents" / f"{tier}.md"] = tier_file(tier, definition).encode("utf-8")
-        return name, snapshot["content_ref"], items
+        return name, content_ref, items
+
+    def _render_codex(self, preset: str | None, *, dry_run: bool) -> tuple[
+            str, str, dict[Path, bytes], dict[str, tuple[str, str]]]:
+        """Codex's roles as a launch of the preset registers them: (preset name, ContentRef,
+        {role file: bytes}, {role: (description, role file)}). The files are the product's.
+        What a child's file holds is decided here alone; the writer puts these bytes."""
+        _, launcher, name, plan, config_path = self._plan("codex", preset)
+        folder = self.state_root / "runtime/app-defaults/codex"
+        content_ref, text = self._selection("codex", dry_run=dry_run, wanted_by=folder)
+        plan["instructions_instruction_text"] = text
+        try:
+            registrations = launcher.child_agent_registrations(plan)
+        except launcher.LaunchError as exc:
+            raise AppError(f"{config_path}: {exc}") from exc
+        files = {folder / f"{tier}.toml": content.encode("utf-8") for tier, _, _, content in registrations}
+        roles = {tier: (description, str(folder / f"{tier}.toml")) for tier, description, _, _ in registrations}
+        return name, content_ref, files, roles
+
+    def _codex_settings(self) -> Path:
+        """The settings file of the Codex home this environment names, which is never made."""
+        # The home the installer reads Codex from: CODEX_HOME, else .codex under this environment's home.
+        configured = self.env.get("CODEX_HOME", str(self.home / ".codex"))
+        if not configured or not os.path.isabs(configured):
+            raise AppError(f"CODEX_HOME is not an absolute path: {configured!r}")
+        folder = Path(os.path.normpath(configured))
+        if not folder.is_dir():
+            raise CodexHomeAbsent(f"{folder}: there is no Codex home here; start Codex once, then run again")
+        return folder / "config.toml"
 
     def _record(self) -> dict[str, Any] | None:
         reject_symlink_ancestors(self.record)
@@ -727,17 +934,33 @@ class AppDefaults:
         def absolute(path: Any) -> bool:
             return isinstance(path, str) and Path(path).is_absolute()
 
+        def files(entry: Any) -> bool:
+            return (isinstance(entry, dict) and isinstance(entry.get("preset"), str)
+                    and isinstance(entry.get("content_ref"), str) and isinstance(entry.get("items"), list)
+                    and all(isinstance(item, dict) and absolute(item.get("path"))
+                            and isinstance(item.get("sha256"), str) for item in entry["items"]))
+
+        def claude(entry: Any) -> bool:
+            return (files(entry) and absolute(entry.get("folder"))
+                    and isinstance(entry.get("created_dirs"), list)
+                    and all(absolute(folder) for folder in entry["created_dirs"]))
+
+        def codex(entry: Any) -> bool:
+            return (files(entry) and isinstance(entry.get("person_files"), list)
+                    and all(isinstance(held, dict) and held.get("kind") == "settings"
+                            and absolute(held.get("path")) and isinstance(held.get("created"), bool)
+                            and held.get("added_line_end") in ("", "\n", "\r\n")
+                            and isinstance(held.get("entries"), list)
+                            and all(isinstance(role, dict) and isinstance(role.get("name"), str)
+                                    and isinstance(role.get("lines"), str) and role["lines"]
+                                    for role in held["entries"])
+                            for held in entry["person_files"])
+                    and len(entry["person_files"]) == 1)
+
         hosts = value.get("hosts")
-        if (value.get("schema_version") != SCHEMA_VERSION or not isinstance(value.get("preset"), str)
-                or not isinstance(hosts, dict)
-                or not all(isinstance(entry, dict) and absolute(entry.get("folder"))
-                           and isinstance(entry.get("content_ref"), str)
-                           and isinstance(entry.get("created_dirs"), list)
-                           and all(absolute(folder) for folder in entry["created_dirs"])
-                           and isinstance(entry.get("items"), list)
-                           and all(isinstance(item, dict) and absolute(item.get("path"))
-                                   and isinstance(item.get("sha256"), str) for item in entry["items"])
-                           for entry in hosts.values())):
+        if (value.get("schema_version") != SCHEMA_VERSION
+                or not isinstance(hosts, dict) or set(hosts) - set(APP_DEFAULT_HOSTS)
+                or not all((claude if host == "claude" else codex)(entry) for host, entry in hosts.items())):
             raise AppError(f"invalid app defaults record: {self.record}")
         return value
 
@@ -782,6 +1005,8 @@ class AppDefaults:
         names, whatever this process's environment says; otherwise the environment names it."""
         self._release()  # A refusal here leaves the state folder without a lock file.
         with contextlib.nullcontext() if dry_run else transaction_lock(self.state_root):
+            if host == "codex":
+                return self._use_codex(preset, dry_run, in_place=in_place)
             record = self._record()
             entry = (record or {}).get("hosts", {}).get(host)
             owned = self._owned(entry) if entry else {}
@@ -803,9 +1028,9 @@ class AppDefaults:
             created = (set(previous_folders) - set(map(str, emptied))) | set(map(str, missing))
             before = {path: path.read_bytes() if path.is_file() else None for path in [*items, *stale]}
             previous_record = self.record.read_bytes() if record else None
-            updated = {"schema_version": SCHEMA_VERSION, "preset": name,
+            updated = {"schema_version": SCHEMA_VERSION,
                        "hosts": {**(record["hosts"] if record else {}), host: {
-                           "folder": str(target), "content_ref": content_ref,
+                           "preset": name, "folder": str(target), "content_ref": content_ref,
                            "created_dirs": sorted(created),
                            "items": [{"path": str(path), "sha256": hashlib.sha256(data).hexdigest()}
                                      for path, data in items.items()]}}}
@@ -841,12 +1066,84 @@ class AppDefaults:
                 raise
             return {"state": "on", **result}
 
+    def _use_codex(self, preset: str | None, dry_run: bool, *, in_place: bool) -> dict[str, Any]:
+        """Write Codex's role files, add their roles to the settings file and record both."""
+        record = self._record()
+        entry = (record or {}).get("hosts", {}).get("codex")
+        held = entry["person_files"][0] if entry else None
+        target = Path(held["path"]) if in_place and held else self._codex_settings()
+        if not target.parent.is_dir():
+            raise AppError(f"{target.parent}: there is no Codex home here; start Codex once, then run again")
+        name, content_ref, files, roles = self._render_codex(preset, dry_run=True)
+        same = held if held and Path(held["path"]) == target else None
+        moved = Path(held["path"]) if held and not same else None
+
+        def add(data: bytes | None) -> tuple[bytes, dict[str, Any]]:
+            return _with_roles(data, target, same, roles)
+
+        def leave(data: bytes | None) -> bytes | None:
+            after, _, kept = _without_roles(data, moved, held)
+            if kept:
+                raise AppError(f"{moved}: the lines of [agents.{kept[0]}] were changed since app defaults "
+                               "wrote them; remove that role, then run again")
+            return after
+
+        # Every refusal of either file comes before anything is written.
+        before, (after, _) = _settled(target, add)
+        if moved:
+            _settled(moved, leave)
+        result = {"preset": name, "content_ref": content_ref,
+                  "write": [*map(str, files), *([str(target)] if after != before else [])],
+                  "remove": [str(moved)] if moved else [], "roles": list(roles)}
+        if dry_run:
+            return {"state": "on" if entry else "off", **result}
+        name, content_ref, files, roles = self._render_codex(name, dry_run=False)
+        written = {path: path.read_bytes() if path.is_file() else None for path in files}
+        previous_record = self.record.read_bytes() if record else None
+        replaced: list[tuple[Path, bytes | None, bytes | None]] = []
+        try:
+            for path, data in files.items():
+                _write_bytes(path, data)
+            before, (after, lines) = _settled(target, add)
+            hosts = record["hosts"] if record else {}
+            _write_json(self.record, {
+                "schema_version": SCHEMA_VERSION,
+                "hosts": {**hosts, "codex": {
+                    "preset": name, "content_ref": content_ref, "person_files": [lines],
+                    "items": [{"path": str(path), "sha256": hashlib.sha256(data).hexdigest()}
+                              for path, data in files.items()]}}})
+            _replace_settings(target, before, after)
+            replaced.append((target, before, after))
+            if moved:
+                old, gone = _settled(moved, leave)
+                _replace_settings(moved, old, gone)
+        except BaseException:
+            try:
+                for path, old, new in replaced:
+                    if _settings_bytes(path) == new:
+                        _replace_settings(path, new, old)
+            finally:
+                for path, data in written.items():
+                    if data is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        _write_bytes(path, data)
+                if previous_record is None:
+                    self.record.unlink(missing_ok=True)
+                else:
+                    _write_bytes(self.record, previous_record)
+            raise
+        return {"state": "on", **result}
+
     def use(self, preset: str | None = None, *, host: str | None = None,
             dry_run: bool = False) -> dict[str, Any]:
         results = {}
         for name in (host,) if host else APP_DEFAULT_HOSTS:
             try:
                 results[name] = self._use_host(name, preset, dry_run)
+            except CodexHomeAbsent as exc:
+                # A host that was not asked for by name is only reported.
+                results[name] = {"state": "refused" if host else "absent", "reason": str(exc)}
             except (AppError, InstructionsStoreError, SessionError, TransactionError, OSError) as exc:
                 results[name] = {"state": "refused", "reason": str(exc)}
         return {"dry_run": dry_run, "record": str(self.record), "hosts": results}
@@ -862,10 +1159,11 @@ class AppDefaults:
             results = {host: {"state": "refused", "reason": str(exc)} for host in APP_DEFAULT_HOSTS}
         for host in APP_DEFAULT_HOSTS:
             if record and host in record["hosts"]:
+                preset = record["hosts"][host]["preset"]
                 try:
-                    results[host] = self._use_host(host, record["preset"], False, in_place=True)
+                    results[host] = self._use_host(host, preset, False, in_place=True)
                 except (OSError, RuntimeError, ValueError) as exc:
-                    results[host] = {"state": "refused", "preset": record["preset"], "reason": str(exc)}
+                    results[host] = {"state": "refused", "preset": preset, "reason": str(exc)}
         return {"record": str(self.record), "hosts": results}
 
     def status(self) -> dict[str, Any]:
@@ -876,15 +1174,18 @@ class AppDefaults:
             if entry is None:
                 results[host] = {"state": "off"}
                 continue
+            if host == "codex":
+                results[host] = self._status_codex(entry)
+                continue
             owned = self._owned(entry)
-            view = {"preset": record["preset"], "content_ref": entry["content_ref"],
+            view = {"preset": entry["preset"], "content_ref": entry["content_ref"],
                     "items": [str(path) for path in owned]}
             changed = [str(path) for path, digest in owned.items() if not self._unchanged(path, digest)]
             if changed:
                 results[host] = {"state": "changed", **view, "changed": changed}
                 continue
             try:
-                _, content_ref, items = self._render(host, record["preset"], Path(entry["folder"]), dry_run=True)
+                _, content_ref, items = self._render(host, entry["preset"], Path(entry["folder"]), dry_run=True)
                 current = content_ref == entry["content_ref"] and owned == {
                     path: hashlib.sha256(data).hexdigest() for path, data in items.items()}
                 results[host] = {"state": "on" if current else "behind", **view}
@@ -892,40 +1193,91 @@ class AppDefaults:
                 results[host] = {"state": "behind", **view, "reason": str(exc)}
         return {"record": str(self.record), "hosts": results}
 
-    def off(self, *, dry_run: bool = False) -> dict[str, Any]:
+    def _status_codex(self, entry: dict[str, Any]) -> dict[str, Any]:
+        held = entry["person_files"][0]
+        path = Path(held["path"])
+        owned = self._owned(entry)
+        view = {"preset": entry["preset"], "content_ref": entry["content_ref"],
+                "items": [str(item) for item in owned], "settings": str(path),
+                "roles": [role["name"] for role in held["entries"]]}
+        differs = [str(item) for item, digest in owned.items() if not self._unchanged(item, digest)]
+        try:
+            text, parsed = _settings_text(_settings_bytes(path), path)
+            differs += [f"{path}: [agents.{name}] was {'removed' if state == 'gone' else 'edited'}"
+                        for name, state in _role_states(text, parsed, held["entries"]).items()
+                        if not isinstance(state, tuple)]
+            if not differs:
+                _, _, files, roles = self._render_codex(entry["preset"], dry_run=True)
+                behind = [str(item) for item, data in files.items()
+                          if owned.get(item) != hashlib.sha256(data).hexdigest()]
+                lines = {role["name"]: role["lines"] for role in held["entries"]}
+                behind += [f"{path}: [agents.{name}]" for name, role in roles.items()
+                           if lines.get(name, "").replace("\r\n", "\n") != _role_lines(name, *role, "\n")]
+                differs = [f"{item}: behind; run agent-bios app defaults use {entry['preset']} --host codex"
+                           for item in behind]
+        except (AppError, InstructionsStoreError, SessionError, TransactionError, OSError) as exc:
+            differs.append(str(exc))
+        return {"state": "changed", **view, "changed": differs} if differs else {"state": "on", **view}
+
+    def _off_claude(self, entry: dict[str, Any], dry_run: bool) -> dict[str, Any]:
+        owned = self._owned(entry)
+        for path in [*owned, *map(Path, entry["created_dirs"])]:
+            if os.path.lexists(path):
+                reject_symlink_ancestors(path)
+        remove = [path for path, digest in owned.items() if self._unchanged(path, digest)]
+        kept = [str(path) for path in owned if path not in remove and os.path.lexists(path)]
+        folders = self._emptied(entry["created_dirs"], remove)
+        if not dry_run:
+            for path in remove:
+                path.unlink()
+            for folder in folders:
+                folder.rmdir()
+        return {"remove": [str(path) for path in [*remove, *folders]], "kept": kept}
+
+    def _off_codex(self, entry: dict[str, Any], dry_run: bool) -> dict[str, Any]:
+        held = entry["person_files"][0]
+        path = Path(held["path"])
+        before, (after, taken, stay) = _settled(path, lambda data: _without_roles(data, path, held))
+        # Every role file goes. Changed lines that stay then name a file that is gone, and Codex
+        # leaves such a role out.
+        remove = [item for item in self._owned(entry) if os.path.lexists(item)]
+        for item in remove:
+            reject_symlink_ancestors(item)
+        if not dry_run:
+            _replace_settings(path, before, after)
+            for item in remove:
+                item.unlink()
+            for folder in (self.state_root / "runtime/app-defaults/codex", self.state_root / "runtime/app-defaults"):
+                with contextlib.suppress(OSError):
+                    folder.rmdir()
+        return {"remove": [*(f"{path}: [agents.{name}]" for name in taken), *map(str, remove),
+                           *([str(path)] if before is not None and after is None else [])],
+                "kept": [f"{path}: [agents.{name}]" for name in stay]}
+
+    def off(self, *, host: str | None = None, dry_run: bool = False) -> dict[str, Any]:
         reject_symlink_ancestors(self.record)
-        results = {host: {"state": "off"} for host in APP_DEFAULT_HOSTS}
+        hosts = (host,) if host else APP_DEFAULT_HOSTS
+        results = {name: {"state": "off"} for name in hosts}
         report = {"dry_run": dry_run, "record": str(self.record), "hosts": results}
         if not os.path.lexists(self.record):
             return report
         with contextlib.nullcontext() if dry_run else transaction_lock(self.state_root):
             record = self._record()
-            for host in APP_DEFAULT_HOSTS:
-                entry = record["hosts"].get(host) if record else None
+            for name in hosts:
+                entry = record["hosts"].get(name) if record else None
                 if entry is None:
                     continue
                 try:
-                    owned = self._owned(entry)
-                    for path in [*owned, *map(Path, entry["created_dirs"])]:
-                        if os.path.lexists(path):
-                            reject_symlink_ancestors(path)
-                    remove = [path for path, digest in owned.items() if self._unchanged(path, digest)]
-                    kept = [str(path) for path in owned if path not in remove and os.path.lexists(path)]
-                    folders = self._emptied(entry["created_dirs"], remove)
+                    removal = (self._off_claude if name == "claude" else self._off_codex)(entry, dry_run)
                     if not dry_run:
-                        for path in remove:
-                            path.unlink()
-                        for folder in folders:
-                            folder.rmdir()
-                        del record["hosts"][host]
+                        del record["hosts"][name]
                         if record["hosts"]:
                             _write_json(self.record, record)
                         else:
                             self.record.unlink()
-                    results[host] = {"state": "on" if dry_run else "off",
-                                     "remove": [str(path) for path in [*remove, *folders]], "kept": kept}
+                    results[name] = {"state": "on" if dry_run else "off", **removal}
                 except (AppError, TransactionError, OSError) as exc:
-                    results[host] = {"state": "refused", "reason": str(exc)}
+                    results[name] = {"state": "refused", "reason": str(exc)}
         return report
 
 
@@ -942,14 +1294,16 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument("--dry-run", action="store_true")
     desktop = commands.add_parser("desktop", help="write the Claude Desktop bundle; installing it stays a Desktop step")
     desktop.add_argument("--dry-run", action="store_true")
-    defaults = commands.add_parser("defaults", help="give sessions started without the launcher the saved instructions and child tiers")
+    defaults = commands.add_parser("defaults", help="give sessions started without the launcher the child tiers, and Claude the saved instructions")
     operations = defaults.add_subparsers(dest="operation", required=True)
     use = operations.add_parser("use")
     use.add_argument("preset", nargs="?", help="a launcher preset; defaults to the launcher's default preset")
     use.add_argument("--host", choices=APP_DEFAULT_HOSTS)
     use.add_argument("--dry-run", action="store_true")
     operations.add_parser("status")
-    operations.add_parser("off").add_argument("--dry-run", action="store_true")
+    off = operations.add_parser("off")
+    off.add_argument("--host", choices=APP_DEFAULT_HOSTS)
+    off.add_argument("--dry-run", action="store_true")
     session = commands.add_parser("session", help="explicitly preview, use or stop instructions delivery in one app task")
     operations = session.add_subparsers(dest="operation", required=True)
     for name in ("preview", "use", "off", "status"):
@@ -1000,7 +1354,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.operation == "use":
                 result = manager.use(args.preset, host=args.host, dry_run=args.dry_run)
             elif args.operation == "off":
-                result = manager.off(dry_run=args.dry_run)
+                result = manager.off(host=args.host, dry_run=args.dry_run)
             else:
                 result = manager.status()
         elif args.command == "desktop":
@@ -1019,7 +1373,12 @@ def main(argv: list[str] | None = None) -> int:
                    if entry["state"] == "refused"} if args.command == "defaults" else {}
         for host, reason in refused.items():
             print(f"agent-bios app: {host}: {reason}", file=sys.stderr)
-        return 2 if refused else 0
+        # What a person changed stays where it is: off is then not complete, for either host.
+        left = {host: entry["kept"] for host, entry in result.get("hosts", {}).items()
+                if entry.get("kept")} if args.command == "defaults" and args.operation == "off" else {}
+        for host, items in left.items():
+            print(f"agent-bios app: {host}: left in place, remove by hand: {'; '.join(items)}", file=sys.stderr)
+        return 2 if refused or left else 0
     except (AppError, InstructionsStoreError, TransactionError, OSError) as exc:
         print(f"agent-bios app: {exc}", file=sys.stderr)
         return 2
