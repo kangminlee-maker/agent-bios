@@ -260,11 +260,11 @@ class AppDefaultsTests(AppDefaultsFixture, unittest.TestCase):
                 record = self.record.read_bytes() if existing else None
                 failed = []
 
-                def failing(path, data):
+                def failing(path, data, *rest, **named):
                     if path.name == "workhorse.md" and not failed:
                         failed.append(path)
                         raise OSError(f"no space left: {path}")
-                    write(path, data)
+                    write(path, data, *rest, **named)
 
                 with patch.object(instructions_app, "_write_bytes", failing):
                     self.assert_refused(self.use(), self.claude / "agents/workhorse.md")
@@ -297,10 +297,10 @@ class AppDefaultsTests(AppDefaultsFixture, unittest.TestCase):
         before, record = tree(self.claude), self.record.read_bytes()
         write = instructions_app._write_bytes
 
-        def refusing(path, data):
+        def refusing(path, data, *rest, **named):
             if path.is_relative_to(self.claude):
                 raise PermissionError(f"read-only: {path}")
-            write(path, data)
+            write(path, data, *rest, **named)
 
         with patch.object(instructions_app, "_write_bytes", refusing):
             self.assert_refused(self.use(), self.claude / "rules/agent-bios.md")
@@ -410,7 +410,7 @@ class AppDefaultsTests(AppDefaultsFixture, unittest.TestCase):
         unrecorded = {"applied": True, "plan": {}, "installation": self.first_install}
         for language in ("en", "ko", "ja"):
             line = translate(language, REFUSED_LINE, host="claude", reason=refused["reason"],
-                             command="agent-bios app defaults use balanced")
+                             command="agent-bios app defaults use balanced --host claude")
             summary = format_setup_result(finished, language).split("\n")
             self.assertIn(line, summary)
             summary.remove(line)
@@ -503,6 +503,42 @@ class AppDefaultsTests(AppDefaultsFixture, unittest.TestCase):
         self.assertEqual(before, tree(self.claude))
         self.assertFalse(self.record.exists())
 
+    def test_a_failed_removal_leaves_the_claude_host_on(self):
+        self.use()
+        before = (tree(self.claude), self.record.read_bytes())
+        unlink = Path.unlink
+
+        def failing(path, *rest, **named):
+            if path.name == "sweep.md":
+                raise PermissionError(f"read-only: {path}")
+            unlink(path, *rest, **named)
+
+        with patch.object(Path, "unlink", failing):
+            self.assert_refused(self.off(), self.claude / "agents/sweep.md")
+        self.assertEqual(before, (tree(self.claude), self.record.read_bytes()))
+        self.assertEqual("off", self.off()["state"])
+        self.assertFalse(os.path.lexists(self.record))
+
+    @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), "a folder's mode refuses nothing here")
+    def test_a_claude_folder_that_takes_no_change_refuses_the_removal_in_its_preview(self):
+        self.use()
+        before = (tree(self.claude), self.record.read_bytes())
+        folder = self.claude / "agents"
+        folder.chmod(0o500)
+        try:
+            for options in ({"dry_run": True}, {}):
+                self.assert_refused(self.off(**options), folder)
+        finally:
+            folder.chmod(0o700)
+        self.assertEqual(before, (tree(self.claude), self.record.read_bytes()))
+
+    def test_a_refused_refresh_is_named_with_the_command_for_that_host_alone(self):
+        report = {"hosts": {"claude": {"state": "on", "preset": "balanced"},
+                            "codex": {"state": "refused", "preset": "deep-review", "reason": "why"}}}
+        self.assertEqual([("codex", "why", "agent-bios app defaults use deep-review --host codex")],
+                         instructions_app.refresh_refusals(report))
+        self.assertEqual([], instructions_app.refresh_refusals(None))
+
 
 SENTINEL = "sk-stand-in-credential-5c1f0d"
 ROLES = ("frontier", "workhorse", "sweep")
@@ -514,6 +550,7 @@ experimental_bearer_token = "{SENTINEL}"
 PERSONAL = "# My rules\n\nAnswer briefly.\n"
 SPAWN = "Spawn child tiers as the agent roles frontier, workhorse, sweep."
 BLOCK_OPEN, BLOCK_CLOSE = instructions_app.CODEX_BLOCK_OPEN, instructions_app.CODEX_BLOCK_CLOSE
+
 
 
 class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
@@ -846,24 +883,151 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
                 with self.subTest(state=state, failing=target.name):
                     before = held()
 
-                    def failing(path, data, mode=None):
+                    def failing(path, data, *rest, **named):
                         if path == target:
                             raise PermissionError(f"read-only: {path}")
-                        write(path, data, mode)
+                        write(path, data, *rest, **named)
 
                     with patch.object(instructions_app, "_write_bytes", failing):
                         self.assert_refusal(self.use("deep-review" if state == "on" else None), "read-only")
                     self.assertEqual(before, held())
+
+    def test_a_save_made_while_the_new_file_is_prepared_stays(self):
+        """Another program saves the settings file after this one wrote its new copy and before
+        that copy takes the file's place."""
+        chmod, saves = os.chmod, []
+
+        def saving(path, *rest, **named):
+            chmod(path, *rest, **named)
+            if Path(path).name.startswith(".config.toml.") and saves:
+                self.settings.write_bytes(saves.pop())
+
+        late = SETTINGS.encode() + b'\n[projects."/late"]\ntrust_level = "trusted"\n'
+        saves.append(late)
+        with patch.object(os, "chmod", saving):
+            self.assert_refusal(self.use(), str(self.settings), "another program is changing this file")
+        self.assertEqual((late, PERSONAL.encode()), self.person_files())
+        self.assertFalse(os.path.lexists(self.record))
+        self.assertEqual("on", self.use()["state"])
+        later = self.settings.read_bytes() + b'\n[projects."/later"]\ntrust_level = "trusted"\n'
+        held = (self.agents.read_bytes(), self.record.read_bytes())
+        saves.append(later)
+        with patch.object(os, "chmod", saving):
+            self.assert_refusal(self.off(), str(self.settings), "another program is changing this file")
+        self.assertEqual((later, *held), (self.settings.read_bytes(), self.agents.read_bytes(),
+                                          self.record.read_bytes()))
+
+    def test_a_refresh_follows_the_record_as_it_is_once_it_may_write(self):
+        self.defaults.use()
+        use_host, first = AppDefaults._use_host, []
+
+        def off_first(manager, host, *rest, **named):
+            if not first:
+                first.append(host)
+                self.defaults.off()
+            return use_host(manager, host, *rest, **named)
+
+        with patch.object(AppDefaults, "_use_host", off_first):
+            report = self.checked(self.defaults.refresh())
+        self.assertEqual({"claude": "off", "codex": "off"},
+                         {host: entry["state"] for host, entry in report["hosts"].items()})
+        self.assertFalse(os.path.lexists(self.record))
+        self.assertEqual(((SETTINGS.encode(), PERSONAL.encode()), {}), (self.person_files(), tree(self.claude)))
+        self.use()
+        first.clear()
+
+        def chosen_first(manager, host, *rest, **named):
+            if not first:
+                first.append(host)
+                with patch.object(AppDefaults, "_use_host", use_host):
+                    self.use("deep-review")
+            return use_host(manager, host, *rest, **named)
+
+        with patch.object(AppDefaults, "_use_host", chosen_first):
+            report = self.checked(self.defaults.refresh())
+        self.assertEqual(("on", "deep-review"), (report["hosts"]["codex"]["state"], report["hosts"]["codex"]["preset"]))
+        self.assertEqual("deep-review", json.loads(self.record.read_bytes())["hosts"]["codex"]["preset"])
+
+    def held_by_both(self):
+        return tree(self.claude), self.person_files(), self.record.read_bytes()
+
+    @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), "a folder's mode refuses nothing here")
+    def test_a_removal_that_a_folder_would_stop_is_refused_before_anything_goes(self):
+        self.defaults.use()
+        before = self.held_by_both()
+        self.codex.chmod(0o500)
+        try:
+            self.assert_refusal(self.off(dry_run=True), str(self.codex), "takes no change")
+            with self.assertRaisesRegex(InstallError, "takes no change"):
+                self.installer.uninstall()
+        finally:
+            self.codex.chmod(0o700)
+        self.assertEqual(before, self.held_by_both())
+
+    def test_a_role_file_that_is_no_file_refuses_the_removal_before_anything_goes(self):
+        self.defaults.use()
+        self.role_files[0].unlink()
+        self.role_files[0].mkdir()
+        before = self.held_by_both()
+        self.assert_refusal(self.off(dry_run=True), str(self.role_files[0]), "a role file belongs here")
+        with self.assertRaisesRegex(InstallError, "a role file belongs here"):
+            self.installer.uninstall()
+        self.assertEqual(before, self.held_by_both())
+
+    def test_a_line_end_of_the_persons_stays_after_they_replaced_the_file(self):
+        self.settings.write_bytes(b"x = 1")
+        self.use()
+        self.settings.write_bytes(b"x = 2\n")
+        self.assertEqual("on", self.checked(self.defaults.refresh())["hosts"]["codex"]["state"])
+        self.assertEqual("off", self.off()["state"])
+        self.assertEqual(b"x = 2\n", self.settings.read_bytes())
+
+    def test_a_table_added_below_a_role_makes_it_a_changed_role(self):
+        self.use()
+        self.settings.write_bytes(self.settings.read_bytes() + b"[agents.sweep.extra]\nn = 1\n")
+        self.assertEqual("changed", self.state_of()["state"])
+        self.assert_refusal(self.checked(self.defaults.refresh())["hosts"]["codex"], "[agents.sweep]", "were changed")
+        gone = self.off()
+        self.assertEqual(("off", [f"{self.settings}: [agents.sweep]"]), (gone["state"], gone["kept"]))
+        self.assertEqual(({"sweep"}, {"n": 1}), (set(self.roles()), self.roles()["sweep"]["extra"]))
+
+    def test_a_role_under_another_name_that_names_a_role_file_stays_and_is_named(self):
+        self.use()
+        self.settings.write_bytes(self.settings.read_bytes().replace(b"[agents.frontier]", b"[agents.my_frontier]"))
+        gone = self.off()
+        self.assertEqual(("off", [f"{self.settings}: [agents.my_frontier]"]), (gone["state"], gone["kept"]))
+        self.assertEqual({"my_frontier"}, set(self.roles()))
+
+    def test_a_second_block_stays_and_is_named(self):
+        self.use()
+        block = self.block().encode()
+        self.agents.write_bytes(self.agents.read_bytes() + block)
+        gone = self.off()
+        self.assertEqual(("off", [f"{self.agents}: the agent-bios block"]), (gone["state"], gone["kept"]))
+        self.assertEqual(PERSONAL.encode() + block, self.agents.read_bytes())
+
+    def test_a_recorded_role_of_no_present_tier_goes_with_a_refresh(self):
+        self.use()
+        record = json.loads(self.record.read_bytes())
+        lines = '# An earlier tier.\n[agents.legacy]\ndescription = "old"\nconfig_file = "/nowhere/legacy.toml"\n'
+        self.settings.write_bytes(self.settings.read_bytes() + lines.encode())
+        record["hosts"]["codex"]["person_files"][0]["entries"].append({"name": "legacy", "lines": lines})
+        self.record.write_text(json.dumps(record), encoding="utf-8")
+        self.assertEqual("on", self.checked(self.defaults.refresh())["hosts"]["codex"]["state"])
+        entries = json.loads(self.record.read_bytes())["hosts"]["codex"]["person_files"][0]["entries"]
+        self.assertEqual((set(ROLES), set(ROLES)), (set(self.roles()), {entry["name"] for entry in entries}))
+        self.assertEqual("off", self.off()["state"])
+        self.assertEqual((SETTINGS.encode(), PERSONAL.encode()), self.person_files())
 
     def test_a_failed_removal_leaves_the_codex_host_on(self):
         self.use()
         before = (self.person_files(), self.record.read_bytes(), [path.read_bytes() for path in self.role_files])
         write = instructions_app._write_bytes
 
-        def failing(path, data, mode=None):
+        def failing(path, data, *rest, **named):
             if path == self.agents:
                 raise PermissionError(f"read-only: {path}")
-            write(path, data, mode)
+            write(path, data, *rest, **named)
 
         with patch.object(instructions_app, "_write_bytes", failing):
             self.assert_refusal(self.off(), "read-only")
@@ -994,7 +1158,7 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
         refused = updated["app_defaults"]["hosts"]["codex"]
         self.assert_refusal(refused, "agents.frontier")
         line = translate("ko", REFUSED_LINE, host="codex", reason=refused["reason"],
-                         command="agent-bios app defaults use balanced")
+                         command="agent-bios app defaults use balanced --host codex")
         self.assertIn(line, format_setup_result({"applied": True, "plan": {}, "installation": updated}, "ko"))
 
     def test_a_selection_change_and_a_captured_lesson_reach_the_block(self):
@@ -1185,6 +1349,13 @@ class LauncherDeliveryTests(AppDefaultsFixture, unittest.TestCase):
     def assert_given_once(self, argv):
         self.assertEqual([{"claudeMdExcludes": [self.text]}], self.settings(argv), argv)
         self.assertEqual(TIER_DENIES, self.denies(argv), argv)
+
+    def test_a_state_folder_spelled_with_a_tilde_is_the_same_folder(self):
+        self.use()
+        with patch.dict(os.environ, HOME=str(self.root), AGENT_BIOS_STATE_DIR="~/state"):
+            for words in (("--preset", "vanilla", "claude"), ("--no-tui", "claude")):
+                with self.subTest(words=words):
+                    self.assert_given_once(self.launch(*words)[0])
 
     def test_every_kind_of_session_is_handed_both_once(self):
         self.use()

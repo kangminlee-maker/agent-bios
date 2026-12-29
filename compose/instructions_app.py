@@ -102,7 +102,9 @@ def _write_json(path: Path, value: dict[str, Any]) -> None:
     _write_bytes(path, _json_bytes(value))
 
 
-def _write_bytes(path: Path, data: bytes, mode: int | None = None) -> None:
+def _write_bytes(path: Path, data: bytes, mode: int | None = None, last_check: Any = None) -> None:
+    """Put `data` at `path` as one replacement. `last_check` runs when the new file is complete,
+    as the last step before it takes the place of `path`; where it raises, `path` stays."""
     reject_symlink_ancestors(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
@@ -113,6 +115,8 @@ def _write_bytes(path: Path, data: bytes, mode: int | None = None) -> None:
             os.fsync(handle.fileno())
         if mode is not None:
             os.chmod(temporary, mode)
+        if last_check:
+            last_check()
         os.replace(temporary, path)
     finally:
         if os.path.lexists(temporary):
@@ -743,11 +747,23 @@ def _role_span(text: str, lines: str) -> tuple[int, int] | None:
     return found if following.startswith("[") else None
 
 
+def _recorded_table(entry: dict[str, str]) -> Any:
+    """The table the recorded lines of one role make."""
+    return (tomllib.loads(entry["lines"]).get("agents") or {}).get(entry["name"])
+
+
 def _role_states(text: str, parsed: dict[str, Any], entries: list[dict[str, str]]) -> dict[str, Any]:
-    """Each recorded role as the file holds it: the span of its lines, "edited" or "gone"."""
+    """Each recorded role as the file holds it: the span of its lines, "edited" or "gone". A role
+    whose table holds more than its recorded lines give it, a table below it included, is edited."""
     agents = parsed.get("agents")
-    return {entry["name"]: "gone" if not isinstance(agents, dict) or entry["name"] not in agents
-            else _role_span(text, entry["lines"]) or "edited" for entry in entries}
+
+    def state(entry: dict[str, str]) -> Any:
+        if not isinstance(agents, dict) or entry["name"] not in agents:
+            return "gone"
+        span = _role_span(text, entry["lines"])
+        return span if span and agents[entry["name"]] == _recorded_table(entry) else "edited"
+
+    return {entry["name"]: state(entry) for entry in entries}
 
 
 def _with_roles(data: bytes | None, path: Path, held: dict[str, Any] | None,
@@ -766,17 +782,20 @@ def _with_roles(data: bytes | None, path: Path, held: dict[str, Any] | None,
         if name in agents and not isinstance(states.get(name), tuple):
             raise AppError(f"{path}: it already has a role named {name}; rename or remove [agents.{name}] first")
     lines = {name: _role_lines(name, *role, eol) for name, role in roles.items()}
+    standing = {name: span for name, span in states.items() if isinstance(span, tuple)}
+    # A recorded role that is none of `roles` goes with its lines.
+    retired = [name for name in standing if name not in roles]
     new = text
-    for (start, stop), name in sorted(((span, name) for name, span in states.items()
-                                       if isinstance(span, tuple)), reverse=True):
-        new = new[:start] + lines[name] + new[stop:]
-    added = held["added_line_end"] if held else ""
-    missing = [name for name in roles if not isinstance(states.get(name), tuple)]
+    for (start, stop), name in sorted(((span, name) for name, span in standing.items()), reverse=True):
+        new = new[:start] + lines.get(name, "") + new[stop:]
+    # The line end added before the recorded lines is the product's while one of them stands.
+    added = held["added_line_end"] if standing else ""
+    missing = [name for name in roles if name not in standing]
     if missing:
         if new.removeprefix("\ufeff") and not new.endswith("\n"):
             new, added = new + eol, eol
         new += "".join(lines[name] for name in missing)
-    expected = {**parsed, "agents": {**agents, **{
+    expected = {**parsed, "agents": {**{name: value for name, value in agents.items() if name not in retired}, **{
         name: {"description": description, "config_file": config_file}
         for name, (description, config_file) in roles.items()}}}
     if not _same_settings(expected, new):
@@ -791,14 +810,20 @@ def _with_roles(data: bytes | None, path: Path, held: dict[str, Any] | None,
 def _without_roles(data: bytes | None, path: Path,
                    held: dict[str, Any]) -> tuple[bytes | None, list[str], list[str]]:
     """The settings file without the recorded runs that are still as written: (its bytes, None
-    for no file; the roles taken out; the roles that stay because their lines were changed)."""
+    for no file; the roles taken out; the roles that stay because their lines were changed, a
+    role under another name that still names a recorded role file among them)."""
     if data is None:
         return None, [], []
     text, parsed = _settings_text(data, path)
     states = _role_states(text, parsed, held["entries"])
     spans = sorted(state for state in states.values() if isinstance(state, tuple))
     taken = [name for name, state in states.items() if isinstance(state, tuple)]
-    kept = [name for name, state in states.items() if state == "edited"]
+    recorded = [_recorded_table(entry) for entry in held["entries"]]
+    files = {table.get("config_file") for table in recorded if isinstance(table, dict)} - {None}
+    agents = parsed.get("agents") if isinstance(parsed.get("agents"), dict) else {}
+    kept = [*(name for name, state in states.items() if state == "edited"),
+            *(name for name, table in agents.items()
+              if name not in states and isinstance(table, dict) and table.get("config_file") in files)]
     new, at = "", 0
     for start, stop in spans:
         new, at = new + text[at:start], stop
@@ -875,7 +900,8 @@ def _with_block(data: bytes | None, path: Path, held: dict[str, Any] | None,
 def _without_block(data: bytes | None, path: Path,
                    held: dict[str, Any]) -> tuple[bytes | None, bool, bool]:
     """The instruction file without the recorded block where it is still as written: (its bytes,
-    None for no file; whether the block was taken out; whether a changed one stays)."""
+    None for no file; whether the block was taken out; whether a changed one, or a second
+    one, stays)."""
     if data is None:
         return None, False, False
     body = _instructions_text(data, path)
@@ -884,12 +910,14 @@ def _without_block(data: bytes | None, path: Path,
         return data, False, state == "edited"
     start, stop = state
     new = body[:start] + body[stop:]
+    # A second block, or a line of one, is no part of the record: it stays, and is named.
+    more = _holds_line(new, CODEX_BLOCK_OPEN) or _holds_line(new, CODEX_BLOCK_CLOSE)
     added = held["added_line_end"]
     if added and new == body[:start] and new.endswith(added):
         new = new[:-len(added)]
     if held["created"] and not new.strip():
         return None, True, False
-    return new.encode("utf-8"), True, False
+    return new.encode("utf-8"), True, more
 
 
 def _override_refusal(home: Path) -> str | None:
@@ -910,17 +938,29 @@ def _settled(path: Path, rewrite: Any) -> tuple[bytes | None, Any]:
 
 
 def _replace_person(path: Path, before: bytes | None, after: bytes | None, new_mode: int = 0o600) -> None:
-    """Put `after` where `before` was read, keeping the file's mode; None removes the file."""
+    """Put `after` where `before` was read, keeping the file's mode; None removes the file. The
+    file is read once more as the last step before it is replaced or removed, so what another
+    program saves while the new file is prepared stays."""
+    def still_as_read() -> None:
+        if _person_bytes(path) != before:
+            raise AppError(f"{path}: another program is changing this file; close it there, then run again")
+
     if after == before:
         return
-    if _person_bytes(path) != before:
-        raise AppError(f"{path}: another program is changing this file; close it there, then run again")
+    still_as_read()
     if after is None:
         path.unlink(missing_ok=True)
         return
     if not path.parent.is_dir():
         raise AppError(f"{path.parent}: there is no Codex home here")
-    _write_bytes(path, after, new_mode if before is None else stat.S_IMODE(path.stat().st_mode))
+    _write_bytes(path, after, new_mode if before is None else stat.S_IMODE(path.stat().st_mode), still_as_read)
+
+
+def _refuse_unwritable(folders: Any) -> None:
+    """Refuse where a folder that is to lose or take a file takes no change."""
+    for folder in sorted(set(folders)):
+        if folder.is_dir() and not os.access(folder, os.W_OK | os.X_OK):
+            raise AppError(f"{folder}: this folder takes no change; make it writable, then run again")
 
 
 @contextlib.contextmanager
@@ -932,8 +972,9 @@ def _all_or_nothing(own: list[Path]):
 
     def replace(path: Path, before: bytes | None, after: bytes | None, new_mode: int = 0o600) -> None:
         mode = new_mode if before is None else stat.S_IMODE(path.stat().st_mode)
-        _replace_person(path, before, after, new_mode)
+        # Noted first: a stop in the middle of the replacement is undone too.
         replaced.append((path, before, after, mode))
+        _replace_person(path, before, after, new_mode)
 
     try:
         yield replace
@@ -1123,18 +1164,21 @@ class AppDefaults:
                 result.append(folder)
         return result
 
+    def _refuse_target(self, path: Path, owned: dict[Path, str]) -> None:
+        reject_symlink_ancestors(path)
+        parent = next(parent for parent in path.parents if os.path.lexists(parent))
+        if not parent.is_dir():
+            raise AppError(f"{parent}: a file is where a folder belongs")
+        if not os.path.lexists(path):
+            return
+        if path not in owned:
+            raise AppError(f"{path}: a file is there that app defaults did not write; move it away first")
+        if not self._unchanged(path, owned[path]):
+            raise AppError(f"{path}: changed since app defaults wrote it; move it away first")
+
     def _refuse_targets(self, items: dict[Path, bytes], owned: dict[Path, str]) -> None:
         for path in sorted({*items, *(path for path in owned if os.path.lexists(path))}):
-            reject_symlink_ancestors(path)
-            parent = next(parent for parent in path.parents if os.path.lexists(parent))
-            if not parent.is_dir():
-                raise AppError(f"{parent}: a file is where a folder belongs")
-            if not os.path.lexists(path):
-                continue
-            if path not in owned:
-                raise AppError(f"{path}: a file is there that app defaults did not write; move it away first")
-            if not self._unchanged(path, owned[path]):
-                raise AppError(f"{path}: changed since app defaults wrote it; move it away first")
+            self._refuse_target(path, owned)
 
     def _use_host(self, host: str, preset: str | None, dry_run: bool, *,
                   in_place: bool = False) -> dict[str, Any]:
@@ -1142,6 +1186,13 @@ class AppDefaults:
         names, whatever this process's environment says; otherwise the environment names it."""
         self._release()  # A refusal here leaves the state folder without a lock file.
         with contextlib.nullcontext() if dry_run else transaction_lock(self.state_root):
+            if in_place:
+                # A refresh follows the record as it is now: a host turned off since the refresh
+                # began stays off, and a preset chosen since then is the one written.
+                held = ((self._record() or {}).get("hosts") or {}).get(host)
+                if held is None:
+                    return {"state": "off"}
+                preset = held["preset"]
             if host == "codex":
                 return self._use_codex(preset, dry_run, in_place=in_place)
             record = self._record()
@@ -1175,13 +1226,13 @@ class AppDefaults:
             changed: list[Path] = []
             try:
                 for path, data in items.items():
-                    _write_bytes(path, data)
-                    changed.append(path)
+                    changed.append(path)  # Noted first: a stop in the middle of the write is undone too.
+                    _write_bytes(path, data, last_check=lambda path=path: self._refuse_target(path, owned))
                     if path.read_bytes() != data:
                         raise AppError(f"{path}: reads back differently from what was written")
                 for path in stale:
-                    path.unlink()
                     changed.append(path)
+                    path.unlink()
                 for folder in emptied:
                     folder.rmdir()
             except BaseException:
@@ -1189,9 +1240,15 @@ class AppDefaults:
                 # folder that takes no write is left alone and the record still goes back.
                 try:
                     for path in changed:
-                        if before[path] is None:
-                            path.unlink(missing_ok=True)
-                        else:
+                        if path in items:
+                            # Only a file that holds what this call wrote goes back.
+                            if not (path.is_file() and path.read_bytes() == items[path]):
+                                continue
+                            if before[path] is None:
+                                path.unlink(missing_ok=True)
+                            else:
+                                _write_bytes(path, before[path])
+                        elif not os.path.lexists(path):
                             _write_bytes(path, before[path])
                     for folder in self._emptied([str(folder) for folder in missing], []):
                         folder.rmdir()
@@ -1255,9 +1312,14 @@ class AppDefaults:
         if dry_run:
             return {"state": "on" if entry else "off", **result}
         name, content_ref, files, roles, text = self._render_codex(name, home, dry_run=False)
-        with _all_or_nothing([*files, self.record]) as replace:
+        # The recorded role file of a role this release has no more.
+        retired = [item for item in (self._owned(entry) if entry else {})
+                   if item not in files and os.path.lexists(item)]
+        with _all_or_nothing([*files, *retired, self.record]) as replace:
             for path, data in files.items():
                 _write_bytes(path, data)
+            for item in retired:
+                item.unlink()
             before, (after, lines) = _settled(target, add_roles)
             text_before, (text_after, block) = _settled(instructions, add_block)
             hosts = record["hosts"] if record else {}
@@ -1369,7 +1431,9 @@ class AppDefaults:
             differs.append(str(exc))
         return {"state": "changed", **view, "changed": differs} if differs else {"state": "on", **view}
 
-    def _off_claude(self, entry: dict[str, Any], dry_run: bool) -> dict[str, Any]:
+    def _off_claude(self, entry: dict[str, Any], dry_run: bool, forget: Any) -> dict[str, Any]:
+        """Take the files that are still as written away, then `forget` the host: all of it, or
+        none of it."""
         owned = self._owned(entry)
         for path in [*owned, *map(Path, entry["created_dirs"])]:
             if os.path.lexists(path):
@@ -1377,11 +1441,24 @@ class AppDefaults:
         remove = [path for path, digest in owned.items() if self._unchanged(path, digest)]
         kept = [str(path) for path in owned if path not in remove and os.path.lexists(path)]
         folders = self._emptied(entry["created_dirs"], remove)
+        _refuse_unwritable(item.parent for item in [*remove, *folders])
         if not dry_run:
-            for path in remove:
-                path.unlink()
-            for folder in folders:
-                folder.rmdir()
+            before = {path: path.read_bytes() for path in remove}
+            gone: list[Path] = []
+            try:
+                for path in remove:
+                    if not self._unchanged(path, owned[path]):
+                        raise AppError(f"{path}: changed since app defaults wrote it; run again")
+                    gone.append(path)
+                    path.unlink()
+                for folder in folders:
+                    folder.rmdir()
+                forget()
+            except BaseException:
+                for path in gone:
+                    if not os.path.lexists(path):
+                        _write_bytes(path, before[path])
+                raise
         return {"remove": [str(path) for path in [*remove, *folders]], "kept": kept}
 
     def _off_codex(self, entry: dict[str, Any], dry_run: bool, forget: Any) -> dict[str, Any]:
@@ -1396,6 +1473,13 @@ class AppDefaults:
         remove = [item for item in self._owned(entry) if os.path.lexists(item)]
         for item in remove:
             reject_symlink_ancestors(item)
+            if not item.is_file():
+                raise AppError(f"{item}: a role file belongs here and something else is there; "
+                               "remove it, then run again")
+        _refuse_unwritable([*(item.parent for item in remove),
+                            *(name.parent for name, old, new in ((path, before, after),
+                                                                 (instructions, text_before, text_after))
+                              if old != new)])
         if not dry_run:
             with _all_or_nothing(remove) as replace:
                 replace(path, before, after)
@@ -1437,15 +1521,22 @@ class AppDefaults:
 
                 try:
                     if name == "claude":
-                        removal = self._off_claude(entry, dry_run)
-                        if not dry_run:
-                            forget()
+                        removal = self._off_claude(entry, dry_run, forget)
                     else:
                         removal = self._off_codex(entry, dry_run, forget)
                     results[name] = {"state": "on" if dry_run else "off", **removal}
                 except (AppError, TransactionError, OSError) as exc:
                     results[name] = {"state": "refused", "reason": str(exc)}
         return report
+
+
+def refresh_refusals(report: dict[str, Any] | None) -> list[tuple[str, str, str]]:
+    """For each host a refresh refused: the host, the reason, and the command that brings that
+    host, and no other, up to date once the reason is settled."""
+    hosts = (report or {}).get("hosts") or {}
+    return [(host, str(entry.get("reason")),
+             " ".join(filter(None, ("agent-bios app defaults use", entry.get("preset"), "--host", host))))
+            for host, entry in hosts.items() if entry.get("state") == "refused"]
 
 
 def build_parser() -> argparse.ArgumentParser:

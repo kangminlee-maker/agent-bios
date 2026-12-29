@@ -1136,14 +1136,40 @@ Not covered:
   refuses until they are moved away.
 - An update by a one-line install command, the Windows script update among them, does not show a refused
   refresh; `status` does.
-- The learning collector prints nothing about a refused refresh after a captured learning.
 - On native Windows a Claude session the launcher starts reads the text twice until the path spelling
   `claudeMdExcludes` accepts there is measured.
 - A refresh reads `AGENT_LAUNCH_CONFIG` from its own environment, so it takes the launch profile that
   environment names.
 - The Codex CLI labels the `-c` option "Deprecated. Override a legacy configuration key.", and the launcher's
   Codex delivery uses it.
-- A process killed while a person's Codex file is being replaced can leave a temporary file beside it.
+- A process killed while a person's Codex file is being replaced can leave a temporary file beside it,
+  with that file's text and its mode.
+- The person's Codex files carry no lock that Codex honours. Each is read once more as the last step
+  before it is replaced or removed; a save that lands between that read and the replacement, a few
+  system calls apart, is lost.
+- A process killed between two writes of one `use`, `off` or refresh can leave lines, a block or role
+  files that the record does not hold, and after a move to another Codex or Claude home the old home
+  keeps them. `use` then names what to remove by hand.
+- A write that fails where the preview could not see it, a full disk among them, undoes its own host. A
+  host that `off` or an uninstall took away before it stays off; running the step again finishes it.
+- A file app defaults made is removed by `off` when only blank text is left in it.
+- Where a file had no final line end before `use` and lines were later added right above the product's,
+  `off` leaves the last of them without its line end.
+- A block whose two marker lines were both changed counts as the person's text: a refresh adds a new
+  block, and `off` leaves the old one unnamed.
+- Replacing a person's file keeps its permission bits. Extended attributes and access-control entries
+  of the old file are not carried over.
+- A capture reads every source without the text between the two marker lines, a person's notes inside a
+  block among them, and a selection text that holds the closing line ends that cut early. A capture
+  taken while the block was missing from a file with no final line end reads as changed after the
+  refresh that adds the block back.
+- A Claude session the launcher starts under another configuration folder is handed the same exclusion
+  and denials, and a tier's name inside another forwarded tool rule counts as that tier's denial.
+- On native Windows the command-length check of a launch preview runs before the three denials are
+  added.
+- `status` does not verify the files of the published snapshot that the delivered text names.
+- An agent under another file name that carries a tier's name is not detected.
+- No test reads the Studio's notice of a refused refresh.
 - With the Codex host on, a session the launcher starts on Codex, each of its children and each Codex
   reviewer hold the selection once more than without it, about 6,300 input tokens each; Codex has no
   setting that leaves the home file out for one process.
@@ -1156,7 +1182,7 @@ Not covered:
 Alternatives:
 
 - On native Windows, measure the spelling of a path in `claudeMdExcludes` and name the text with it.
-- The one-line update commands and the learning collector print the refused refresh.
+- The one-line update commands print the refused refresh.
 - In a session the launcher starts on Codex, deliver the selection once, by moving the launcher's text to the
   instruction file or by leaving the block out of that session.
 - The launcher leaves the selection out of a Codex child's role file while the home file holds the same

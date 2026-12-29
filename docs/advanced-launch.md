@@ -214,7 +214,8 @@ The Codex host is on as a whole. A refusal of either file leaves both untouched:
 - `AGENTS.md` that is a symlink or is not UTF-8 text;
 - `AGENTS.override.md` in the Codex home, which Codex reads while it leaves
   `AGENTS.md` unread;
-- a file another program keeps changing.
+- a file another program keeps changing. Each file is read once more as the last step
+  before it is replaced, and a save found then stops the write.
 
 ### Status, off and keeping them current
 
@@ -226,16 +227,20 @@ preset in your launch profile shows this way until you run `use` again.
 `off` removes what `use` wrote and gives each file back byte for byte when nothing
 else changed it. What you changed stays where it is, the command names it and exits 2.
 Every Codex role file is removed; a role entry you changed then names a file that is
-gone, and Codex leaves such a role out.
+gone, and Codex leaves such a role out. A role you gave another name that still names
+a role file, and a second block in `AGENTS.md`, stay and are named the same way. A
+host goes whole or stays whole: where a folder takes no change, `off` refuses before
+it removes anything, and a removal that fails midway puts back what it took.
 
 After an install, an update, a change of the saved selection and a captured learning,
 app defaults are written again with the recorded preset, in the folder the record
 names; after moving `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, run `use` again. Lines or
 files of theirs that you delete by hand come back at the next such write, so use `off`
-to remove them. A refused write leaves the operation that asked for it a success, and
-the setup summary says so in one line. An update by a one-line install command shows
-no summary, and a learning capture prints nothing about a refusal; `status` shows the
-state after either. `agent-bios uninstall` and `reset` remove app defaults as `off`
+to remove them. A refused write leaves the operation that asked for it a success. The
+setup summary, the learning collector and the Studio say so in one line, with the
+`use` command for that host alone. An update by a one-line install command shows no
+summary; `status` shows the state after it. A host you turn `off` while such a write
+is on its way stays off. `agent-bios uninstall` and `reset` remove app defaults as `off`
 does; a refused removal stops the step before anything is removed.
 
 ### Who reads them

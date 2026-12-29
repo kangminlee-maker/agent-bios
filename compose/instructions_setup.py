@@ -282,12 +282,14 @@ def format_setup_result(result: dict[str, Any], language: str = "en", *, interfa
 
     def app_defaults_lines() -> list[str]:
         """One line for each host whose app defaults the install could not bring up to date."""
+        try:
+            from .instructions_app import refresh_refusals
+        except ImportError:
+            from instructions_app import refresh_refusals
         installation = result.get("installation") or {}
-        hosts = (installation.get("app_defaults") or {}).get("hosts") or {}
         return [t("App defaults for {host} were not updated: {reason}. Once that is settled, run the command {command}.",
-                  host=host, reason=str(entry.get("reason")),
-                  command=" ".join(filter(None, ("agent-bios app defaults use", entry.get("preset")))))
-                for host, entry in hosts.items() if entry.get("state") == "refused"]
+                  host=host, reason=reason, command=command)
+                for host, reason, command in refresh_refusals(installation.get("app_defaults"))]
 
     if result.get("cancelled"):
         if result.get("cancelled_after_start"):

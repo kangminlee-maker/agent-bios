@@ -6042,7 +6042,7 @@ def app_defaults_module():
 
 
 def app_defaults_state_root() -> pathlib.Path:
-    return pathlib.Path(os.environ.get("AGENT_BIOS_STATE_DIR", str(pathlib.Path.home() / ".local/share/agent-bios")))
+    return pathlib.Path(os.environ.get("AGENT_BIOS_STATE_DIR", "~/.local/share/agent-bios")).expanduser()
 
 
 def session_start_args(host: str, args: list[str], state_root: pathlib.Path | None = None) -> list[str]:
