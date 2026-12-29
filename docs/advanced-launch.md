@@ -228,9 +228,12 @@ preset in your launch profile shows this way until you run `use` again.
 else changed it. What you changed stays where it is, the command names it and exits 2.
 Every Codex role file is removed; a role entry you changed then names a file that is
 gone, and Codex leaves such a role out. A role you gave another name that still names
-a role file, and a second block in `AGENTS.md`, stay and are named the same way. A
-host goes whole or stays whole: where a folder takes no change, `off` refuses before
-it removes anything, and a removal that fails midway puts back what it took.
+a role file, and a second block in `AGENTS.md`, stay and are named the same way.
+`off` first checks that each folder it changes, the record's among them, takes a
+change, and refuses before it removes anything where one does not. A removal that
+fails midway puts back the files it took. A folder that gives no access at all, a
+role file that cannot be read, or a second failure while the first is put back can
+leave part of a host in place; `status` and `use` then name what is left.
 
 After an install, an update, a change of the saved selection and a captured learning,
 app defaults are written again with the recorded preset, in the folder the record

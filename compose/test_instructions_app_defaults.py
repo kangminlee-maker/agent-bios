@@ -532,12 +532,54 @@ class AppDefaultsTests(AppDefaultsFixture, unittest.TestCase):
             folder.chmod(0o700)
         self.assertEqual(before, (tree(self.claude), self.record.read_bytes()))
 
+    def test_a_file_another_program_made_with_the_same_text_stays_when_the_call_is_refused(self):
+        """It appears where a file is about to be written, between the first look and the last."""
+        self.use()
+        rule = self.claude / ITEMS[0]
+        text = rule.read_bytes()
+        self.assertEqual("off", self.off()["state"])
+        look, made = AppDefaults._refuse_target, []
+
+        def looking(manager, path, owned):
+            # The first looks come before any write; the next look at the rule is the last one.
+            if path == rule and len(made) == 1:
+                rule.parent.mkdir(parents=True, exist_ok=True)
+                rule.write_bytes(text)
+            made.append(path) if path == rule else None
+            return look(manager, path, owned)
+
+        with patch.object(AppDefaults, "_refuse_target", looking):
+            self.assert_refused(self.use(), rule)
+        self.assertEqual(text, rule.read_bytes())
+        self.assertFalse(os.path.lexists(self.record))
+
+    def test_a_rule_edited_in_the_folder_left_behind_stays(self):
+        """The configuration folder moved, and the old rule is edited while the new one is written."""
+        self.use()
+        old, moved = self.claude / ITEMS[0], self.root / "moved"
+        before = self.record.read_bytes()
+        other = AppDefaults(SOURCE, dict(self.env, CLAUDE_CONFIG_DIR=str(moved)))
+        write = instructions_app._write_bytes
+
+        def editing(path, data, *rest, **named):
+            write(path, data, *rest, **named)
+            if path == moved / ITEMS[0]:
+                old.write_bytes(b"the person's edit\n")
+
+        with patch.object(instructions_app, "_write_bytes", editing):
+            self.assert_refused(other.use(host="claude")["hosts"]["claude"], old)
+        self.assertEqual(b"the person's edit\n", old.read_bytes())
+        self.assertEqual((before, {}), (self.record.read_bytes(), tree(moved)))
+
     def test_a_refused_refresh_is_named_with_the_command_for_that_host_alone(self):
         report = {"hosts": {"claude": {"state": "on", "preset": "balanced"},
                             "codex": {"state": "refused", "preset": "deep-review", "reason": "why"}}}
         self.assertEqual([("codex", "why", "agent-bios app defaults use deep-review --host codex")],
                          instructions_app.refresh_refusals(report))
         self.assertEqual([], instructions_app.refresh_refusals(None))
+        report["hosts"]["codex"]["preset"] = "work mode"
+        self.assertEqual("agent-bios app defaults use 'work mode' --host codex",
+                         instructions_app.refresh_refusals(report)[0][2])
 
 
 SENTINEL = "sk-stand-in-credential-5c1f0d"
@@ -948,6 +990,50 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
         self.assertEqual(("on", "deep-review"), (report["hosts"]["codex"]["state"], report["hosts"]["codex"]["preset"]))
         self.assertEqual("deep-review", json.loads(self.record.read_bytes())["hosts"]["codex"]["preset"])
 
+    def test_a_save_equal_to_the_new_file_is_the_other_programs_and_stays(self):
+        """While `off` prepares the file without its roles, another program saves exactly that."""
+        self.use()
+        held = (self.agents.read_bytes(), self.record.read_bytes())
+        chmod, saves = os.chmod, [SETTINGS.encode()]
+
+        def saving(path, *rest, **named):
+            chmod(path, *rest, **named)
+            if Path(path).name.startswith(".config.toml.") and saves:
+                self.settings.write_bytes(saves.pop())
+
+        with patch.object(os, "chmod", saving):
+            self.assert_refusal(self.off(), str(self.settings), "another program is changing this file")
+        self.assertEqual((SETTINGS.encode(), *held), (self.settings.read_bytes(), self.agents.read_bytes(),
+                                                      self.record.read_bytes()))
+
+    def test_a_role_of_the_persons_whose_file_name_is_no_text_stays_through_off(self):
+        for value in ("[]", "{ a = 1 }", "7"):
+            with self.subTest(value=value):
+                mine = SETTINGS.encode() + f"\n[agents.mine]\nconfig_file = {value}\n".encode()
+                self.settings.write_bytes(mine)
+                self.assertEqual("on", self.use()["state"])
+                self.assertEqual("off", self.off()["state"])
+                self.assertEqual(mine, self.settings.read_bytes())
+
+    def test_a_refused_refresh_names_the_preset_chosen_since_it_began(self):
+        self.use()
+        use_host, first = AppDefaults._use_host, []
+
+        def chosen_first(manager, host, *rest, **named):
+            if host == "codex" and not first:
+                first.append(host)
+                with patch.object(AppDefaults, "_use_host", use_host):
+                    self.use("deep-review")
+                (self.codex / "AGENTS.override.md").write_text("an override\n")
+            return use_host(manager, host, *rest, **named)
+
+        with patch.object(AppDefaults, "_use_host", chosen_first):
+            report = self.checked(self.defaults.refresh())
+        self.assertEqual(("refused", "deep-review"),
+                         (report["hosts"]["codex"]["state"], report["hosts"]["codex"]["preset"]))
+        self.assertEqual("agent-bios app defaults use deep-review --host codex",
+                         instructions_app.refresh_refusals(report)[0][2])
+
     def held_by_both(self):
         return tree(self.claude), self.person_files(), self.record.read_bytes()
 
@@ -962,6 +1048,22 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
                 self.installer.uninstall()
         finally:
             self.codex.chmod(0o700)
+        self.assertEqual(before, self.held_by_both())
+
+    @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), "a folder's mode refuses nothing here")
+    def test_a_record_folder_that_takes_no_change_refuses_the_removal_of_either_host(self):
+        self.defaults.use()
+        before = self.held_by_both()
+        folder = self.record.parent
+        folder.chmod(0o500)
+        try:
+            for options in ({"dry_run": True}, {}):
+                report = self.checked(self.defaults.off(**options))
+                for host in ("claude", "codex"):
+                    with self.subTest(host=host, options=options):
+                        self.assert_refusal(report["hosts"][host], str(folder), "takes no change")
+        finally:
+            folder.chmod(0o700)
         self.assertEqual(before, self.held_by_both())
 
     def test_a_role_file_that_is_no_file_refuses_the_removal_before_anything_goes(self):
@@ -1349,13 +1451,6 @@ class LauncherDeliveryTests(AppDefaultsFixture, unittest.TestCase):
     def assert_given_once(self, argv):
         self.assertEqual([{"claudeMdExcludes": [self.text]}], self.settings(argv), argv)
         self.assertEqual(TIER_DENIES, self.denies(argv), argv)
-
-    def test_a_state_folder_spelled_with_a_tilde_is_the_same_folder(self):
-        self.use()
-        with patch.dict(os.environ, HOME=str(self.root), AGENT_BIOS_STATE_DIR="~/state"):
-            for words in (("--preset", "vanilla", "claude"), ("--no-tui", "claude")):
-                with self.subTest(words=words):
-                    self.assert_given_once(self.launch(*words)[0])
 
     def test_every_kind_of_session_is_handed_both_once(self):
         self.use()

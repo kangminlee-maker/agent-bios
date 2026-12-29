@@ -21,6 +21,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import shutil
 import stat
 import sys
@@ -823,7 +824,8 @@ def _without_roles(data: bytes | None, path: Path,
     agents = parsed.get("agents") if isinstance(parsed.get("agents"), dict) else {}
     kept = [*(name for name, state in states.items() if state == "edited"),
             *(name for name, table in agents.items()
-              if name not in states and isinstance(table, dict) and table.get("config_file") in files)]
+              if name not in states and isinstance(table, dict)
+              and isinstance(table.get("config_file"), str) and table["config_file"] in files)]
     new, at = "", 0
     for start, stop in spans:
         new, at = new + text[at:start], stop
@@ -937,23 +939,28 @@ def _settled(path: Path, rewrite: Any) -> tuple[bytes | None, Any]:
     raise AppError(f"{path}: another program is changing this file; close it there, then run again")
 
 
-def _replace_person(path: Path, before: bytes | None, after: bytes | None, new_mode: int = 0o600) -> None:
+def _replace_person(path: Path, before: bytes | None, after: bytes | None, new_mode: int = 0o600,
+                    agreed: Any = None) -> None:
     """Put `after` where `before` was read, keeping the file's mode; None removes the file. The
     file is read once more as the last step before it is replaced or removed, so what another
-    program saves while the new file is prepared stays."""
-    def still_as_read() -> None:
+    program saves while the new file is prepared stays. `agreed` runs once that last read agrees."""
+    def still_as_read(last: bool = False) -> None:
         if _person_bytes(path) != before:
             raise AppError(f"{path}: another program is changing this file; close it there, then run again")
+        if last and agreed:
+            agreed()
 
     if after == before:
         return
     still_as_read()
     if after is None:
+        still_as_read(True)
         path.unlink(missing_ok=True)
         return
     if not path.parent.is_dir():
         raise AppError(f"{path.parent}: there is no Codex home here")
-    _write_bytes(path, after, new_mode if before is None else stat.S_IMODE(path.stat().st_mode), still_as_read)
+    _write_bytes(path, after, new_mode if before is None else stat.S_IMODE(path.stat().st_mode),
+                 lambda: still_as_read(True))
 
 
 def _refuse_unwritable(folders: Any) -> None:
@@ -972,9 +979,9 @@ def _all_or_nothing(own: list[Path]):
 
     def replace(path: Path, before: bytes | None, after: bytes | None, new_mode: int = 0o600) -> None:
         mode = new_mode if before is None else stat.S_IMODE(path.stat().st_mode)
-        # Noted first: a stop in the middle of the replacement is undone too.
-        replaced.append((path, before, after, mode))
-        _replace_person(path, before, after, new_mode)
+        # Noted once the last read agrees, as the step before the replacement: a stop in the
+        # middle of it is undone, and a file whose last read refused the call is another's.
+        _replace_person(path, before, after, new_mode, lambda: replaced.append((path, before, after, mode)))
 
     try:
         yield replace
@@ -1224,14 +1231,20 @@ class AppDefaults:
                                      for path, data in items.items()]}}}
             _write_json(self.record, updated)
             changed: list[Path] = []
+
+            def last(path: Path) -> None:
+                # Noted once the last look agrees: a stop in the middle of the change is undone,
+                # and a file whose last look refused the call is another's.
+                self._refuse_target(path, owned)
+                changed.append(path)
+
             try:
                 for path, data in items.items():
-                    changed.append(path)  # Noted first: a stop in the middle of the write is undone too.
-                    _write_bytes(path, data, last_check=lambda path=path: self._refuse_target(path, owned))
+                    _write_bytes(path, data, last_check=lambda path=path: last(path))
                     if path.read_bytes() != data:
                         raise AppError(f"{path}: reads back differently from what was written")
                 for path in stale:
-                    changed.append(path)
+                    last(path)
                     path.unlink()
                 for folder in emptied:
                     folder.rmdir()
@@ -1364,6 +1377,9 @@ class AppDefaults:
                 try:
                     results[host] = self._use_host(host, preset, False, in_place=True)
                 except (OSError, RuntimeError, ValueError) as exc:
+                    # A refusal changes nothing, so the record still holds the preset it read.
+                    with contextlib.suppress(OSError, RuntimeError, ValueError):
+                        preset = ((self._record() or {}).get("hosts") or {}).get(host, {}).get("preset") or preset
                     results[host] = {"state": "refused", "preset": preset, "reason": str(exc)}
         return {"record": str(self.record), "hosts": results}
 
@@ -1441,7 +1457,7 @@ class AppDefaults:
         remove = [path for path, digest in owned.items() if self._unchanged(path, digest)]
         kept = [str(path) for path in owned if path not in remove and os.path.lexists(path)]
         folders = self._emptied(entry["created_dirs"], remove)
-        _refuse_unwritable(item.parent for item in [*remove, *folders])
+        _refuse_unwritable([*(item.parent for item in [*remove, *folders]), self.record.parent])
         if not dry_run:
             before = {path: path.read_bytes() for path in remove}
             gone: list[Path] = []
@@ -1476,7 +1492,7 @@ class AppDefaults:
             if not item.is_file():
                 raise AppError(f"{item}: a role file belongs here and something else is there; "
                                "remove it, then run again")
-        _refuse_unwritable([*(item.parent for item in remove),
+        _refuse_unwritable([*(item.parent for item in remove), self.record.parent,
                             *(name.parent for name, old, new in ((path, before, after),
                                                                  (instructions, text_before, text_after))
                               if old != new)])
@@ -1535,7 +1551,8 @@ def refresh_refusals(report: dict[str, Any] | None) -> list[tuple[str, str, str]
     host, and no other, up to date once the reason is settled."""
     hosts = (report or {}).get("hosts") or {}
     return [(host, str(entry.get("reason")),
-             " ".join(filter(None, ("agent-bios app defaults use", entry.get("preset"), "--host", host))))
+             shlex.join(["agent-bios", "app", "defaults", "use",
+                         *([entry["preset"]] if entry.get("preset") else []), "--host", host]))
             for host, entry in hosts.items() if entry.get("state") == "refused"]
 
 

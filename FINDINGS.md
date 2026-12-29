@@ -1170,6 +1170,23 @@ Not covered:
 - `status` does not verify the files of the published snapshot that the delivered text names.
 - An agent under another file name that carries a tier's name is not detected.
 - No test reads the Studio's notice of a refused refresh.
+- A save of another program between two writes of one `use`, followed by a failure of the second
+  write, leaves the first write's role entries in place with no record; `use` then names them.
+- `off` finds a folder that gives no access at all, and a role file that cannot be read, only when
+  the removal runs: an uninstall can end with files left in such a folder, or stop after the other
+  host is gone.
+- A stop right after the record is replaced or removed leaves the record and a host's files apart:
+  `status` says `off` while files stay, or `changed` for files never written.
+- Putting a file back after a failure is not preceded by a last read of it.
+- A role under another name counts as naming a role file only where its `config_file` is spelled as
+  recorded.
+- A recorded role of a tier this release has no more goes with a refresh even where the person
+  edited it: its role file is removed and the edited entry stays, unnamed.
+- The launcher reads `AGENT_BIOS_STATE_DIR` as written, where the installer expands a leading tilde:
+  with such a name a Claude session the installed wrapper starts reads the text twice.
+- No test protects the last read before `AGENTS.md` is replaced or a person's Codex file is removed,
+  the reading of the record under the lock, the Codex role folder in the removal preview, the
+  removal of a retired role file, the role `status` names, or the line the learning collector prints.
 - With the Codex host on, a session the launcher starts on Codex, each of its children and each Codex
   reviewer hold the selection once more than without it, about 6,300 input tokens each; Codex has no
   setting that leaves the home file out for one process.
