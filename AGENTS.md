@@ -29,7 +29,7 @@ not be described as already implemented.
 This block is the canonical purpose text. `gates/check-product-purpose.py`
 **ENFORCES** its presence, its README projection (regenerate with `--emit`), root
 `CLAUDE.md`'s import of this file, and this file's byte ceiling. Purpose alignment
-remains **CONVENTION**, evaluated in review.
+and model attention remain **CONVENTION**, evaluated in review.
 
 **This repo's product is agent instructions. Do not confuse the product with your
 instructions.** `claude/CLAUDE.md`, `codex/AGENTS.md`, `claude/guides/`,
@@ -75,8 +75,9 @@ migration rationale, and handoff logs live in `design/`. The reason is misreadin
 a past-tense sentence next to current code reads as a present fact to people and models.
 
 `gates/check-lexicon.py` exempts dated snapshots through its archive allowlist
-(`ARCHIVE`), which names **individual paths**, not `design/` wholesale: a new file
-under `design/` is scanned like any live file, and a deprecated token in it fails.
+(`ARCHIVE`). Read it before assuming coverage: it names **individual paths**, not
+`design/` wholesale, so a new file under `design/` is scanned like any live file,
+and a deprecated token in it fails.
 
 ## 2. Dated records are written once, not edited — CONVENTION (new)
 
@@ -125,8 +126,9 @@ git config core.hooksPath .githooks
   from the runner's `LEGS longest:` line and `time`, with the load average beside it.
 - **Stop a gate run by its own process id**: `pkill -f check-parity` kills your own
   commit.
-- `AGENT_BIOS_SELF_TEST_STOP_AT_FIRST_FAILURE=1` ends a collecting self-test at its
-  first failure, for narrowing one planted fault; the umbrella and the hook unset it.
+- `AGENT_BIOS_SELF_TEST_STOP_AT_FIRST_FAILURE=1` ends the distill, inventory, dispatch
+  and projection self-tests at their first failure, for narrowing one planted fault;
+  the umbrella and the hook unset it.
 - There is no npm test script: the hook and `gates/full-run.sh` are the author-side
   gates, and `.github/workflows/windows.yml` exercises the native Windows installer.
 - Publishing has its own gates, wired in `package.json` `scripts` (`prepack`,
@@ -215,9 +217,10 @@ list concrete ids in `targets:` frontmatter, and `launch/check-prompting-targets
 
 That gate checks naming, not re-derivation: one line in `targets:` satisfies it. When
 a model binding changes, and before trusting either guide, run
-`python3 gates/check-prompting-sources.py --online`, re-read each source it reports
-as moved, and revise the guidance before updating `derived_at`. Its header says what
-a pin proves.
+`python3 gates/check-prompting-sources.py --online` and read `derived_at` and
+`source_pins` in each guide. Re-read the source and revise the guidance before
+updating `derived_at`: recording a hash does not establish a derivation. The tool's
+header says what a pin proves.
 
 ## 8. The canonical always surface is a per-activated-session token budget — CONVENTION, with its 20 KiB cap ENFORCED
 
@@ -275,7 +278,9 @@ python3 decisions/record-decision.py --kind design|direction|stop|steering \
 ```
 
 `--render`, `--timeline` and `--graph` read the ledger back; `--check` validates it,
-in the parity umbrella too.
+in the parity umbrella too. Add `--backfill` when the decision was made earlier than
+it is recorded: its instant is when it was typed, and intervals touching it read as
+unreliable.
 
 The bar is structural, not a matter of taste: the tool refuses a record that closes
 nothing. Routine implementation choices are not decisions; a rejection, a deferral, a
@@ -358,8 +363,8 @@ A green gate means "it ran", not "it checked your change".
   per leg — an aggregate count is how a zero hides.
 - **Know which legs run.** `bash install.sh verify` checks stored runtime state —
   the private release, baseline, catalog, and owned launcher paths — and reports
-  activation as unverified. Run the umbrella from the checkout for mirror and
-  instructions checks.
+  activation as unverified. Run `gates/check-package.sh` and the umbrella from the
+  checkout for the package, mirror and instructions checks.
 - **A gate you have not seen fail is not a gate.** `gates/check_parity.py` and
   `launch/check-prompting-targets.sh` ship no `--self-test`, so the umbrella's green
   is not every leg having a negative control. When you add a check, add its negative

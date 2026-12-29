@@ -28,8 +28,8 @@ a real product property for nothing.
 WHEN TO RUN `--online`. When a model binding changes, and before trusting either guide.
 `launch/check-prompting-targets.sh` only compares the models the launch config binds with the
 ones a guide lists, so one line added to `targets:` satisfies it; whether the guide was
-re-derived for that model is for a person. Re-read each source this tool reports as moved and
-revise the guidance before updating `derived_at`.
+re-derived for that model is for a person. Read `derived_at` and `source_pins` in each guide,
+re-read the source, and revise the guidance before updating `derived_at`.
 
 WHAT THE PINS ARE, AND WHAT THEY ARE NOT. A pin is a baseline taken at `pinned_at`, not
 evidence that the guide was written from those bytes. When `pinned_at` is later than
