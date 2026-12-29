@@ -32,10 +32,11 @@ This block is the canonical purpose text. `gates/check-product-purpose.py`
 and model attention remain **CONVENTION**, evaluated in review.
 
 **This repo's product is agent instructions. Do not confuse the product with your
-instructions.** `claude/CLAUDE.md`, `codex/AGENTS.md`, `claude/guides/`,
-`codex/guides/`, and all of `ko/` are **payload** — content deployed to other
-machines (the shipped set is `package.json` `files[]`). Editing them changes what
-ships, not how you work here. How you work here is this file.
+instructions.** `claude/CLAUDE.md`, `codex/AGENTS.md`, `claude/guides/` and
+`codex/guides/` are **payload** — content deployed to other machines (the shipped
+set is `package.json` `files[]`). Editing them changes what ships, not how you work
+here; `ko/` holds their Korean projections and reference documents, which stay in
+the checkout. How you work here is this file.
 
 English, matching `README.md` and `LEXICON.md`. Every rule names the code that
 enforces it: **ENFORCED** = a gate fails on violation, **CONVENTION** = no gate
@@ -49,7 +50,7 @@ treating it as authority.
 | How to work in this repo | **`AGENTS.md`** (this file), imported by root `CLAUDE.md` |
 | What the system is and how it is shaped | **`README.md`** — user-facing, and gate-bound |
 | Terminology, concept homes | **`ontology/instances/graph.json`** §lexicon — `LEXICON.md` is **generated** from it (§5) |
-| Where knowledge and tools reach a model, and what each place admits | **`SURFACES.md`** — held against the installer, compiler, and session adapters by `gates/check-surfaces.py` |
+| Where knowledge and tools reach a model, and what each place admits | **`SURFACES.md`** — `gates/check-surfaces.py` holds each surface to an authority path that exists; whether the installer, compiler, and session adapters agree with it is for review |
 | The network operations agent-bios speaks, and the zero-egress default | **`ENDPOINTS.md`** — held against the code by `gates/check-endpoints.py` |
 | Open product-defect queue between review rounds | **`FINDINGS.md`** — closing an entry means deleting it (a resolution marker fails `gates/check-lexicon.py`) |
 | External tools, host CLIs, verified versions | **`DEPENDENCIES.md`** |
@@ -58,14 +59,14 @@ treating it as authority.
 | Dated records — handoffs, round records, superseded designs | **`design/archive/`** — never edited after the day they describe, and no runtime file may point into it |
 | Work in flight — a design that must stay current until it lands | **`design/<initiative>/`** (isolated) |
 | Regenerable pipeline snapshots | **`session-distill/out/`** |
-| Deployed instruction text | **`claude/`**, **`codex/`**, **`ko/`** — payload, not docs. `claude/CLAUDE.md` is the canonical text and `codex/`, `ko/codex/` its projections (§4); `claude/skills/` is one tree for both hosts, not mirrored; the private catalog and store select session content |
+| Deployed instruction text | **`claude/`**, **`codex/`** — payload, not docs — and **`ko/`**, their Korean projections and reference documents, never installed. `claude/CLAUDE.md` is the canonical text and `codex/`, `ko/codex/` its projections (§4); `claude/skills/` is one tree for both hosts, not mirrored; the private catalog and store select session content |
 | Instructions classification | **`compose/domains.json`**, gated by `compose/check-domains.py` |
 | Launch bindings and projection | **`launch/agent-launch.toml`**, `launch/agent-launch.py` |
 | Runtime-projection checks | **`gates/check_parity.py`** (`--list`, `--only`) |
 | Cost accounting | **`session-cost.py`** |
 | npm payload boundary | **`package.json` `files[]`** — `gates/check-package.sh`, both ways (§6) |
 | Shipped machinery outside the instructions | **`learn/`**, **`wrappers/`**, **`compose/`**, **`launch/`**, `session-cost.py`, and the session-distill driver — exact members in `package.json` `files[]` |
-| Author-side only, never shipped | **`gates/`**, **`ontology/`**, **`decisions/`**, **`design/`**, **`research/`**, **`benchmarks/`**, **`packages/`**, and within `session-distill/` the fixtures, the v1 curator stages and the ledger migrator — `gates/check-package.sh` holds the boundary, file by file where a directory rule cannot |
+| Author-side only, never shipped | **`gates/`**, **`ontology/`**, **`decisions/`**, **`design/`**, **`research/`**, **`benchmarks/`**, **`packages/`**, and within `session-distill/` the fixtures, the v1 curator stages and the ledger migrator — `gates/check-package.sh` holds the boundary for what its `AUTHOR_SIDE_DIRS` and `AUTHOR_SIDE_FILES` name, and the installer refuses `research/` and `packages/`; `ontology/` is held by neither, so this row alone keeps it out of `files[]` |
 
 ## 1. Active files describe the present — CONVENTION, partly enforced
 
@@ -75,9 +76,9 @@ migration rationale, and handoff logs live in `design/`. The reason is misreadin
 a past-tense sentence next to current code reads as a present fact to people and models.
 
 `gates/check-lexicon.py` exempts dated snapshots through its archive allowlist
-(`ARCHIVE`). Read it before assuming coverage: it names **individual paths**, not
-`design/` wholesale, so a new file under `design/` is scanned like any live file,
-and a deprecated token in it fails.
+(`ARCHIVE`). Read it before assuming coverage: it names files, two filename prefixes
+and `design/archive/` whole, not `design/` wholesale, so a new file elsewhere under
+`design/` is scanned like any live file, and a deprecated token in it fails.
 
 ## 2. Dated records are written once, not edited — CONVENTION (new)
 
@@ -156,7 +157,9 @@ one tree serves both hosts through `compose/instructions_catalog.py`. Edit order
 3. `./gates/check-parity.sh`
 
 `check-parity.sh` compares against what the generator would emit (`emit-mirrors.py
---check`), so any hand edit to the Codex side fails.
+--check`), so a hand edit to a projected file fails. `codex/agents/*.toml` and the part
+of `codex/config-additions.toml` above its `[agents.*]` tables have no Claude
+counterpart and are authored where they are.
 
 ## 5. Terminology comes from the ontology's lexicon block — ENFORCED
 
@@ -264,7 +267,8 @@ Three more, each of which cost a real failed attempt:
 
 - `npm i -g agent-bios@latest` right after publish installs the **previous** version (stale
   packument, exit 0). Pin exact — `npm i -g agent-bios@X.Y.Z` — then verify the *deployed*
-  `version.json`, never the registry. The exact pin itself fails with `ETARGET` until npm's
+  release, never the registry: the `package.json` under the `package_root` that the state
+  folder's `runtime/private-install.json` records. The exact pin itself fails with `ETARGET` until npm's
   metadata cache catches up, minutes later; add `--prefer-online` rather than waiting.
 - `install.sh` parks caller input on fd 3 and restores it for interactive installation
   and payload-bearing commands; machine installation must use `--non-interactive`.
@@ -359,8 +363,10 @@ A green gate means "it ran", not "it checked your change".
 - **Assert the subject set is non-empty before any "no bad X" claim.** An empty
   set satisfies everything.
 - **A check that cannot fire is not a check.** `check-package.sh` registers every
-  leg's subject set, refuses to report clean when any leg judged nothing, and reports
-  per leg — an aggregate count is how a zero hides.
+  leg's subject set, refuses to report clean when a registered leg judged nothing, and
+  reports per leg — an aggregate count is how a zero hides. A leg the environment cannot
+  run (no `npm`, no pinned `jsonschema`) is named `SKIPPED` on stderr and the run still
+  ends OK: read for it.
 - **Know which legs run.** `bash install.sh verify` checks stored runtime state —
   the private release, baseline, catalog, and owned launcher paths — and reports
   activation as unverified. Run `gates/check-package.sh` and the umbrella from the
@@ -394,7 +400,7 @@ The owners are the rows of "What goes where". Re-derive a relationship from its 
 
 Documents are gate-bound too — the README entrypoints to their documentation links, the
 layout in `CONTRIBUTING.md` and the launch contracts in `docs/advanced-launch.md` with their
-Korean references, the guide inventory in `docs/instructions.md` — so relocating a contract
+Korean references, the `severity contract` anchor in `docs/instructions.md` — so relocating a contract
 includes its check.
 
 ## What this file deliberately leaves out
@@ -413,18 +419,20 @@ task, with one line here saying when to read it; how a gate works lives in its h
 
 - **A gate that runs `git init` under the hook's exported `GIT_DIR` rewrites the real
   `.git/config`** (`core.worktree`) and breaks `git status`. Scrub `GIT_DIR`/`GIT_WORK_TREE`
-  before creating a scratch repo inside a gate (`compose/instructions-state.py` `own_repo_env`); the
+  before creating a scratch repo inside a gate (`gates/check-global-file.py` `scratch_env`); the
   hook detects and restores the value, but only after the damage.
 - **`git add -A` sweeps files that other sessions left untracked in the tree.** Add by name.
-- **A launcher run without `--config launch/agent-launch.toml` reads the DEPLOYED profile**,
-  so a probe that "passes" may be probing the last release. Options go before the host.
+- **A launcher run without `--config launch/agent-launch.toml` reads `AGENT_LAUNCH_CONFIG`
+  where it is set, else the DEPLOYED profile where one is installed**, so a probe that
+  "passes" may be probing the last release. Options go before the host.
 - **The Bash tool is zsh**: `$var` does not word-split, `$ref:path` is a history modifier — a
   probe loop that reports uniform results is a reason to check the instrument first.
-- **`cost` follows `learn`'s fd-3 rule** (§9): a stdin payload for either subcommand must be
-  parked on fd 3 by the caller.
-- **An intent-to-add entry (`git add -N`) breaks the commit hook**: the index snapshot has no
-  content for it, and `check-package.sh --self-test` reports "self-test missed a planted
-  violation". `-N` is for running the lexicon gate by hand; `git add` fully (or `git reset`
+- **`cost` follows `learn`'s fd-3 rule** (§9): `install.sh` parks standard input on fd 3 and
+  hands it only to a subcommand whose dispatch line restores it (`<&3`); a new
+  payload-bearing subcommand needs that line.
+- **An intent-to-add entry (`git add -N`) breaks the commit hook** where the staged paths
+  call for the package gate's self-test: the index snapshot has no content for it, and
+  `check-package.sh --self-test` reports "self-test missed a planted violation". `-N` is for running the lexicon gate by hand; `git add` fully (or `git reset`
   the path) before committing.
 - **A restored module can still run as its mutant**: Python's bytecode cache records the source
   mtime to the second, so a file copied back and re-imported within that second runs the cached
