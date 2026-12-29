@@ -1007,6 +1007,14 @@ Not covered:
 - Shells without a connection: bash and fish, cmd.exe and Git Bash. Install says so and names
   `agent-launch claude`. zsh is recognised by `$SHELL`, so a person whose login shell is another one and who
   starts zsh by hand is told there is no connection; `agent-bios shell restore` connects them.
+- A person's own `claude` or `codex` in zsh. The zsh connection takes the two names
+  (`launch/agent-launch.zsh`): an alias of the person's under either name is turned off and a function is
+  replaced, before each command, where the PowerShell block leaves a person's alias or function in
+  control. The options the alias added and what the function did around the CLI no longer apply, and
+  nothing on the screen says so; `shell-shadow.log` under the state directory holds one line for each name
+  in each shell. Up to 0.21.6 only a person who asked for the connection met this, and an update now
+  connects whoever has no choice recorded. `agent-bios shell remove` takes the connection out, and a new
+  terminal has the alias or the function again.
 - A PC whose execution policy refuses scripts: `Restricted`, `AllSigned`, or no scope defined, which is how
   Windows PowerShell 5.1 comes on a Windows client. Install writes nothing for that edition and says so. A
   policy that turns to refusing after the block was written makes each new window print PowerShell's own
@@ -1048,6 +1056,11 @@ Not covered:
 Alternatives:
 
 - A connection for bash and fish, by the same block and record in their startup files.
+- In zsh, leaving a name to the person's own alias or function where their startup files define it before
+  the block, as the PowerShell block does: for a connection install makes by default alone, or for every
+  connection. Weighed 2026-12-29 and not taken: the zsh connection keeps both names, and
+  `docs/advanced-launch.md` § Shell connection and the release note say what that does to an alias or a
+  function of the person's.
 - On Windows, a command file named `claude` ahead of the CLI on `PATH` in place of the profile block. It
   would serve every shell under every execution policy; it takes the order of `PATH` as something agent-bios
   owns, and every call would pass through it.

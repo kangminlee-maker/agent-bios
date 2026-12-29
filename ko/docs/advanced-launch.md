@@ -69,7 +69,11 @@ reset과 uninstall은 연결과 기록을 모두 지운다.
 성공으로 끝나고 이유와 `agent-bios shell restore`를 알려준다.
 
 zsh에서는 `${ZDOTDIR:-$HOME}/.zshrc`의 관리 블록 하나와 관리 스크립트 `shell.zsh`가
-연결이다. 새 터미널을 열거나 `.zshrc`를 다시 읽으면 적용된다.
+연결이다. 새 터미널을 열거나 `.zshrc`를 다시 읽으면 적용된다. 연결된 zsh에서는
+`claude`와 `codex`라는 이름을 연결이 차지한다. 같은 이름으로 만들어 둔 별칭은 꺼지고
+함수는 명령마다 연결의 것으로 바뀌므로, 별칭에 넣어 둔 옵션과 함수가 CLI 앞뒤에서 하던
+일은 적용되지 않는다. `agent-bios shell remove`로 연결을 빼고 새 터미널을 열면 별칭과
+함수가 다시 쓰인다.
 
 PowerShell에서는 Windows PowerShell 5.1과, `pwsh.exe`가 PATH에 있을 때 PowerShell 7의
 프로필(`$PROFILE`)에 넣는 관리 블록 하나가 연결이며 두 에디션을 따로 처리한다. 블록은

@@ -112,7 +112,11 @@ install a success and is reported with its reason and `agent-bios shell restore`
 In zsh the connection is one managed block in `${ZDOTDIR:-$HOME}/.zshrc` plus a
 managed `shell.zsh`. Open a new terminal or source that `.zshrc` to load it. `ZDOTDIR`
 must match the connection's recorded path. Removal withdraws loaded managed wrappers
-on the next shell command.
+on the next shell command. In a connected zsh the names `claude` and `codex` are the
+connection's: an alias of yours under either name is turned off and a function of yours
+is replaced, before each command, so the options your alias added and what your
+function did around the CLI no longer apply. `agent-bios shell remove` takes the
+connection out, and a new terminal has your alias or function again.
 
 In PowerShell the connection is one managed block in the profile (`$PROFILE`) of
 Windows PowerShell 5.1 and of PowerShell 7 where `pwsh.exe` is on PATH; each edition
