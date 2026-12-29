@@ -29,13 +29,13 @@ from typing import Any
 import zipfile
 
 try:
-    from instructions_session import SessionError, tier_file
-    from instructions_store import APP_DEFAULTS_RECORD, InstructionsStore, InstructionsStoreError
+    from instructions_session import APP_DEFAULTS_RECORD, APP_DEFAULTS_TEXT, SessionError, tier_file
+    from instructions_store import InstructionsStore, InstructionsStoreError
     from instructions_transaction import (environment_value, TransactionError, confirmed_release, guard_pending,
                                     reject_symlink_ancestors, transaction_lock)
 except ImportError:
-    from .instructions_session import SessionError, tier_file
-    from .instructions_store import APP_DEFAULTS_RECORD, InstructionsStore, InstructionsStoreError
+    from .instructions_session import APP_DEFAULTS_RECORD, APP_DEFAULTS_TEXT, SessionError, tier_file
+    from .instructions_store import InstructionsStore, InstructionsStoreError
     from .instructions_transaction import (environment_value, TransactionError, confirmed_release, guard_pending,
                                      reject_symlink_ancestors, transaction_lock)
 
@@ -691,7 +691,7 @@ class AppDefaults:
         """One host's app default files under `folder`: (preset name, ContentRef, {path: bytes}).
         A dry run writes nothing; otherwise the snapshot whose files the text names is published."""
         release = self._release()
-        text_path = folder / "rules/agent-bios.md"
+        text_path = folder / APP_DEFAULTS_TEXT
         launcher = _launcher_module(release)
         config_path = launcher.default_config_path(self.env, self.home)
         try:

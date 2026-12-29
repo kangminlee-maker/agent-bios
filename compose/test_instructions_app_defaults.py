@@ -1,7 +1,10 @@
 """App defaults for Claude: the files sessions started without the launcher read, their record and their removal."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -13,6 +16,7 @@ import unittest
 from unittest.mock import patch
 
 import instructions_app
+import instructions_session
 from instructions_app import AppDefaults
 from instructions_install import InstallError, InstructionsInstaller
 from instructions_setup import format_setup_result
@@ -36,7 +40,7 @@ def tree(root: Path) -> dict:
             else None if path.is_dir() else path.read_bytes() for path in [root, *root.rglob("*")]}
 
 
-class AppDefaultsTests(unittest.TestCase):
+class AppDefaultsFixture:
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="agent-bios-app-defaults-")
         self.root = Path(self.temporary.name).resolve()
@@ -84,6 +88,8 @@ class AppDefaultsTests(unittest.TestCase):
             self.apply({"operation": "create", "item": {"title": "App defaults fixture", "body": text,
                         "surface": "always", "tier": "env-personal", "domains": ["personal"], "kind": "rule"}})
 
+
+class AppDefaultsTests(AppDefaultsFixture, unittest.TestCase):
     def assert_refused(self, result, path):
         self.assertEqual("refused", result["state"], result)
         self.assertIn(str(path), result["reason"])
@@ -494,6 +500,205 @@ class AppDefaultsTests(unittest.TestCase):
         self.assertEqual("off", result["app_defaults"]["hosts"]["claude"]["state"])
         self.assertEqual(before, tree(self.claude))
         self.assertFalse(self.record.exists())
+
+
+FAKE_CLAUDE = """#!/bin/sh
+if [ "$1 $2" = "plugin validate" ]; then echo '{"success":true,"manifest":{"errors":[],"warnings":[]}}'; exit 0; fi
+if [ "$1" = "--version" ]; then echo '2.1.263 (Claude Code)'; exit 0; fi
+printf '%s\\0' "$@" > "$CALLS/argv"
+id=; previous=
+for word in "$@"; do [ "$previous" = "--session-id" ] && id=$word; previous=$word; done
+if [ -n "$id" ]; then
+  mkdir -p "$CLAUDE_CONFIG_DIR/projects/project"
+  printf '{"sessionId":"%s","cwd":"%s"}\\n' "$id" "$(pwd -P)" > "$CLAUDE_CONFIG_DIR/projects/project/$id.jsonl"
+fi
+"""
+TIER_DENIES = ["Agent(frontier)", "Agent(sweep)", "Agent(workhorse)"]
+
+
+@unittest.skipIf(os.name == "nt", "the stand-in hosts are shell scripts")
+class LauncherDeliveryTests(AppDefaultsFixture, unittest.TestCase):
+    """What the launcher hands a Claude process while app defaults are on, against a stand-in
+    host in the temporary home."""
+
+    def setUp(self):
+        super().setUp()
+        self.calls = self.root / "calls"
+        self.calls.mkdir()
+        os.environ["CALLS"] = str(self.calls)
+        host = self.root / "stand-in-host"
+        host.write_text(FAKE_CLAUDE, encoding="utf-8")
+        host.chmod(0o755)
+        shipped = self.profiles.read_text(encoding="utf-8")
+        for name in ("claude", "codex"):
+            command = f'command = "{name}"'
+            self.assertIn(command, shipped)
+            shipped = shipped.replace(command, f"command = {json.dumps(str(host))}")
+        self.profiles.write_text(shipped, encoding="utf-8")
+        project = self.root / "project"
+        project.mkdir()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(project)
+        spec = importlib.util.spec_from_file_location("agent_launch_under_app_defaults", SOURCE / "launch/agent-launch.py")
+        self.launcher = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = self.launcher
+        self.addCleanup(sys.modules.pop, spec.name)
+        spec.loader.exec_module(self.launcher)
+        self.text = str(self.claude / "rules/agent-bios.md")
+
+    def launch(self, *words):
+        """Run the launcher up to the host; returns what the host was handed and stderr."""
+        (self.calls / "argv").unlink(missing_ok=True)
+        replaced = []
+        out, error = io.StringIO(), io.StringIO()
+
+        def replace(command, args, env=None):
+            replaced.append(list(args))
+            raise SystemExit(0)
+
+        with patch.object(self.launcher, "exec_backend", replace), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(error):
+            try:
+                self.assertEqual(0, self.launcher.main(["--config", str(self.profiles), *words]), error.getvalue())
+            except SystemExit:
+                pass
+        if "--dry-run" in words:
+            return json.loads(out.getvalue().splitlines()[-1])[1:], error.getvalue()
+        if replaced:
+            return replaced[0], error.getvalue()
+        return (self.calls / "argv").read_text(encoding="utf-8").split("\0")[:-1], error.getvalue()
+
+    @staticmethod
+    def settings(argv):
+        return [json.loads(value) for value in instructions_session._settings_values(argv)]
+
+    @staticmethod
+    def denies(argv):
+        options = argv[:argv.index("--")] if "--" in argv else argv
+        return sorted(word for word in instructions_session._denied_tools(options).split() if word.startswith("Agent("))
+
+    def assert_given_once(self, argv):
+        self.assertEqual([{"claudeMdExcludes": [self.text]}], self.settings(argv), argv)
+        self.assertEqual(TIER_DENIES, self.denies(argv), argv)
+
+    def test_every_kind_of_session_is_handed_both_once(self):
+        self.use()
+        kinds = {"configured": ("--preset", "balanced", "claude"), "solo": ("--preset", "solo", "claude"),
+                 "vanilla": ("--preset", "vanilla", "claude"), "no preset": ("--no-tui", "claude")}
+        for kind, words in kinds.items():
+            for preview in ((), ("--dry-run",)):
+                if preview and kind == "no preset":
+                    continue  # A preview of a bare launch is a configured one.
+                with self.subTest(kind=kind, preview=bool(preview)):
+                    argv, error = self.launch(*preview, *words)
+                    self.assert_given_once(argv)
+                    self.assertNotIn("app default text", error)
+        with patch.dict(os.environ, AGENT_BIOS_PRIVATE_INSTRUCTIONS="0"):
+            self.assert_given_once(self.launch("--preset", "solo", "claude")[0])
+
+    def test_off_nothing_is_added_and_a_codex_launch_is_the_same_on_or_off(self):
+        words = {"solo": ("--preset", "solo", "claude"), "vanilla": ("--preset", "vanilla", "claude"),
+                 "bare": ("--no-tui", "claude"), "codex bare": ("--no-tui", "codex"),
+                 "codex vanilla": ("--preset", "vanilla", "codex")}
+        off = {kind: self.launch(*line)[0] for kind, line in words.items() if kind.startswith("codex")}
+        for kind in ("solo", "vanilla", "bare"):
+            argv = self.launch(*words[kind])[0]
+            self.assertEqual(([], []), (self.settings(argv), self.denies(argv)), argv)
+        self.use()
+        for kind, argv in off.items():
+            self.assertEqual(argv, self.launch(*words[kind])[0], kind)
+
+    def test_the_global_exclusion_and_the_app_text_share_one_settings_value_and_resume(self):
+        self.use()
+        argv, _ = self.launch("--preset", "solo", "--exclude-global-instructions", "claude")
+        (settings,) = self.settings(argv)
+        self.assertEqual([str(self.claude / "CLAUDE.md"), str(self.claude / "rules") + "/**", self.text],
+                         settings["claudeMdExcludes"])
+        (pin,) = (self.state / "sessions/pins/claude").iterdir()
+        recorded = json.loads(pin.read_bytes())["argv"]
+        self.assertNotIn(self.text, " ".join(recorded))
+        resumed, _ = self.launch("--resume-session", pin.stem, "claude")
+        self.assertEqual(settings, self.settings(resumed)[0])
+        self.assertEqual(TIER_DENIES, self.denies(resumed))
+
+    def test_a_resume_follows_the_state_of_that_moment_and_leaves_the_pin_alone(self):
+        for preset in ("balanced", "solo"):
+            with self.subTest(preset=preset):
+                self.launch("--preset", preset, "claude")
+                pin = max((self.state / "sessions/pins/claude").iterdir(), key=lambda path: path.stat().st_mtime_ns)
+                recorded = pin.read_bytes()
+                self.use()
+                self.assert_given_once(self.launch("--resume-session", pin.stem, "claude")[0])
+                self.off()
+                self.assertEqual([], self.settings(self.launch("--resume-session", pin.stem, "claude")[0]))
+                self.assertEqual(recorded, pin.read_bytes())
+
+    def test_a_forwarded_settings_object_keeps_its_keys(self):
+        self.use()
+        given = {"model": "mine", "claudeMdExcludes": ["/mine.md"]}
+        named = Path.cwd() / "mine.json"
+        named.write_text(json.dumps(given), encoding="utf-8")
+        merged = {"model": "mine", "claudeMdExcludes": ["/mine.md", self.text]}
+        for forward in (("--settings", json.dumps(given)), (f"--settings={json.dumps(given)}",),
+                        ("--settings", "mine.json"), ("--settings", str(named))):
+            for words in (("--preset", "solo"), ("--preset", "vanilla"), ("--no-tui",)):
+                with self.subTest(forward=forward, words=words):
+                    argv, error = self.launch(*words, "claude", "--", *forward)
+                    self.assertEqual([merged], self.settings(argv), argv)
+                    self.assertEqual(TIER_DENIES, self.denies(argv))
+                    self.assertNotIn("app default text", error)
+
+    def test_settings_that_cannot_be_merged_are_passed_on_and_said(self):
+        self.use()
+        for forward in (("--settings", "no-such-file.json"), ("--settings", "[1]"),
+                        ("--settings", '{"claudeMdExcludes":"one"}'), ("--settings", "{}", "--settings", "{}")):
+            with self.subTest(forward=forward):
+                argv, error = self.launch("--preset", "vanilla", "claude", "--", *forward)
+                self.assertEqual(list(forward), argv[-len(forward):])
+                self.assertEqual(len(forward) // 2, len(instructions_session._settings_values(argv)))
+                self.assertEqual(TIER_DENIES, self.denies(argv))
+                self.assertEqual(1, error.count("also reads the app default text"), error)
+
+    def test_a_forwarded_deny_and_prompt_stay_as_they_are(self):
+        self.use()
+        argv, _ = self.launch("--preset", "vanilla", "claude", "--", "--disallowedTools", "Agent(sweep)", "Bash")
+        self.assertEqual(TIER_DENIES, self.denies(argv))
+        argv, _ = self.launch("--no-tui", "claude", "a prompt")
+        self.assertEqual("a prompt", argv[-1])
+        self.assert_given_once(argv)
+
+    def test_a_path_claude_would_read_as_a_pattern_is_not_named(self):
+        folder = self.root / "claude (config)"
+        os.environ["CLAUDE_CONFIG_DIR"] = str(folder)
+        self.defaults = AppDefaults(SOURCE, dict(os.environ))
+        self.assertEqual("on", self.use()["state"])
+        argv, error = self.launch("--preset", "solo", "claude")
+        self.assertEqual([], self.settings(argv))
+        self.assertEqual(TIER_DENIES, self.denies(argv))
+        self.assertEqual(1, error.count("also reads the app default text"), error)
+
+    def test_a_record_that_cannot_be_read_does_not_stop_a_launch(self):
+        self.use()
+        self.record.write_bytes(b"{")
+        argv, error = self.launch("--preset", "solo", "claude")
+        self.assertEqual(([], []), (self.settings(argv), self.denies(argv)))
+        self.assertEqual(1, error.count("also reads the app default text"), error)
+
+    def test_a_reviewer_leaves_the_text_out_while_on(self):
+        def reviewer():
+            done = subprocess.run([sys.executable, str(SOURCE / "launch/agent-launch.py"), "--config",
+                                   str(self.profiles), "--run-reviewer", "claude", "a-model", "high"],
+                                  input="packet", text=True, capture_output=True, timeout=60)
+            self.assertEqual(0, done.returncode, done.stderr)
+            return (self.calls / "argv").read_text(encoding="utf-8").split("\0")[:-1]
+
+        off = reviewer()
+        self.assertEqual(self.launcher.reviewer_argv("claude", "host", "a-model", "high", "folder")[1:], off)
+        self.use()
+        on = reviewer()
+        (before,), (after,) = self.settings(off), self.settings(on)
+        self.assertEqual({**before, "claudeMdExcludes": [self.text]}, after)
+        self.assertEqual([], self.denies(on))
 
 
 if __name__ == "__main__":

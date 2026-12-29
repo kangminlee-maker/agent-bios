@@ -57,9 +57,6 @@ LEARNING_FIELDS = {"schema_version", "learning_id", "lesson", "domain", "created
                    "criteria", "classification", "proposed_domain", "context"}
 LEARNING_ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
-# Where `agent-bios app defaults` records what it wrote, under the state folder.
-APP_DEFAULTS_RECORD = "runtime/app-defaults.json"
-
 
 class InstructionsStoreError(RuntimeError):
     pass
@@ -1509,7 +1506,10 @@ class InstructionsStore:
         """Bring app defaults that are on up to what sessions now receive, after a change is
         applied or a lesson is captured. None where they are off, and inside an installer's
         operation, which refreshes or removes them itself."""
-        if operation_scope_active(self.state_root) or not os.path.lexists(self.state_root / APP_DEFAULTS_RECORD):
+        if operation_scope_active(self.state_root):
+            return None
+        session = importlib.import_module("compose.instructions_session" if __package__ else "instructions_session")
+        if not os.path.lexists(self.state_root / session.APP_DEFAULTS_RECORD):
             return None
         app = importlib.import_module("compose.instructions_app" if __package__ else "instructions_app")
         environ = {**os.environ, "AGENT_BIOS_STATE_DIR": str(self.state_root),
