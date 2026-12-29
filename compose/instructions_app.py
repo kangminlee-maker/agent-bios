@@ -6,11 +6,12 @@ generated `.mcpb` bundle whose server calls the session operations here.
 """
 from __future__ import annotations
 try:
-    from host_platform import cli_argv, create_junction, python_argv, runtime_environment
+    from host_platform import cli_argv, create_junction, python_argv, redirected, runtime_environment
 except ImportError:
-    from .host_platform import cli_argv, create_junction, python_argv, runtime_environment
+    from .host_platform import cli_argv, create_junction, python_argv, redirected, runtime_environment
 
 import argparse
+import contextlib
 from datetime import datetime, timezone
 import hashlib
 import importlib.util
@@ -23,14 +24,17 @@ import secrets
 import shutil
 import sys
 import tempfile
+import unicodedata
 from typing import Any
 import zipfile
 
 try:
+    from instructions_session import SessionError, tier_file
     from instructions_store import InstructionsStore, InstructionsStoreError
     from instructions_transaction import (environment_value, TransactionError, confirmed_release, guard_pending,
                                     reject_symlink_ancestors, transaction_lock)
 except ImportError:
+    from .instructions_session import SessionError, tier_file
     from .instructions_store import InstructionsStore, InstructionsStoreError
     from .instructions_transaction import (environment_value, TransactionError, confirmed_release, guard_pending,
                                      reject_symlink_ancestors, transaction_lock)
@@ -55,6 +59,8 @@ APP_HOSTS = {"codex": "codex", "claude-desktop": "claude"}
 DESKTOP_INLINE_FLOOR = 49_152
 DESKTOP_BUNDLE_MEMBERS = ("manifest.json", "server/desktop.json", "server/host_platform.py",
                           "server/instructions_transaction.py", "server/server.py")
+# The hosts whose app default files this release renders.
+APP_DEFAULT_HOSTS = ("claude",)
 
 
 class AppError(RuntimeError):
@@ -77,12 +83,16 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 def _write_json(path: Path, value: dict[str, Any]) -> None:
+    _write_bytes(path, _json_bytes(value))
+
+
+def _write_bytes(path: Path, data: bytes) -> None:
     reject_symlink_ancestors(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
         with os.fdopen(descriptor, "wb") as handle:
-            handle.write(_json_bytes(value))
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
@@ -635,6 +645,260 @@ class DesktopBundle:
             return {**result, "changed": True}
 
 
+def _launcher_module(release: Path):
+    """The confirmed release's launcher, loaded for its preset resolution and tier definitions."""
+    path = release / "launch/agent-launch.py"
+    reject_symlink_ancestors(path)
+    spec = importlib.util.spec_from_file_location("agent_bios_app_launcher", path)
+    if not path.is_file() or spec is None or spec.loader is None:
+        raise AppError(f"installed release has no launcher: {path}")
+    module = importlib.util.module_from_spec(spec)
+    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    # Its dataclasses look their module up by name while it loads.
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = previous
+    return module
+
+
+class AppDefaults:
+    """Own the files that give sessions started without the launcher the saved instructions
+    selection and one preset's child tiers. The record present means on, absent means off."""
+
+    def __init__(self, repo: Path, environ: dict[str, str] | None = None):
+        self.repo = Path(repo).absolute()
+        self.env, self.home, self.state_root, self.user_root = _roots(environ)
+        self.record = self.state_root / "runtime/app-defaults.json"
+
+    def _release(self) -> Path:
+        reject_symlink_ancestors(self.state_root)
+        try:
+            guard_pending(self.state_root)
+            return confirmed_release(self.state_root)
+        except TransactionError as exc:
+            raise AppError(f"no confirmed release under {self.state_root}: {exc}") from exc
+
+    def _claude_folder(self) -> Path:
+        configured = self.env.get("CLAUDE_CONFIG_DIR", str(self.home / ".claude"))
+        if not configured or not Path(configured).is_absolute():
+            raise AppError(f"CLAUDE_CONFIG_DIR is not an absolute path: {configured!r}")
+        return Path(os.path.normpath(unicodedata.normalize("NFC", configured)))
+
+    def _render(self, host: str, preset: str | None, *, dry_run: bool) -> tuple[str, str, dict[Path, bytes]]:
+        """One host's app default files: (preset name, ContentRef, {path: bytes}). A dry run
+        writes nothing; otherwise the snapshot whose files the text names is published."""
+        release = self._release()
+        folder = self._claude_folder()
+        text_path = folder / "rules/agent-bios.md"
+        launcher = _launcher_module(release)
+        config_path = launcher.default_config_path(self.env, self.home)
+        try:
+            config = launcher.load_config(config_path)
+            name = preset if preset is not None else launcher.mode_default_preset(
+                config["presets"], launcher.DEFAULT_PRESET_MODE)
+            if name is None:
+                raise AppError(f"{config_path}: no default preset; name one")
+            plan = launcher.build_plan(config, host, name)
+            if launcher.plan_projects_nothing(plan) or not plan["delegation"]:
+                raise AppError(f"{config_path}: preset {name} defines no child tiers (delegation is off)")
+            agents = json.loads(launcher.claude_agents(plan))
+        except launcher.LaunchError as exc:
+            raise AppError(f"{config_path}: {exc}") from exc
+        # Delivered as to an app that names no project.
+        snapshot = AppSessions(self.repo, self.env, host="claude-desktop")._snapshot(
+            selection=None, selection_mode=None, cwd=None, dry_run=dry_run)
+        text = snapshot["instruction_text"]
+        if not text.strip():
+            raise AppError(f"the saved instructions selection is empty: there is no text for {text_path}")
+        spawn = f"Spawn child tiers as the agent types {', '.join(agents)}."
+        items = {text_path: (text.rstrip("\n") + f"\n\n{spawn}\n").encode("utf-8")}
+        for tier, definition in agents.items():
+            items[folder / "agents" / f"{tier}.md"] = tier_file(tier, definition).encode("utf-8")
+        return name, snapshot["content_ref"], items
+
+    def _record(self) -> dict[str, Any] | None:
+        reject_symlink_ancestors(self.record)
+        if not os.path.lexists(self.record):
+            return None
+        value = _read_json(self.record)
+
+        def absolute(path: Any) -> bool:
+            return isinstance(path, str) and Path(path).is_absolute()
+
+        hosts = value.get("hosts")
+        if (value.get("schema_version") != SCHEMA_VERSION or not isinstance(value.get("preset"), str)
+                or not isinstance(hosts, dict)
+                or not all(isinstance(entry, dict) and isinstance(entry.get("content_ref"), str)
+                           and isinstance(entry.get("created_dirs"), list)
+                           and all(absolute(folder) for folder in entry["created_dirs"])
+                           and isinstance(entry.get("items"), list)
+                           and all(isinstance(item, dict) and absolute(item.get("path"))
+                                   and isinstance(item.get("sha256"), str) for item in entry["items"])
+                           for entry in hosts.values())):
+            raise AppError(f"invalid app defaults record: {self.record}")
+        return value
+
+    @staticmethod
+    def _owned(entry: dict[str, Any]) -> dict[Path, str]:
+        return {Path(item["path"]): item["sha256"] for item in entry["items"]}
+
+    @staticmethod
+    def _unchanged(path: Path, digest: str) -> bool:
+        try:
+            reject_symlink_ancestors(path)
+        except TransactionError:
+            return False
+        return path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest
+
+    @staticmethod
+    def _emptied(folders: list[str], gone: list[Path]) -> list[Path]:
+        """The folders that hold nothing once `gone` is removed, deepest first."""
+        removed, result = set(gone), []
+        for folder in sorted(map(Path, folders), key=lambda path: len(path.parts), reverse=True):
+            if folder.is_dir() and not redirected(folder) and all(child in removed for child in folder.iterdir()):
+                removed.add(folder)
+                result.append(folder)
+        return result
+
+    def _refuse_targets(self, items: dict[Path, bytes], owned: dict[Path, str]) -> None:
+        for path in sorted({*items, *(path for path in owned if os.path.lexists(path))}):
+            reject_symlink_ancestors(path)
+            parent = next(parent for parent in path.parents if os.path.lexists(parent))
+            if not parent.is_dir():
+                raise AppError(f"{parent}: a file is where a folder belongs")
+            if not os.path.lexists(path):
+                continue
+            if path not in owned:
+                raise AppError(f"{path}: a file is there that app defaults did not write; move it away first")
+            if not self._unchanged(path, owned[path]):
+                raise AppError(f"{path}: changed since app defaults wrote it; move it away first")
+
+    def _use_host(self, host: str, preset: str | None, dry_run: bool) -> dict[str, Any]:
+        self._release()  # A refusal here leaves the state folder without a lock file.
+        with contextlib.nullcontext() if dry_run else transaction_lock(self.state_root):
+            record = self._record()
+            entry = (record or {}).get("hosts", {}).get(host)
+            owned = self._owned(entry) if entry else {}
+            previous_folders = entry["created_dirs"] if entry else []
+            name, content_ref, items = self._render(host, preset, dry_run=True)
+            self._refuse_targets(items, owned)
+            if not dry_run:
+                name, content_ref, items = self._render(host, name, dry_run=False)
+            # Recorded paths that this rendering no longer has: the configuration folder moved.
+            stale = [path for path in owned if path not in items and os.path.lexists(path)]
+            emptied = self._emptied([folder for folder in previous_folders
+                                     if not any(path.is_relative_to(folder) for path in items)], stale)
+            result = {"preset": name, "content_ref": content_ref, "write": [str(path) for path in items],
+                      "remove": [str(path) for path in [*stale, *emptied]]}
+            if dry_run:
+                return {"state": "on" if entry else "off", **result}
+            missing = {folder for path in items for folder in path.parents if not os.path.lexists(folder)}
+            created = (set(previous_folders) - set(map(str, emptied))) | set(map(str, missing))
+            before = {path: path.read_bytes() if path.is_file() else None for path in [*items, *stale]}
+            previous_record = self.record.read_bytes() if record else None
+            updated = {"schema_version": SCHEMA_VERSION, "preset": name,
+                       "hosts": {**(record["hosts"] if record else {}), host: {
+                           "content_ref": content_ref, "created_dirs": sorted(created),
+                           "items": [{"path": str(path), "sha256": hashlib.sha256(data).hexdigest()}
+                                     for path, data in items.items()]}}}
+            _write_json(self.record, updated)
+            try:
+                for path, data in items.items():
+                    _write_bytes(path, data)
+                    if path.read_bytes() != data:
+                        raise AppError(f"{path}: reads back differently from what was written")
+                for path in stale:
+                    path.unlink()
+                for folder in emptied:
+                    folder.rmdir()
+            except BaseException:
+                for path, data in before.items():
+                    if data is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        _write_bytes(path, data)
+                for folder in self._emptied([str(folder) for folder in missing], []):
+                    folder.rmdir()
+                if previous_record is None:
+                    self.record.unlink()
+                else:
+                    _write_bytes(self.record, previous_record)
+                raise
+            return {"state": "on", **result}
+
+    def use(self, preset: str | None = None, *, host: str | None = None,
+            dry_run: bool = False) -> dict[str, Any]:
+        results = {}
+        for name in (host,) if host else APP_DEFAULT_HOSTS:
+            try:
+                results[name] = self._use_host(name, preset, dry_run)
+            except (AppError, InstructionsStoreError, SessionError, TransactionError, OSError) as exc:
+                results[name] = {"state": "refused", "reason": str(exc)}
+        return {"dry_run": dry_run, "record": str(self.record), "hosts": results}
+
+    def status(self) -> dict[str, Any]:
+        record = self._record()
+        results = {}
+        for host in APP_DEFAULT_HOSTS:
+            entry = record["hosts"].get(host) if record else None
+            if entry is None:
+                results[host] = {"state": "off"}
+                continue
+            owned = self._owned(entry)
+            view = {"preset": record["preset"], "content_ref": entry["content_ref"],
+                    "items": [str(path) for path in owned]}
+            changed = [str(path) for path, digest in owned.items() if not self._unchanged(path, digest)]
+            if changed:
+                results[host] = {"state": "changed", **view, "changed": changed}
+                continue
+            try:
+                _, content_ref, items = self._render(host, record["preset"], dry_run=True)
+                current = content_ref == entry["content_ref"] and owned == {
+                    path: hashlib.sha256(data).hexdigest() for path, data in items.items()}
+                results[host] = {"state": "on" if current else "behind", **view}
+            except (AppError, InstructionsStoreError, SessionError, TransactionError) as exc:
+                results[host] = {"state": "behind", **view, "reason": str(exc)}
+        return {"record": str(self.record), "hosts": results}
+
+    def off(self, *, dry_run: bool = False) -> dict[str, Any]:
+        reject_symlink_ancestors(self.record)
+        results = {host: {"state": "off"} for host in APP_DEFAULT_HOSTS}
+        report = {"dry_run": dry_run, "record": str(self.record), "hosts": results}
+        if not os.path.lexists(self.record):
+            return report
+        with contextlib.nullcontext() if dry_run else transaction_lock(self.state_root):
+            record = self._record()
+            for host in APP_DEFAULT_HOSTS:
+                entry = record["hosts"].get(host) if record else None
+                if entry is None:
+                    continue
+                try:
+                    owned = self._owned(entry)
+                    for path in [*owned, *map(Path, entry["created_dirs"])]:
+                        if os.path.lexists(path):
+                            reject_symlink_ancestors(path)
+                    remove = [path for path, digest in owned.items() if self._unchanged(path, digest)]
+                    kept = [str(path) for path in owned if path not in remove and os.path.lexists(path)]
+                    folders = self._emptied(entry["created_dirs"], remove)
+                    if not dry_run:
+                        for path in remove:
+                            path.unlink()
+                        for folder in folders:
+                            folder.rmdir()
+                        del record["hosts"][host]
+                        if record["hosts"]:
+                            _write_json(self.record, record)
+                        else:
+                            self.record.unlink()
+                    results[host] = {"state": "on" if dry_run else "off",
+                                     "remove": [str(path) for path in [*remove, *folders]], "kept": kept}
+                except (AppError, TransactionError, OSError) as exc:
+                    results[host] = {"state": "refused", "reason": str(exc)}
+        return report
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agent-bios app", description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
@@ -648,6 +912,14 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument("--dry-run", action="store_true")
     desktop = commands.add_parser("desktop", help="write the Claude Desktop bundle; installing it stays a Desktop step")
     desktop.add_argument("--dry-run", action="store_true")
+    defaults = commands.add_parser("defaults", help="give sessions started without the launcher the saved instructions and child tiers")
+    operations = defaults.add_subparsers(dest="operation", required=True)
+    use = operations.add_parser("use")
+    use.add_argument("preset", nargs="?", help="a launcher preset; defaults to the launcher's default preset")
+    use.add_argument("--host", choices=APP_DEFAULT_HOSTS)
+    use.add_argument("--dry-run", action="store_true")
+    operations.add_parser("status")
+    operations.add_parser("off").add_argument("--dry-run", action="store_true")
     session = commands.add_parser("session", help="explicitly preview, use or stop instructions delivery in one app task")
     operations = session.add_subparsers(dest="operation", required=True)
     for name in ("preview", "use", "off", "status"):
@@ -693,6 +965,14 @@ def main(argv: list[str] | None = None) -> int:
                 if args.operation == "use":
                     options["expected_content_ref"] = args.expected_content_ref
             result = getattr(manager, args.operation)(session=args.session, **options)
+        elif args.command == "defaults":
+            manager = AppDefaults(args.repo, env)
+            if args.operation == "use":
+                result = manager.use(args.preset, host=args.host, dry_run=args.dry_run)
+            elif args.operation == "off":
+                result = manager.off(dry_run=args.dry_run)
+            else:
+                result = manager.status()
         elif args.command == "desktop":
             result = DesktopBundle(args.repo, env).build(dry_run=args.dry_run)
         else:
@@ -705,7 +985,11 @@ def main(argv: list[str] | None = None) -> int:
             print(result["instruction_text"], end="")
         else:
             print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
-        return 0
+        refused = {host: entry["reason"] for host, entry in result.get("hosts", {}).items()
+                   if entry["state"] == "refused"} if args.command == "defaults" else {}
+        for host, reason in refused.items():
+            print(f"agent-bios app: {host}: {reason}", file=sys.stderr)
+        return 2 if refused else 0
     except (AppError, InstructionsStoreError, TransactionError, OSError) as exc:
         print(f"agent-bios app: {exc}", file=sys.stderr)
         return 2

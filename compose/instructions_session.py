@@ -668,10 +668,31 @@ def launch_files(state_root, files, materialize=True):
     return _verified_launch_files(state_root, root)
 
 
+def tier_file(name, definition):
+    """One child tier as the agent file Claude reads: `name`, `description`, `model`, `effort` and
+    `tools` in its head and the prompt as its body, which Claude gives the child as its system
+    prompt."""
+    if (not isinstance(name, str) or not re.fullmatch('[a-z][a-z0-9-]*', name)
+            or not isinstance(definition, dict) or set(definition) - TIER_FIELDS
+            or not all(isinstance(definition.get(key), str) and definition[key]
+                       for key in ('description', 'prompt', 'model'))
+            or not isinstance(definition.get('effort', ''), str)
+            or not all(isinstance(tool, str) and re.fullmatch('[A-Za-z][A-Za-z0-9_]*', tool)
+                       for tool in definition.get('tools', []))):
+        raise SessionError(f'child agent definition {name!r} has a field this launch cannot deliver by file')
+    head = [f'name: {name}',
+            f"description: {json.dumps(definition['description'], ensure_ascii=False)}",
+            f"model: {json.dumps(definition['model'], ensure_ascii=False)}"]
+    if definition.get('effort'):
+        head.append(f"effort: {json.dumps(definition['effort'], ensure_ascii=False)}")
+    if definition.get('tools'):
+        head.append('tools: ' + ', '.join(definition['tools']))
+    return '\n'.join(['---', *head, '---', '', definition['prompt'].strip('\n'), ''])
+
+
 def _tier_plugin(agents):
     """The child tiers the launcher projected as `--agents`, as the files of a session plugin:
-    one `agents/<tier>.md` per definition, its prompt as the body, which Claude gives the child
-    as its system prompt. Returns the files and the tiers' names."""
+    one `agents/<tier>.md` per definition. Returns the files and the tiers' names."""
     try:
         definitions = json.loads(agents)
     except ValueError as exc:
@@ -683,22 +704,7 @@ def _tier_plugin(agents):
                 'author': {'name': 'agent-bios'}}
     files = {f'{TIER_PLUGIN}/.claude-plugin/plugin.json': json.dumps(manifest, indent=2) + '\n'}
     for name, definition in definitions.items():
-        if (not isinstance(name, str) or not re.fullmatch('[a-z][a-z0-9-]*', name)
-                or not isinstance(definition, dict) or set(definition) - TIER_FIELDS
-                or not all(isinstance(definition.get(key), str) and definition[key]
-                           for key in ('description', 'prompt', 'model'))
-                or not isinstance(definition.get('effort', ''), str)
-                or not all(isinstance(tool, str) and re.fullmatch('[A-Za-z][A-Za-z0-9_]*', tool)
-                           for tool in definition.get('tools', []))):
-            raise SessionError(f'child agent definition {name!r} has a field this launch cannot deliver by file')
-        head = [f'name: {name}',
-                f"description: {json.dumps(definition['description'], ensure_ascii=False)}",
-                f"model: {json.dumps(definition['model'], ensure_ascii=False)}"]
-        if definition.get('effort'):
-            head.append(f"effort: {json.dumps(definition['effort'], ensure_ascii=False)}")
-        if definition.get('tools'):
-            head.append('tools: ' + ', '.join(definition['tools']))
-        files[f'{TIER_PLUGIN}/agents/{name}.md'] = '\n'.join(['---', *head, '---', '', definition['prompt'].strip('\n'), ''])
+        files[f'{TIER_PLUGIN}/agents/{name}.md'] = tier_file(name, definition)
     return files, list(definitions)
 
 

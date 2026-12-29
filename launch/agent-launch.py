@@ -6176,20 +6176,23 @@ def understand_initial_prompt(prompt_path: str) -> str:
             "Do not fabricate user answers or continue before the user replies.")
 
 
-def installed_config_path() -> pathlib.Path:
+def installed_config_path(home: pathlib.Path | None = None) -> pathlib.Path:
     """The profile an installation reads with nothing named: the installed one, else the
     one this package carries."""
-    installed = pathlib.Path.home() / ".config/agent-launch/profiles.toml"
+    installed = (home or pathlib.Path.home()) / ".config/agent-launch/profiles.toml"
     if installed.is_file():
         return installed
     return pathlib.Path(__file__).resolve().parent.parent / "launch/agent-launch.toml"
 
 
-def default_config_path() -> pathlib.Path:
-    explicit = os.environ.get("AGENT_LAUNCH_CONFIG")
+def default_config_path(environ: dict[str, str] | None = None,
+                        home: pathlib.Path | None = None) -> pathlib.Path:
+    """The profile a launch reads: the one `AGENT_LAUNCH_CONFIG` names, else the installed one.
+    A caller that works for another environment names it and its home."""
+    explicit = (os.environ if environ is None else environ).get("AGENT_LAUNCH_CONFIG")
     if explicit:
         return pathlib.Path(explicit).expanduser()
-    return installed_config_path()
+    return installed_config_path(home)
 
 
 def pin_config(config_path: pathlib.Path) -> None:
