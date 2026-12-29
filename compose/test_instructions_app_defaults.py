@@ -511,6 +511,9 @@ SETTINGS = f"""model = "a-model"
 [model_providers.mine]
 experimental_bearer_token = "{SENTINEL}"
 """
+PERSONAL = "# My rules\n\nAnswer briefly.\n"
+SPAWN = "Spawn child tiers as the agent roles frontier, workhorse, sweep."
+BLOCK_OPEN, BLOCK_CLOSE = instructions_app.CODEX_BLOCK_OPEN, instructions_app.CODEX_BLOCK_CLOSE
 
 
 class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
@@ -521,6 +524,9 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
         self.settings = self.codex / "config.toml"
         self.settings.write_bytes(SETTINGS.encode())
         self.settings.chmod(0o640)
+        self.agents = self.codex / "AGENTS.md"
+        self.agents.write_bytes(PERSONAL.encode())
+        self.agents.chmod(0o604)
         self.role_files = [self.state / f"runtime/app-defaults/codex/{name}.toml" for name in ROLES]
 
     def use(self, preset=None, host="codex", **options):
@@ -541,6 +547,18 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
         self.assertNotIn(self.record, holding)
         return report
 
+    def block(self, before=PERSONAL.encode()):
+        """The product's block as the instruction file holds it after `before`."""
+        after = self.agents.read_bytes()
+        self.assertTrue(after.startswith(before), after)
+        added = after[len(before):].decode()
+        self.assertTrue(added.startswith(BLOCK_OPEN) and added.rstrip("\r\n").endswith(BLOCK_CLOSE), added)
+        return added
+
+    def person_files(self):
+        return tuple(path.read_bytes() if os.path.lexists(path) else None
+                     for path in (self.settings, self.agents))
+
     def roles(self):
         return tomllib.loads(self.settings.read_bytes().decode().removeprefix("\ufeff")).get("agents", {})
 
@@ -560,14 +578,66 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
             self.assertEqual(str(path), parsed["agents"][name]["config_file"])
             self.assertTrue(path.is_file(), path)
         self.assertEqual(0o640, self.settings.stat().st_mode & 0o777)
-        self.assertEqual(["config.toml"], [path.name for path in self.codex.iterdir()])
+        self.assertEqual(["AGENTS.md", "config.toml"], sorted(path.name for path in self.codex.iterdir()))
         self.assertEqual("on", self.state_of()["state"])
         entry = json.loads(self.record.read_bytes())["hosts"]["codex"]
         self.assertEqual({"preset", "content_ref", "items", "person_files"}, set(entry))
-        (held,) = entry["person_files"]
+        held, instructions = entry["person_files"]
         self.assertEqual(("settings", str(self.settings), False, ""),
                          (held["kind"], held["path"], held["created"], held["added_line_end"]))
         self.assertEqual(added, "".join(role["lines"] for role in held["entries"]))
+        self.assertEqual({"kind": "instructions", "path": str(self.agents), "created": False,
+                          "added_line_end": "", "block": self.block()}, instructions)
+
+    def test_use_appends_one_block_holding_the_selection_and_the_role_names(self):
+        self.add_personal("UNIQUE-CODEX-CONTENT")
+        used = self.use()
+        block = self.block()
+        self.assertEqual(1, block.count(BLOCK_OPEN))
+        self.assertIn("UNIQUE-CODEX-CONTENT", block)
+        self.assertTrue(block.endswith(f"\n\n{SPAWN}\n{BLOCK_CLOSE}\n"), block[-300:])
+        snapshot = self.state / "sessions/snapshots" / used["content_ref"]
+        self.assertIn(str(snapshot / "bootstrap"), block)
+        self.assertTrue((snapshot / "bootstrap/SKILL.md").is_file())
+        self.assertEqual(0o604, self.agents.stat().st_mode & 0o777)
+        for role in self.role_files:
+            self.assertNotIn(b"UNIQUE-CODEX-CONTENT", role.read_bytes())
+        self.assertEqual("on", self.state_of()["state"])
+
+    def test_off_gives_the_instruction_file_back_byte_for_byte(self):
+        cases = {"a line end": PERSONAL.encode(), "no line end": PERSONAL.rstrip("\n").encode(),
+                 "CRLF": PERSONAL.replace("\n", "\r\n").encode(), "a byte order mark": b"\xef\xbb\xbf" + PERSONAL.encode(),
+                 "empty": b"", "no file": None}
+        for case, original in cases.items():
+            with self.subTest(case=case):
+                if original is None:
+                    self.agents.unlink()
+                else:
+                    self.agents.write_bytes(original)
+                self.assertEqual("on", self.use()["state"])
+                written = self.agents.read_bytes()
+                eol = b"\r\n" if case == "CRLF" else b"\n"
+                added = eol if case == "no line end" else b""
+                self.assertTrue(written.startswith((original or b"") + added + BLOCK_OPEN.encode() + eol), written[:300])
+                self.assertTrue(written.endswith(SPAWN.encode() + eol + BLOCK_CLOSE.encode() + eol))
+                if case == "CRLF":
+                    self.assertNotIn(b"\n", written.replace(b"\r\n", b""))
+                if original is None:
+                    self.assertTrue(written.startswith(BLOCK_OPEN.encode()))
+                    self.assertEqual(0o644, self.agents.stat().st_mode & 0o777)
+                self.assertEqual("on", self.state_of()["state"])
+                self.assertEqual("off", self.off()["state"])
+                self.assertEqual((SETTINGS.encode(), original), self.person_files())
+
+    def test_off_takes_exactly_the_block_from_a_file_the_person_wrote_around_it(self):
+        self.agents.write_bytes(PERSONAL.rstrip("\n").encode())
+        self.use()
+        edited = "New first line.\n" + self.agents.read_bytes().decode().replace("briefly", "plainly") + "Below the block.\n"
+        self.agents.write_bytes(edited.encode())
+        self.assertEqual("on", self.state_of()["state"])
+        self.assertEqual([], self.off()["kept"])
+        self.assertEqual("New first line.\n# My rules\n\nAnswer plainly.\nBelow the block.\n",
+                         self.agents.read_text(encoding="utf-8"))
 
     def test_the_roles_are_a_launchs_for_the_preset(self):
         used = self.use()
@@ -579,7 +649,7 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
         store = InstructionsStore(confirmed_release(self.state), self.state, self.user)
         snapshot = store.snapshot("codex", cwd=Path(os.path.abspath(os.sep)), dry_run=True)
         self.assertEqual(used["content_ref"], snapshot["content_ref"])
-        plan["instructions_instruction_text"] = snapshot["instruction_text"]
+        self.assertIn(snapshot["instruction_text"].rstrip("\n"), self.block())
         for name, description, _, content in launcher.child_agent_registrations(plan):
             self.assertEqual(description, self.roles()[name]["description"])
             self.assertEqual(content.encode(), Path(self.roles()[name]["config_file"]).read_bytes())
@@ -654,6 +724,43 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
         self.assertFalse(self.record.exists())
         self.assertFalse((self.state / "runtime/app-defaults").exists())
 
+    def test_a_changed_block_stays_and_is_named(self):
+        changes = {
+            "a changed line": lambda text: text.replace(SPAWN, SPAWN + " Always."),
+            "the opening line": lambda text: text.replace(BLOCK_OPEN, "<!-- mine -->"),
+            "the closing line": lambda text: text.replace(BLOCK_CLOSE + "\n", ""),
+        }
+        for case, change in changes.items():
+            with self.subTest(case=case):
+                self.agents.write_bytes(PERSONAL.encode())
+                self.use()
+                edited = change(self.agents.read_text(encoding="utf-8")).encode()
+                self.agents.write_bytes(edited)
+                differs = self.state_of()
+                self.assertEqual("changed", differs["state"])
+                self.assertIn(f"{self.agents}: the agent-bios block was edited", differs["changed"])
+                before = self.person_files()
+                self.assert_refusal(self.use(), str(self.agents), "block")
+                self.assertEqual(before, self.person_files())
+                report = self.off()
+                self.assertEqual("off", report["state"])
+                self.assertEqual([f"{self.agents}: the agent-bios block"], report["kept"])
+                self.assertEqual((SETTINGS.encode(), edited), self.person_files())
+                self.assertEqual([False] * 3, [path.exists() for path in self.role_files])
+                self.assertFalse(self.record.exists())
+                if case == "a changed line":
+                    self.assert_refusal(self.use(), str(self.agents), "block")
+
+    def test_a_removed_block_is_added_again_at_the_end(self):
+        self.use()
+        block = self.block()
+        self.agents.write_bytes(b"Only mine.")
+        self.assertIn(f"{self.agents}: the agent-bios block was removed", self.state_of()["changed"])
+        self.assertEqual("on", self.checked(self.defaults.refresh())["hosts"]["codex"]["state"])
+        self.assertEqual(b"Only mine.\n" + block.encode(), self.agents.read_bytes())
+        self.assertEqual("off", self.off()["state"])
+        self.assertEqual(b"Only mine.", self.agents.read_bytes())
+
     def test_refusals_write_nothing(self):
         for case, content, named in (
                 ("a role of the person's", SETTINGS + '\n[agents.frontier]\ndescription = "mine"\n', "frontier"),
@@ -672,8 +779,38 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
         self.assert_nothing_written(str(self.settings))
         self.assertEqual(SETTINGS.encode(), elsewhere.read_bytes())
 
+    def test_a_refused_instruction_file_leaves_both_of_the_persons_files(self):
+        override = self.codex / "AGENTS.override.md"
+        override.write_bytes(b"read instead\n")
+        self.assert_nothing_written(str(override), "unread")
+        override.unlink()
+        for case, content, named in (("not UTF-8", b"\xff\xfe not text", "UTF-8"),
+                                     ("a block of no record", f"{PERSONAL}{BLOCK_OPEN}\nold\n".encode(), "did not record"),
+                                     ("the last line of a block of no record",
+                                      f"{PERSONAL}old\n{BLOCK_CLOSE}\n".encode(), "did not record")):
+            with self.subTest(case=case):
+                self.agents.write_bytes(content)
+                self.assert_nothing_written(str(self.agents), named)
+        elsewhere = self.root / "dotfiles.md"
+        elsewhere.write_bytes(PERSONAL.encode())
+        self.agents.unlink()
+        self.agents.symlink_to(elsewhere)
+        self.assert_nothing_written(str(self.agents))
+        self.assertEqual(PERSONAL.encode(), elsewhere.read_bytes())
+
+    def test_an_override_file_added_later_is_reported_and_off_still_works(self):
+        self.use()
+        used = self.person_files()
+        override = self.codex / "AGENTS.override.md"
+        override.write_bytes(b"read instead\n")
+        self.assertIn(str(override), " ".join(self.state_of()["changed"]))
+        self.assert_refusal(self.checked(self.defaults.refresh())["hosts"]["codex"], str(override))
+        self.assertEqual(used, self.person_files())
+        self.assertEqual("off", self.off()["state"])
+        self.assertEqual((SETTINGS.encode(), PERSONAL.encode()), self.person_files())
+
     def test_a_file_that_keeps_changing_is_refused_and_one_change_is_read_again(self):
-        read = instructions_app._settings_bytes
+        read = instructions_app._person_bytes
         for changes, state in ((100, "refused"), (1, "on")):
             with self.subTest(changes=changes):
                 seen = []
@@ -685,7 +822,7 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
                         return data + b"# saved meanwhile\n"
                     return data
 
-                with patch.object(instructions_app, "_settings_bytes", changing):
+                with patch.object(instructions_app, "_person_bytes", changing):
                     if state == "refused":
                         self.assert_nothing_written("changing this file")
                     else:
@@ -694,30 +831,63 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
     def test_a_failed_write_leaves_the_codex_host_as_it_was(self):
         write = instructions_app._write_bytes
 
+        def held():
+            return (self.person_files(), self.record.read_bytes() if self.record.exists() else None,
+                    [path.read_bytes() if path.exists() else None for path in self.role_files])
+
+        for state in ("off", "on"):
+            if state == "on":
+                self.use()
+                self.add_personal("A-RULE-NOT-YET-DELIVERED")
+            for target in (self.settings, self.agents):
+                if state == "on" and target == self.settings:
+                    continue  # A refresh after a selection change does not write the settings file.
+                with self.subTest(state=state, failing=target.name):
+                    before = held()
+
+                    def failing(path, data, mode=None):
+                        if path == target:
+                            raise PermissionError(f"read-only: {path}")
+                        write(path, data, mode)
+
+                    with patch.object(instructions_app, "_write_bytes", failing):
+                        self.assert_refusal(self.use("deep-review" if state == "on" else None), "read-only")
+                    self.assertEqual(before, held())
+
+    def test_a_failed_removal_leaves_the_codex_host_on(self):
+        self.use()
+        before = (self.person_files(), self.record.read_bytes(), [path.read_bytes() for path in self.role_files])
+        write = instructions_app._write_bytes
+
         def failing(path, data, mode=None):
-            if path == self.settings:
+            if path == self.agents:
                 raise PermissionError(f"read-only: {path}")
             write(path, data, mode)
 
         with patch.object(instructions_app, "_write_bytes", failing):
-            self.assert_refusal(self.use(), "read-only")
-        self.assertEqual(SETTINGS.encode(), self.settings.read_bytes())
-        self.assertFalse(self.record.exists())
-        self.assertEqual([False] * 3, [path.exists() for path in self.role_files])
+            self.assert_refusal(self.off(), "read-only")
+        self.assertEqual(before, (self.person_files(), self.record.read_bytes(),
+                                  [path.read_bytes() for path in self.role_files]))
+        self.assertEqual("on", self.state_of()["state"])
 
-    def test_a_refresh_after_a_selection_change_leaves_the_persons_file_alone(self):
+    def test_a_refresh_after_a_selection_change_rewrites_the_block_in_place(self):
         self.use()
+        above, below = "Above the block.\n", "Below the block.\n"
+        self.agents.write_bytes((above + self.agents.read_bytes().decode() + below).encode())
         before = (self.settings.read_bytes(), self.settings.stat().st_mtime_ns)
         roles = [path.read_bytes() for path in self.role_files]
-        self.add_personal("A-RULE-FOR-THE-CHILDREN")
+        self.add_personal("A-RULE-FOR-EVERY-THREAD")
         differs = self.state_of()
         self.assertEqual("changed", differs["state"])
-        self.assertIn("behind", " ".join(differs["changed"]))
+        self.assertIn(f"{self.agents}: the agent-bios block: behind", " ".join(differs["changed"]))
         self.assertEqual("on", self.checked(self.defaults.refresh())["hosts"]["codex"]["state"])
         self.assertEqual(before, (self.settings.read_bytes(), self.settings.stat().st_mtime_ns))
-        for path, old in zip(self.role_files, roles):
-            self.assertNotEqual(old, path.read_bytes())
-            self.assertIn(b"A-RULE-FOR-THE-CHILDREN", path.read_bytes())
+        self.assertEqual(roles, [path.read_bytes() for path in self.role_files])
+        after = self.agents.read_text(encoding="utf-8")
+        self.assertTrue(after.startswith(above + PERSONAL + BLOCK_OPEN), after[:300])
+        self.assertTrue(after.endswith(BLOCK_CLOSE + "\n" + below), after[-300:])
+        self.assertEqual(1, after.count(BLOCK_OPEN))
+        self.assertIn("A-RULE-FOR-EVERY-THREAD", after)
         self.assertEqual("on", self.state_of()["state"])
 
     def test_each_host_is_chosen_on_its_own(self):
@@ -739,9 +909,9 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
         self.assertEqual(held, claude())
         self.assertEqual(SETTINGS.encode(), self.settings.read_bytes())
         self.assertEqual("on", self.use()["state"])
-        codex = self.settings.read_bytes()
+        codex = self.person_files()
         self.defaults.off(host="claude")
-        self.assertEqual(codex, self.settings.read_bytes())
+        self.assertEqual(codex, self.person_files())
         self.assertEqual("on", self.state_of()["state"])
         both = self.checked(self.defaults.use())["hosts"]
         self.assertEqual(["on", "on"], [both[host]["state"] for host in ("claude", "codex")])
@@ -764,7 +934,8 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
         self.assertEqual("on", elsewhere.refresh()["hosts"]["codex"]["state"])
         self.assertEqual([], list(moved.iterdir()))
         self.assertEqual("on", elsewhere.use(host="codex")["hosts"]["codex"]["state"])
-        self.assertEqual(SETTINGS.encode(), self.settings.read_bytes())
+        self.assertEqual((SETTINGS.encode(), PERSONAL.encode()), self.person_files())
+        self.assertIn(BLOCK_OPEN, (moved / "AGENTS.md").read_text(encoding="utf-8"))
         self.assertIn("agents", tomllib.loads((moved / "config.toml").read_text()))
         self.assertEqual("off", elsewhere.off()["hosts"]["codex"]["state"])
         self.assertEqual([], list(moved.iterdir()))
@@ -825,21 +996,22 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
                          command="agent-bios app defaults use balanced")
         self.assertIn(line, format_setup_result({"applied": True, "plan": {}, "installation": updated}, "ko"))
 
-    def test_a_selection_change_and_a_captured_lesson_reach_the_roles(self):
+    def test_a_selection_change_and_a_captured_lesson_reach_the_block(self):
         self.use()
         with patch.dict(os.environ, self.env, clear=True):
             self.apply({"operation": "create", "item": {"title": "Applied", "body": "APPLIED-RULE",
                         "surface": "always", "tier": "env-personal", "domains": ["personal"], "kind": "rule"}})
-            self.assertIn(b"APPLIED-RULE", self.role_files[0].read_bytes())
+            self.assertIn(b"APPLIED-RULE", self.agents.read_bytes())
             store = InstructionsStore(confirmed_release(self.state), self.state, self.user)
             captured = store.capture_learning("codex", {
                 "schema_version": 1, "learning_id": "00000000-0000-4000-8000-000000000001",
                 "lesson": "A-CAPTURED-LESSON", "domain": "personal", "created": "2026-01-01T00:00:00Z",
                 "supporting_sessions": ["session"]})
         self.assertEqual("on", captured["app_defaults"]["hosts"]["codex"]["state"], captured)
+        self.assertIn(b"A-CAPTURED-LESSON", self.agents.read_bytes())
         self.assertEqual("on", self.state_of()["state"])
 
-    def test_uninstall_and_reset_remove_the_roles(self):
+    def test_uninstall_and_reset_remove_the_roles_and_the_block(self):
         for step in ("uninstall", "reset"):
             with self.subTest(step=step):
                 self.use()
@@ -850,15 +1022,16 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
                 self.assertEqual(before[self.settings.relative_to(self.root).as_posix()], self.settings.read_bytes())
                 listed = preview["app_defaults"]["hosts"]["codex"]["remove"]
                 self.assertIn(f"{self.settings}: [agents.sweep]", listed)
+                self.assertIn(f"{self.agents}: the agent-bios block", listed)
                 done = self.checked(self.installer.uninstall() if step == "uninstall" else self.installer.reset(
                     apply=True, yes=True, expected_revision=preview["expected_revision"]))
                 self.assertEqual("off", done["app_defaults"]["hosts"]["codex"]["state"])
-                self.assertEqual(SETTINGS.encode(), self.settings.read_bytes())
+                self.assertEqual((SETTINGS.encode(), PERSONAL.encode()), self.person_files())
                 self.assertFalse(self.record.exists())
                 if step == "uninstall":
                     self.installer.install("builder-base")
 
-    def test_uninstall_names_a_kept_entry_and_stops_where_the_file_is_refused(self):
+    def test_uninstall_names_what_is_kept_and_stops_where_a_file_is_refused(self):
         self.use()
         used = self.settings.read_bytes()
         self.settings.write_bytes(used + b"not toml [\n")
@@ -866,8 +1039,17 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
         with self.assertRaisesRegex(InstallError, "does not parse"):
             self.installer.uninstall()
         self.assertEqual(everything, tree(self.root))
+        self.settings.write_bytes(used)
+        block = self.agents.read_bytes()
+        self.agents.write_bytes(b"\xff" + block)
+        everything = tree(self.root)
+        with self.assertRaisesRegex(InstallError, "UTF-8"):
+            self.installer.uninstall()
+        self.assertEqual(everything, tree(self.root))
+        self.agents.write_bytes(block.replace(SPAWN.encode(), b"mine"))
         self.settings.write_bytes(used.replace(b'description = "', b'description = "my ', 1))
         result = self.checked(self.installer.uninstall())
+        self.assertIn(f"{self.agents}: the agent-bios block", result["app_defaults"]["hosts"]["codex"]["kept"])
         self.assertIn(f"{self.settings}: [agents.frontier]", result["app_defaults"]["hosts"]["codex"]["kept"])
         self.assertEqual(["frontier"], list(self.roles()))
 
@@ -880,7 +1062,7 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
     def test_a_file_changed_after_it_was_read_is_not_replaced(self):
         self.settings.write_bytes(b'model = "theirs"\n')
         with self.assertRaises(instructions_app.AppError):
-            instructions_app._replace_settings(self.settings, b'model = "read"\n', b'model = "ours"\n')
+            instructions_app._replace_person(self.settings, b'model = "read"\n', b'model = "ours"\n')
         self.assertEqual(b'model = "theirs"\n', self.settings.read_bytes())
 
     def test_two_hosts_each_keep_their_own_preset(self):
@@ -904,6 +1086,12 @@ class CodexDefaultsTests(AppDefaultsFixture, unittest.TestCase):
         code, hosts, error = command("off", "--host", "codex")
         self.assertEqual(2, code, hosts)
         self.assertIn("agents.frontier", error)
+        self.settings.write_bytes(SETTINGS.encode())
+        command("use", "--host", "codex")
+        self.agents.write_bytes(self.agents.read_bytes().replace(SPAWN.encode(), b"mine"))
+        code, hosts, error = command("off", "--host", "codex")
+        self.assertEqual(2, code, hosts)
+        self.assertIn(f"{self.agents}: the agent-bios block", error)
         code, hosts, _ = command("use", "--host", "claude")
         self.assertEqual((0, ["claude"]), (code, list(hosts)))
         text = self.claude / "rules/agent-bios.md"

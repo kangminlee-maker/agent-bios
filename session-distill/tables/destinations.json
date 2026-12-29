@@ -30,22 +30,22 @@
         {
           "override": "HOME",
           "class": "personal_layers",
-          "derived_at_line": 124
+          "derived_at_line": 131
         },
         {
           "override": "AGENT_BIOS_STATE_DIR",
           "class": "install_roots",
-          "derived_at_line": 125
+          "derived_at_line": 132
         },
         {
           "override": "CLAUDE_CONFIG_DIR",
           "class": "install_roots",
-          "derived_at_line": 844
+          "derived_at_line": 974
         },
         {
           "override": "CODEX_HOME",
           "class": "install_roots",
-          "derived_at_line": 920
+          "derived_at_line": 1052
         }
       ],
       "$comment": "Writes the desktop app bridge's files under the owner's home, and app defaults' files under the state folder and the Claude and Codex homes.",
@@ -65,7 +65,7 @@
         {
           "override": "HOME",
           "class": "personal_layers",
-          "derived_at_line": 91
+          "derived_at_line": 93
         }
       ],
       "$comment": "Imports an instruction corpus into paths rooted at the owner's home.",
@@ -144,14 +144,14 @@
         {
           "override": "HOME",
           "class": "personal_layers",
-          "derived_at_line": 839
+          "derived_at_line": 956
         }
       ],
       "$comment": "Writes the per-session instruction selection under the owner's home.",
       "channels": {
         "password_database": [
           {
-            "line": 154,
+            "line": 160,
             "guarded_by": "HOME",
             "reason": "The read is `pwd.getpwuid(os.getuid()).pw_dir`, reached only inside `if home is None:` where `home = env.get('HOME')`. The run always hands this writer HOME, so the branch is unreachable for a confined run — and the value is used to BUILD A LOOKUP PATTERN for Claude's own user-scope instruction files, not a destination. Established from the source, which is the only way this one can be established: running the writer against a real HOME to see where it lands is the accident this whole unit exists to prevent."
           }

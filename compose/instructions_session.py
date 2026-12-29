@@ -35,6 +35,12 @@ ROLLOUT_UNRESOLVED = 'rollout_unresolved'
 # folder, and its instruction text, under the Claude configuration folder the record names.
 APP_DEFAULTS_RECORD = 'runtime/app-defaults.json'
 APP_DEFAULTS_TEXT = 'rules/agent-bios.md'
+# The first and the last line of the block it keeps in Codex's home instruction file. A session
+# reads both lines, so each one states a fact.
+APP_DEFAULTS_BLOCK_OPEN = ('<!-- agent-bios app defaults keeps this block; '
+                           '"agent-bios app defaults off --host codex" removes it. -->')
+APP_DEFAULTS_BLOCK_CLOSE = ('<!-- The agent-bios app defaults block ends here. '
+                            'Text below this line belongs to the owner of this file. -->')
 # Claude reads a claudeMdExcludes entry as a glob, so a path holding one of these is not a literal.
 GLOB_CHARACTERS = '*?[]{}()!+@|\\'
 
