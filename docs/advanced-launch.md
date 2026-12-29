@@ -52,7 +52,9 @@ An existing CLI `--settings` argument, ambiguous relative/empty configuration ho
 symlinks, glob characters in the configuration path, or a project/global file alias
 is refused rather than replaced or silently included. Current Codex exclusion is
 unavailable; its native loader has no selective global-document switch. Vanilla
-and ordinary CLI launches retain their native loading behavior.
+and ordinary CLI launches retain their native loading behavior, which includes
+whatever [app defaults](#app-defaults) wrote for a host while they are on; a Claude
+launch leaves their text out.
 This controls automatic instruction loading, not file access or memory erasure:
 tools can still open files, and project memory or prior conversation content can
 contain instructions independently of the excluded documents.
@@ -147,6 +149,123 @@ connection never edits global `AGENTS.md`/`CLAUDE.md`, project files, or instruc
 content. Ordinary private installation also leaves those globals alone; explicit
 `migrate` can remove the old agent-bios-managed regions and imports while preserving
 user-authored text.
+
+## App defaults
+
+A session the launcher does not start — the Code tab of the Claude desktop app, the
+Codex desktop app, a `claude` or `codex` that runs the CLI itself — takes no preset
+and no instruction selection from the launcher. App defaults give such a session one
+preset's child tiers and the saved instruction selection. The launcher's interactive
+choice is not involved.
+
+```sh
+agent-bios app defaults use [PRESET] [--host claude|codex] [--dry-run]
+agent-bios app defaults status
+agent-bios app defaults off [--host claude|codex] [--dry-run]
+```
+
+They are off until you run `use`; install and update leave them off. Without
+`--host`, `use` and `off` act on both hosts, each on its own, and the command exits 2
+when a chosen host is refused. A Codex home that does not exist is reported as absent
+and is never made; named with `--host codex`, it is refused.
+
+`PRESET` is a launcher preset from your launch profile and defaults to Builder mode's
+default preset, `balanced` as shipped. A preset with delegation off (`solo`,
+`vanilla`) is refused, and so is an empty selection. Each host keeps the preset it was
+turned on with. The selection is your saved one as an app that names no project
+receives it, so items scoped to one project are left out. The main model, the effort
+level and the permission mode are not delivered: the app's own settings decide them.
+
+### What is written
+
+For Claude, four files of the product's in the Claude configuration folder
+(`CLAUDE_CONFIG_DIR`, else `.claude` in your home):
+
+| File | Holds |
+| --- | --- |
+| `rules/agent-bios.md` | the selection text and one sentence naming the agent types |
+| `agents/frontier.md`, `agents/workhorse.md`, `agents/sweep.md` | one child tier each, with the preset's model, effort and tools |
+
+`use` is refused, naming the file, where a file of one of those names is there that
+app defaults did not write, where one of its own files was edited, and for a symlink.
+
+For Codex, the role files are the product's, under `runtime/app-defaults/codex/` in
+the state folder, and two files of yours in the Codex home (`CODEX_HOME`, else
+`.codex` in your home) get lines at their end. A file that is missing is created,
+readable by you alone.
+
+| File | Added |
+| --- | --- |
+| `config.toml` | for each tier a comment line, `[agents.<tier>]`, `description` and `config_file`, which names the tier's role file |
+| `AGENTS.md` | one block between an opening and a closing comment line: the selection text and one sentence naming the roles |
+
+App defaults own exactly the lines they recorded; everything else in the two files
+stays as it is, and your own text in `AGENTS.md` goes outside the block. A capture of
+your instruction files for import reads `AGENTS.md` without the block.
+`config.toml` can hold credentials: no copy of it is kept and no value from it is
+printed or stored.
+
+The Codex host is on as a whole. A refusal of either file leaves both untouched:
+
+- a role of one of those names, or a line of a block, that app defaults did not record;
+  a recorded role or block that was edited;
+- `config.toml` that is a symlink or does not parse as TOML, or one whose `agents`
+  setting is written so that adding the roles would change other settings;
+- `AGENTS.md` that is a symlink or is not UTF-8 text;
+- `AGENTS.override.md` in the Codex home, which Codex reads while it leaves
+  `AGENTS.md` unread;
+- a file another program keeps changing.
+
+### Status, off and keeping them current
+
+`status` reports each host as `off`, `on`, `changed`, with what differs, or `behind`,
+where writing them again would change something. For Codex, what is behind is listed
+under `changed`, each line with the `use` command that brings it up. A change to the
+preset in your launch profile shows this way until you run `use` again.
+
+`off` removes what `use` wrote and gives each file back byte for byte when nothing
+else changed it. What you changed stays where it is, the command names it and exits 2.
+Every Codex role file is removed; a role entry you changed then names a file that is
+gone, and Codex leaves such a role out.
+
+After an install, an update, a change of the saved selection and a captured learning,
+app defaults are written again with the recorded preset, in the folder the record
+names; after moving `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, run `use` again. Lines or
+files of theirs that you delete by hand come back at the next such write, so use `off`
+to remove them. A refused write leaves the operation that asked for it a success, and
+the setup summary says so in one line. An update by a one-line install command shows
+no summary, and a learning capture prints nothing about a refusal; `status` shows the
+state after either. `agent-bios uninstall` and `reset` remove app defaults as `off`
+does; a refused removal stops the step before anything is removed.
+
+### Who reads them
+
+Every session of that host on the computer, launcher or not, and any other tool that
+reads the host's user configuration. A chat conversation of Claude Desktop takes the
+selection through the [Desktop extension](setup.md#use-instructions-in-claude-desktop).
+
+**A Claude session the launcher starts** gets the launcher's own delivery once, in
+every launch including Vanilla and a resumed session: the launcher leaves the app
+default text out with a per-call `claudeMdExcludes` and denies the agent types
+`frontier`, `workhorse` and `sweep`. A reviewer the review entry starts leaves the
+text out too. Where the launcher cannot leave the text out, the launch goes on, the
+session reads that text too and one line on stderr says so: native Windows, a
+forwarded `--settings` that names a file, more than one `--settings`, a configuration
+path Claude would read as a pattern, or a record that cannot be read.
+
+**A Codex session the launcher starts** is unchanged: it keeps the launcher's delivery
+and reads the Codex home's `AGENTS.md` as well, so the selection reaches it twice. Each
+child it starts holds the selection twice too, in its role file and from `AGENTS.md`,
+and a reviewer the review entry starts on Codex reads the block where it read none:
+Codex has no setting that leaves the home file out for one process. One reading of the
+selection as shipped is about 6,300 input tokens. The
+launcher's own roles take the place of the same-named roles in `config.toml`. A Solo
+or Vanilla Codex launch lists the three roles and reads the block while the host is on.
+
+Codex shows one warning line at the start of a session when the home and project
+instruction files together pass 32,768 bytes; everything is still delivered.
+The measurements behind this route and what it does not cover are in `FINDINGS.md`
+F-80.
 
 ## Scripted launches and forwarded arguments
 

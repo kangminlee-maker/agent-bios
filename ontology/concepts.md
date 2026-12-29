@@ -254,7 +254,10 @@ instructions, settings, and discovery directories. Explicit app registration own
 only its verified discovery link through `compose/instructions_app.py`; it carries no
 selected instructions body and disables implicit invocation. The shell connection owns
 only its marked span in `.zshrc` or in a PowerShell profile, and its managed zsh script, through
-`launch/shell_integration.py`. Explicit migration can retire proven
+`launch/shell_integration.py`. App defaults, off until `agent-bios app defaults use`,
+own the recorded lines they add to the Codex home's `config.toml` and `AGENTS.md`, and
+product files in the Claude configuration folder, through `compose/instructions_app.py`;
+`app defaults off` removes what is still as written. Explicit migration can retire proven
 agent-bios spans the global installer wrote, imports, and registrations while preserving other content.
 Every region writer needs a corresponding scoped removal and conflict check.
 

@@ -1076,3 +1076,91 @@ Alternatives:
   block puts Enter back to its standard binding without a report.
 - The one-line update commands print the connection's line from the refresh they run.
 - It stays.
+
+## F-80 — app defaults reach every session of a host, and what they do not cover
+
+`agent-bios app defaults use` gives sessions started without the launcher one preset's child tiers and the
+saved instruction selection, through the host's user configuration (`compose/instructions_app.py`
+`AppDefaults`, `docs/advanced-launch.md` § App defaults): a user rule and three user agents for Claude;
+three role entries in `config.toml` and one block in `AGENTS.md` of the Codex home, with the role files
+under the state directory. It is off until a person turns it on.
+
+The text goes to Codex through the home `AGENTS.md` because the desktop app hands its threads no
+`developer_instructions` from the settings file. The launcher's Codex delivery stays as it is, so a session
+the launcher starts reads the selection twice; this was chosen over moving the launcher's text to the
+instruction file, which ranks lower than the developer message it is in. In the settings file app defaults
+own the exact lines they recorded, because a pair of begin and end comments would hold the tables the Codex
+app adds later. The role files hold no selection text: a child reads the home instruction file.
+A capture of a person's instruction files reads a source without the block (`compose/instructions_import.py`
+`_own_text`): the product's text is not offered back as the person's, and a refresh between a setup's
+review and its capture leaves the reviewed source the same.
+
+Measured 2026-12-29 on Claude Code 2.1.358, Codex CLI 0.180.0 and both desktop apps:
+
+- Claude CLI (`claude -p`): a file in the user `rules/` folder reaches the session, and a child agent reads
+  it; `--settings` with `claudeMdExcludes` naming the file leaves it out of the session and of its child.
+  `--disallowedTools "Agent(<name>)"` refuses an agent type, and the option takes several values, so a prompt
+  placed after it is read as more of them.
+- Claude desktop app, Code tab: the session and a child agent read the user rule, and an agent from the user
+  `agents/` folder is offered with its description.
+- Codex CLI (`debug prompt-input`): `developer_instructions` of `config.toml` reaches a developer message and
+  `-c developer_instructions=""` removes it; the home `AGENTS.md` reaches a user message and stays under that
+  override. A role under `[agents.<name>]` is listed in the spawn tool's `agent_type` description, which
+  tells the session to omit it unless explicitly asked, so the text names the roles. A role passed with `-c`
+  takes the place of the same-named role of the file and leaves the others listed. A role whose
+  `config_file` names no file is left out, with exit 0 and nothing on stderr. In a `codex exec` run a child
+  held both the folder's `AGENTS.md` and its role file's instructions.
+- Codex desktop app: the thread did not have the configured `developer_instructions`, read the home
+  `AGENTS.md`, and ran a configured role with its file applied. The app writes `config.toml` itself.
+- The app's writer (`codex app-server`, `config/value/write`): a comment at the end of the file stays last,
+  and new tables are written above it. With a comment above each entry and nothing below, the entries stayed
+  byte-identical through a replaced and a new root key, a changed key of another table, a new table and a
+  sibling role.
+- `project_doc_max_bytes`, 32,768 bytes, cuts project files only. A 40,066-byte home `AGENTS.md` and a
+  5,632-byte project file were delivered whole; a session with 31,158 and 2,054 bytes answered and showed one
+  line, that combined user instructions use more than the setting and that the limit applies only to project
+  files. The launcher's Codex instruction text was 27,109 bytes for `balanced` and 27,551 for `deep-review`.
+- Who else holds a text carried in the home `AGENTS.md` (`codex exec`, real calls): a call with the
+  reviewer's options (`--ignore-user-config`, `--no-subagents`, `--ephemeral`) quoted the home file, so
+  that option leaves out `config.toml` alone; a child role quoted the home file, the project file and its
+  role file. The same call with the launcher's `balanced` text as its project file used 20,600 input
+  tokens against 14,327 without it: about 6,300 a reading.
+- This repository's own `AGENTS.md`, 45,958 bytes, in `codex debug prompt-input`: the session holds it up
+  to byte 32,713 and nothing after. A 40,200-byte project file was delivered whole with
+  `project_doc_max_bytes = 65536` in the person's `config.toml`, with the same key after `-c`, and with
+  it in a trusted project's `.codex/config.toml`; it stayed cut while the project was not trusted.
+
+Not covered:
+
+- A process killed during a second `use` leaves old Claude files that `status` shows as changed and `use`
+  refuses until they are moved away.
+- An update by a one-line install command, the Windows script update among them, does not show a refused
+  refresh; `status` does.
+- The learning collector prints nothing about a refused refresh after a captured learning.
+- On native Windows a Claude session the launcher starts reads the text twice until the path spelling
+  `claudeMdExcludes` accepts there is measured.
+- A refresh reads `AGENT_LAUNCH_CONFIG` from its own environment, so it takes the launch profile that
+  environment names.
+- The Codex CLI labels the `-c` option "Deprecated. Override a legacy configuration key.", and the launcher's
+  Codex delivery uses it.
+- A process killed while a person's Codex file is being replaced can leave a temporary file beside it.
+- With the Codex host on, a session the launcher starts on Codex, each of its children and each Codex
+  reviewer hold the selection once more than without it, about 6,300 input tokens each; Codex has no
+  setting that leaves the home file out for one process.
+- A capture taken before `use` from an `AGENTS.md` with no final line end reads as changed after `use`,
+  which adds the line end; capture again.
+- A Codex session in this repository holds the first 32,713 bytes of its `AGENTS.md`; nothing here
+  raises `project_doc_max_bytes`.
+- No automated check starts either desktop app, and the versions of the two apps measured were not recorded.
+
+Alternatives:
+
+- On native Windows, measure the spelling of a path in `claudeMdExcludes` and name the text with it.
+- The one-line update commands and the learning collector print the refused refresh.
+- In a session the launcher starts on Codex, deliver the selection once, by moving the launcher's text to the
+  instruction file or by leaving the block out of that session.
+- The launcher leaves the selection out of a Codex child's role file while the home file holds the same
+  text.
+- This repository's `AGENTS.md` goes under the limit, or the launcher passes a higher
+  `project_doc_max_bytes` to a Codex session.
+- It stays.

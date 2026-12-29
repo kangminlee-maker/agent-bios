@@ -32,6 +32,12 @@ receives no automatic agent-bios content; the user's own native global and proje
 instructions still follow the host's normal loading rules. `--resume-session ID`
 loads the recorded host/session pin rather than resolving current defaults.
 
+[App defaults](advanced-launch.md#app-defaults) are the opt-in exception: while they
+are on for a host, its sessions read the saved selection and are offered one preset's
+child tiers from the host's user configuration, a native or Vanilla session included.
+A Claude session the launcher starts leaves them out; a Codex session the launcher
+starts reads them as well as the launcher's delivery. They record no session pin.
+
 Per-item on/off overrides take precedence over default-mode launch-domain selection.
 No-instructions mode emits no instructions. Explicit selected mode keeps inclusion within its
 targets; disabled items stay excluded and unrelated enabled overrides do not leak in.
@@ -74,6 +80,9 @@ The owned `agent-launch` entrypoint exports `AGENT_BIOS_PRIVATE_INSTRUCTIONS=1` 
 immutable `AGENT_BIOS_PACKAGE_ROOT`; the launcher also recognizes the private install
 record when the explicit marker is absent. These select the private runtime and do not
 claim that any host session has loaded a snapshot.
+[App defaults](advanced-launch.md#app-defaults) keep their record at
+`runtime/app-defaults.json` and their Codex role files under `runtime/app-defaults/codex/`
+in the state root; what else they write is in the host's own configuration folder.
 
 ## Verification and limits
 

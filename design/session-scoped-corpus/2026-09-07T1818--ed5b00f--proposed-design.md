@@ -26,6 +26,13 @@ points and TUI must make the difference visible.
 | Explicit `agent-launch` with an active preset | Normal loading plus the selected session overrides | Selected corpus and verified session registrations |
 | Resume an activated session | Resume that session's recorded context and content | Retain its pinned corpus; resuming is not a switch to Vanilla |
 
+> Correction, 2026-12-29: the selection also reaches sessions that are neither launched nor asked, where a
+> person has turned app defaults on. `agent-bios app defaults use` writes one preset's child tiers and the
+> saved selection into the host's own user configuration (files in the Claude configuration folder; lines in
+> the Codex home's `config.toml` and `AGENTS.md`), and every session of that host reads them, plain CLI
+> sessions included. It is off until asked for, and installation writes none of it. `FINDINGS.md` F-80
+> records what was measured and what is not covered.
+
 "No corpus" means no automatic agent-bios additions. A user-authored instruction
 that deliberately imports agent-bios, or an old transcript already containing it,
 cannot simultaneously be preserved and treated as corpus-free. Detect known
