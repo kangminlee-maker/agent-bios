@@ -49,6 +49,7 @@ Ordered by when the cost is paid, because that is the axis that decides placemen
 | Receipt adjudication | never | nobody | whoever audits the claim | control |
 | Capability withholding | never | nobody | the dispatched process | control |
 | Activated startup instructions | one explicitly activated session, selection-dependent | that session | its main context; children only through a verified projection | behavior, some knowledge |
+| App defaults | every session of a host that reads its user configuration, once a person turns them on for it, selection-dependent | every one of those sessions | main context and child tiers | behavior, some knowledge |
 | App discovery metadata | when the host discovers an explicitly registered bridge | tasks in that discovery scope | the host's skill selector | routing only |
 | App task context | after explicit use in one task | that task | its returned tool/context stream | knowledge, behavior |
 | Desktop task context | text after explicit use in one Claude Desktop conversation; the four-tool list in every Desktop conversation once the bundle is installed | that conversation; every Desktop conversation for the tool list | its returned tool-result stream | knowledge, behavior |
@@ -188,7 +189,8 @@ installs global instructions nor enables native instructions hooks or agents.
 - **Admits** — verifications whose validity depends on the reviewer *not* holding our
   answer, and the user's explicit plain CLI / Software Engineer / Vanilla boundary.
 - **Refuses** — silently suppressing native user/project instructions, authentication,
-  settings, or policy. Vanilla withholds agent-bios additions only.
+  settings, or policy. Vanilla withholds agent-bios additions only; a Claude launch also
+  leaves out the app default text, and a Codex launch reads what app defaults wrote.
 - **Fails as** — a reviewer that inherited the instructions agrees with it; a Vanilla path
   that still sees a legacy marker is not instructions-free merely because the launch argv is
   empty.
@@ -202,7 +204,8 @@ installs global instructions nor enables native instructions hooks or agents.
 
 - **Admits** — cross-domain rules needed before the selected session can recognize a
   situation, compressed to a bullet. “Always” means every explicitly activated session
-  whose selection contains the item; it never means plain CLI or Vanilla.
+  whose selection contains the item; it never means plain CLI or Vanilla. A host whose
+  app defaults are on is the one other route to those sessions, under its own entry below.
 - **Refuses** — procedures, tables, measured numbers, worked examples, permissions, and
   claims that a host loaded or invoked the text. Procedures remain behind private paths;
   runtime authority remains in tools and host policy.
@@ -217,6 +220,28 @@ installs global instructions nor enables native instructions hooks or agents.
   `compose/instructions_install.py` writes after verification and before its transaction commits;
   the snapshot records that receipt's id among its inputs before its ContentRef is derived, so
   activation keeps the binding, and `installation_binding` reports it as a verdict.
+
+### App defaults
+
+- **Admits** — the saved instructions selection and one launcher preset's child tiers, for
+  sessions that nothing launches: the Claude desktop Code tab, the Codex desktop app, a
+  plain `claude` or `codex`. Claude reads them from four files of the product's in its
+  configuration folder, a user rule and three user agents. Codex reads them from a marked
+  block in the home `AGENTS.md` and three role entries in the home `config.toml`, whose
+  role files stay under the state root. Off until `agent-bios app defaults use`.
+- **Refuses** — the main model, effort level and permission mode, which the app's settings
+  decide; a preset with delegation off; an empty selection; a file, role or block that app
+  defaults did not record or that was edited; writing either Codex file while the other is
+  refused, or while `AGENTS.override.md` hides the home file; hooks and authored agents.
+- **Fails as** — every session of the host pays for the text, the launcher's included: a
+  Claude launch leaves it out per call and denies the three agent types, and where it
+  cannot, or in a Codex launch, the selection is read twice. A written file is not proof
+  that an app loaded it.
+- **Authority** — `compose/instructions_app.py` `AppDefaults`, the launcher-side delivery
+  in `compose/instructions_session.py` `app_default_delivery` and
+  `app_default_session_args`, the refresh and removal in
+  `compose/instructions_install.py` and `compose/instructions_store.py`, and preset and
+  tier resolution in `launch/agent-launch.py`.
 
 ### App discovery metadata
 
@@ -522,7 +547,8 @@ Two rules complete it:
 
 Native agent-bios startup delivery requires explicit `agent-launch` activation;
 app task delivery requires explicit use. Plain CLI and Vanilla receive no agent-bios
-startup projection. Presets may select a
+startup projection; a person who turns app defaults on for a host puts the selection and
+child tiers into that host's user configuration, where those sessions read them. Presets may select a
 permission-bypass execution policy independently of instructions activation. Dispatched
 reviewers remain deliberately closed — read-only sandboxes, denied mutation tools, and
 hermetic profiles.

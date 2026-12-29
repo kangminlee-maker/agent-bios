@@ -35,15 +35,15 @@
   <p class="lede">This map describes current structure and the authorities that implement it. Live release, test, and machine state come from the commands below. The decision ledger owns decisions; FINDINGS.md owns unresolved product questions.</p>
   <section class="status" aria-label="Runtime boundaries">
     <div><b>Installation</b><span>Terminal or conversation setup starts with an English, Korean or Japanese language choice, then reviews dependency actions and instructions selection before Apply. Native instruction files are preserved; optional app skill discovery is explicitly selected.</span></div>
-    <div><b>Activation</b><span>CLI launches use a selected snapshot and host evidence. Codex app tasks explicitly request context through the app bridge; Claude Desktop conversations request it through a user-installed extension. No-instructions selection supplies no body or bootstrap.</span></div>
-    <div><b>Ownership</b><span>Personal sources, installed baselines, snapshots, and session pins have separate lifetimes. The shell connection and explicit legacy migration have scoped ownership checks.</span></div>
+    <div><b>Activation</b><span>CLI launches use a selected snapshot and host evidence. Codex app tasks explicitly request context through the app bridge; Claude Desktop conversations request it through a user-installed extension. App defaults, once turned on, put the saved selection and child tiers into a host's user configuration for sessions started without the launcher. No-instructions selection supplies no body or bootstrap.</span></div>
+    <div><b>Ownership</b><span>Personal sources, installed baselines, snapshots, and session pins have separate lifetimes. The shell connection, app defaults and explicit legacy migration have scoped ownership checks.</span></div>
   </section>
 
   <h2>CLI source to session</h2>
   <div class="blueprint">
     <svg viewBox="0 0 1180 390" role="img" aria-labelledby="flow-title flow-desc">
       <title id="flow-title">Private source authority, snapshot compilation, and session pinning</title>
-      <desc id="flow-desc">Installed baseline and personal sources feed InstructionsStore. The store compiles an immutable snapshot. Explicit agent-launch passes that snapshot to the host adapter, which observes and pins the session. Bare native calls are separate.</desc>
+      <desc id="flow-desc">Installed baseline and personal sources feed InstructionsStore. The store compiles an immutable snapshot. Explicit agent-launch passes that snapshot to the host adapter, which observes and pins the session. Bare native calls are separate, and read the selection only from app defaults a person turned on.</desc>
       <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#506070"/></marker></defs>
       <g font-family="ui-sans-serif,system-ui" font-size="15" fill="#17202a">
         <rect x="24" y="30" width="242" height="86" rx="5" fill="#dbeafe" stroke="#2563eb"/>
@@ -57,7 +57,7 @@
         <rect x="910" y="105" width="244" height="98" rx="5" fill="#f3e8ff" stroke="#7e22ce"/>
         <text x="928" y="137" font-weight="700">Explicit host session</text><text x="928" y="164">Launch adapter + evidence</text><text x="928" y="187">Host session id → snapshot pin</text>
         <rect x="334" y="292" width="510" height="67" rx="5" fill="#fff3e0" stroke="#b54708"/>
-        <text x="352" y="319" font-weight="700">Plain CLI / Software Engineer / Vanilla</text><text x="352" y="343">Native context remains native; no added agent-bios snapshot</text>
+        <text x="352" y="319" font-weight="700">Plain CLI / Software Engineer / Vanilla</text><text x="352" y="343">No agent-bios snapshot; app defaults, if on, come from host config</text>
       </g>
       <g fill="none" stroke="#506070" stroke-width="2" marker-end="url(#arrow)">
         <path d="M266 73H300V135H334"/><path d="M266 223H300V176H334"/>
@@ -80,6 +80,7 @@
     <tr><td>Instruction import</td><td><a href="compose/instructions_import.py">compose/instructions_import.py</a></td><td>Explicit source discovery and redacted evidence; host model proposes consumption with rationale. One revision-bound import preserves originals and enforces project/host scope before selection overrides.</td></tr>
     <tr><td>Codex app context</td><td><a href="compose/instructions_app.py">compose/instructions_app.py</a></td><td>Owned explicit-only skill discovery; per-task preview/use/off returns exact snapshot text as context. Turning off future delivery does not retract earlier text.</td></tr>
     <tr><td>Claude Desktop context</td><td><a href="compose/instructions_app.py">compose/instructions_app.py</a>, <a href="compose/app_desktop/server.py">compose/app_desktop/server.py</a></td><td>A generated <code>.mcpb</code> the user installs; its stdio server resolves the confirmed release per call. Preview/use mint the conversation identity Desktop does not send; an end marker reported back confirms the text was read to its end, not that it stayed inline.</td></tr>
+    <tr><td>App defaults</td><td><a href="compose/instructions_app.py">compose/instructions_app.py</a>, <a href="compose/instructions_session.py">compose/instructions_session.py</a></td><td><code>agent-bios app defaults use</code>, <code>status</code> and <code>off</code>; off until used. One preset's child tiers and the saved selection, for sessions nothing launches: product files in the Claude configuration folder; role files of the product's, role entries in the Codex home's <code>config.toml</code> and one block in its <code>AGENTS.md</code>. Only recorded lines and files are replaced or removed. Install, update, a selection change and a learning capture write them again; uninstall and reset remove them. A launched Claude session leaves the text out and denies the three agent types; a launched Codex session reads the selection twice (<a href="docs/advanced-launch.md">Launch configuration</a>, FINDINGS F-80).</td></tr>
     <tr><td>Human and machine clients</td><td><a href="compose/instructions.py">compose/instructions.py</a>, <a href="compose/instructions_ui.py">compose/instructions_ui.py</a></td><td>CLI and Instructions Studio use the same revision-checked plans and apply path.</td></tr>
     <tr><td>Session delivery and resume</td><td><a href="compose/instructions_session.py">compose/instructions_session.py</a>, <a href="docs/session-model.md">Session model</a></td><td>Startup and resume recover pending sessions only for the selected host. Each pin binds an observed session ID to its instruction snapshot. Claude profiles sharing the default projects directory must also match the recorded working directory.</td></tr>
     <tr><td>Launch profiles and tier bindings</td><td><a href="launch/agent-launch.toml">launch/agent-launch.toml</a>, <a href="launch/agent-launch.py">launch/agent-launch.py</a></td><td>The profile owns concrete defaults. User configuration supplies personal choices; launcher tier agents and authored instructions agents are separate.</td></tr>
@@ -97,6 +98,7 @@
   <table aria-label="Delivery evidence boundaries">
     <tr><th>Surface</th><th>Current behavior</th><th>What it does not establish</th></tr>
     <tr><td>User global instructions</td><td>Included by default. Claude supports selective exclusion for configured sessions; Codex retains native loading. Files are preserved.</td><td>Excluding agent-bios content does not remove the user's native or project instructions.</td></tr>
+    <tr><td>App defaults</td><td>Off by default. Written into the host's user configuration, so every session of that host on the computer reads them.</td><td>A written file does not prove an app loaded it, and the host's main model, effort and permission mode stay the app's own.</td></tr>
     <tr><td>Native instructions hooks</td><td>Default-off <code>--instructions-native</code>. One canonical carrier, host-supported events, Claude per-item plugins, Codex session configuration. Host trust remains in force.</td><td>Storing or registering a hook does not prove an invocation.</td></tr>
     <tr><td>Authored instructions agents</td><td>Selected Claude plugin agents use a separate opt-in from launcher tier-agent configuration.</td><td>Agent frontmatter translation to Codex and generic body-execution evidence are separate concerns.</td></tr>
     <tr><td>Private verify</td><td>Checks stored release bytes, catalog, baseline, and owned projections.</td><td>Reports activation as unverified; it is not a model-compliance test.</td></tr>

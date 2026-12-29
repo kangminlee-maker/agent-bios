@@ -469,7 +469,7 @@
       ],
       "guard": "partial",
       "anchor": "launch/shell_integration.py, compose/instructions_install.py, codex/config-additions.toml, compose/instructions_app.py, compose/app_bridge/agents/openai.yaml",
-      "desc": "A bounded managed span or discovery entry in user-owned native state: the shell connection's block and explicit app bridge registration; globals remain preserved outside explicit migration cleanup",
+      "desc": "A bounded managed span or discovery entry in user-owned native state: the shell connection's block, explicit app bridge registration, and the recorded lines app defaults add to the Codex home's config.toml and AGENTS.md; other text in those files is preserved",
       "evidence": "allow_implicit_invocation: false"
     },
     {
@@ -1756,6 +1756,12 @@
         "bindings": "`agent-bios instructions`, Instructions Studio, `compose/instructions_catalog.py`, `compose/instructions_store.py`, `compose/instructions.py`, `compose/instructions_ui.py`, `compose/instructions_import.py`, `compose/instructions_app.py`, and their `launch/agent-launch.py` clients. Legacy command/module/env aliases and schema-v1 physical storage remain explicit compatibility interfaces; see `docs/instructions-compatibility.md`."
       },
       {
+        "concept": "One launcher preset's child tiers and the saved instruction selection, written into a host's user configuration for sessions started without the launcher; off until a person turns it on. Distinct from a launch (one session, per call) and from the app bridge (one task, on request)",
+        "canonical_term": "**app defaults**",
+        "trigger": "—",
+        "bindings": "`agent-bios app defaults use` / `status` / `off`, `AppDefaults` in `compose/instructions_app.py`, `app_default_delivery` and `app_default_session_args` in `compose/instructions_session.py`, state-root `runtime/app-defaults.json` and `runtime/app-defaults/`, `SURFACES.md` \"App defaults\""
+      },
+      {
         "concept": "A finite guided dialogue about why a coherent instruction bundle exists, its context, mechanisms and limits. Distinct from session learning (capture) and session distill (mining): compact entry guidance and requested pages expose pinned effective instructions as learning data; supporting guides are references, not an unbounded question queue. A meaningful user-first discovery may save a requested-only personal note and unlock a persistent UI trophy; semantic originality remains a judgment, not a provenance-check claim",
         "canonical_term": "**instruction understanding**",
         "trigger": "`understand!`",
@@ -2379,7 +2385,7 @@
         "quote": "agent-bios exists to let a worker keep one library of Instructions — rules,\nguides, and procedures for LLM agents — and choose what each Claude Code or\nCodex session uses, so the work follows the standards and context the worker\nhas chosen.",
         "enforcement": {
           "kind": "accepted",
-          "note": "Semantic alignment with the product purpose is judged in review, not reduced to a proxy gate. gates/check-product-purpose.py enforces only non-empty source presence, the README projection, the CLAUDE import, and its parity-suite calls, with planted negative controls. It does not certify that a model considered the purpose or that future capabilities are implemented.",
+          "note": "Semantic alignment with the product purpose is judged in review, not reduced to a proxy gate. gates/check-product-purpose.py enforces only non-empty source presence, the README projection, the CLAUDE import, its parity-suite calls, and the byte ceiling of AGENTS.md, with planted negative controls. It does not certify that a model considered the purpose or that future capabilities are implemented.",
           "site": null
         }
       }
@@ -2434,7 +2440,7 @@
     ]
   },
   "verdicts": {
-    "note": "Verdicts on apparent disagreements between sites; the five states and what each obliges are defined in AGENTS.md, 'Ontology rounds'. `transitional` lived under `purpose` before this block existed; purpose holds clauses, verdicts hold judgements about claims.",
+    "note": "Verdicts on apparent disagreements between sites; the five states and what each obliges are defined in ontology/rounds.md. `transitional` lived under `purpose` before this block existed; purpose holds clauses, verdicts hold judgements about claims.",
     "licensed_asymmetry": [
       {
         "id": "LA-1",

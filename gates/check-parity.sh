@@ -157,11 +157,11 @@ python3 gates/run-legs.py --self-test >/dev/null \
 python3 gates/leg_areas.py --self-test \
   || { echo "FAIL: leg area tables (run python3 gates/leg_areas.py --self-test)"; fail=1; }
 
-# Project purpose reaches the repository entrypoints and public README coherently.
+# Project purpose reaches the entrypoints and public README coherently; root AGENTS.md keeps its ceiling.
 if [ -f gates/check-product-purpose.py ]; then
   leg "FAIL: product purpose negative controls" \
     python3 gates/check-product-purpose.py --self-test
-  leg "FAIL: product purpose projection or entrypoint" \
+  leg "FAIL: product purpose projection, entrypoint, or AGENTS.md size" \
     python3 gates/check-product-purpose.py
 fi
 

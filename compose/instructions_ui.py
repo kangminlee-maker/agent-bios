@@ -940,6 +940,13 @@ class InstructionsStudio(App[None]):
         if isinstance(ref, str) and self._row(ref):
             await self.select_ref(ref)
         self.notify("Applied. Future activated sessions use the new revision.")
+        try:
+            from .instructions_app import refresh_refusals
+        except ImportError:
+            from instructions_app import refresh_refusals
+        for host, reason, command in refresh_refusals(result.get("app_defaults")):
+            self.notify(f"App defaults for {host} were not updated: {reason}. Once that is settled, run: {command}",
+                        severity="warning", timeout=30)
 
     async def on_button_pressed(self, event: Button.Pressed) -> None:
         button = event.button.id

@@ -64,6 +64,15 @@ where `cmd.exe` reads them inside quotation marks: in a prompt that holds a spac
 after an even number of the prompt's own quotation marks. `%` is refused in any
 position.
 
+## App defaults on native Windows
+
+[App defaults](advanced-launch.md#app-defaults) give sessions started without the
+launcher one preset's child tiers and the saved instruction selection. On native
+Windows a Claude session the launcher starts reads their text in addition to the
+launcher's own delivery, and one line on stderr says so. An update by the script
+installer does not show a refused write of them; `agent-bios app defaults status`
+shows their state.
+
 ## Shell connection in PowerShell
 
 `agent-bios install` puts one marked block into the profile of Windows PowerShell 5.1

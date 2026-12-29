@@ -2,8 +2,9 @@
 """Keep the project purpose visible and single-sourced; do not judge its meaning.
 
 AGENTS.md owns the marked purpose block. README.md projects it and CLAUDE.md
-imports AGENTS.md. --emit updates only the README block. The offline gate and
-its planted negative controls run in check-parity.sh.
+imports AGENTS.md. --emit updates only the README block. AGENTS.md also stays
+within AGENTS_CEILING_BYTES, so a session holds the whole file. The offline
+gate and its planted negative controls run in check-parity.sh.
 """
 from __future__ import annotations
 
@@ -18,6 +19,18 @@ ROOT = Path(__file__).resolve().parents[1]
 START = "<!-- product-purpose:start -->"
 END = "<!-- product-purpose:end -->"
 SUBJECTS = ("AGENTS.md", "README.md", "CLAUDE.md", "gates/check-parity.sh")
+# A Codex session holds the first `project_doc_max_bytes` of a project's instruction files,
+# 32,768 by default and counted across the root file and any nested one, and drops the rest
+# without a notice. The root file every session here starts from stays under that, with room
+# left for a nested file, in the form that holds the most bytes: a checkout whose line endings
+# are CR LF, which Git for Windows makes by default.
+AGENTS_CEILING_BYTES = 32000
+
+
+def held_size(text: str) -> int:
+    """The UTF-8 bytes of `text` with each line ending as CR LF. `load` read every line ending
+    as one character, whichever form the file has on disk."""
+    return len(text.encode("utf-8")) + text.count("\n")
 
 
 def block(text: str, name: str) -> tuple[int, int, str]:
@@ -48,6 +61,10 @@ def problems(values: dict[str, str]) -> list[str]:
             failures.append("README.md: purpose differs from AGENTS.md; run --emit")
     except ValueError as exc:
         failures.append(str(exc))
+    size = held_size(values["AGENTS.md"])
+    if size > AGENTS_CEILING_BYTES:
+        failures.append(f"AGENTS.md: {size} bytes with CR LF line endings exceed the {AGENTS_CEILING_BYTES}-byte "
+                        "ceiling; move a procedure beside its task and keep the line that says when to read it")
     if values["CLAUDE.md"].splitlines().count("@AGENTS.md") != 1:
         failures.append("CLAUDE.md: requires exactly one @AGENTS.md import")
     runner = values["gates/check-parity.sh"]
@@ -110,13 +127,30 @@ def self_test() -> None:
             result = run(values)
             if result.returncode == 0 or subject not in result.stdout + result.stderr:
                 raise AssertionError(f"{label}: did not fail by subject name")
+        # The ceiling counts the bytes a CR LF checkout holds, whichever endings the file has on
+        # disk: a file exactly at it passes; one byte more fails, and so does a file over in
+        # bytes while under in characters, and one over by its line endings alone.
+        base = good["AGENTS.md"]
+        room = AGENTS_CEILING_BYTES - held_size(base)
+        for label, text in (("LF", base + "x" * room), ("CR LF", (base + "x" * room).replace("\n", "\r\n"))):
+            if run(dict(good, **{"AGENTS.md": text})).returncode:
+                raise AssertionError(f"AGENTS.md exactly at its ceiling, {label} on disk, failed")
+        oversized = (("one byte over", base + "x" * (room + 1)),
+                     ("over in bytes only", base + "\u00e9" * (room // 2 + 1)),
+                     ("over by its line endings only", base + "\n" * (room // 2 + 1)),
+                     ("one byte over, CR LF on disk", (base + "x" * (room + 1)).replace("\n", "\r\n")))
+        for label, text in oversized:
+            result = run(dict(good, **{"AGENTS.md": text}))
+            if result.returncode == 0 or "AGENTS.md" not in result.stdout or "ceiling" not in result.stdout:
+                raise AssertionError(f"oversized AGENTS.md ({label}): did not fail by name")
         stale = dict(good, **{"README.md": good["README.md"].replace("Workers", "Other workers")})
         result = run(stale, "--emit")
         if result.returncode or (root / "README.md").read_text() != good["README.md"]:
             raise AssertionError("emit failed to preserve unrelated README text")
         if project(good) != good["README.md"]:
             raise AssertionError("projection is not idempotent")
-    print(f"check-product-purpose --self-test: OK (positive, {len(cases)} negative, emit, idempotence)")
+    print(f"check-product-purpose --self-test: OK (positive, {len(cases) + len(oversized)} negative, "
+          "ceiling boundary, emit, idempotence)")
 
 
 def main() -> int:
@@ -142,7 +176,7 @@ def main() -> int:
         print(f"check-product-purpose: FAIL {failure}")
     if failures:
         return 1
-    print("check-product-purpose: OK (AGENTS owner, README projection, CLAUDE import, parity calls)")
+    print("check-product-purpose: OK (AGENTS owner and size, README projection, CLAUDE import, parity calls)")
     return 0
 
 

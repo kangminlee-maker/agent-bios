@@ -15,6 +15,9 @@ an immutable release and baseline under agent-bios-owned state. It installs the
 Claude/Codex globals, settings or hooks. Optional app registration adds only its
 owned discovery link, and the shell connection install makes changes only its owned
 block in the shell's startup file. Neither activates instructions in a task.
+[App defaults](advanced-launch.md#app-defaults), off until you turn them on, write
+files of the product's in the Claude configuration folder, and role entries and one
+instruction block in the Codex home's `config.toml` and `AGENTS.md`.
 
 | Command | Purpose |
 | --- | --- |
@@ -31,6 +34,8 @@ block in the shell's startup file. Neither activates instructions in a task.
 | `agent-bios shell` | show the shell connection: bare claude/codex opens the TUI |
 | `agent-bios shell remove` | remove only the shell connection and keep it off |
 | `agent-bios shell restore` | connect again after a removal, or repair the connection |
+| `agent-bios app defaults status` | show whether app defaults are on for each host, and what differs |
+| `agent-bios app defaults use` / `off` | write / remove the child tiers and saved selection for sessions without the launcher |
 | `agent-bios reset` | preview reset; keep sources, snapshots, and pins |
 | `agent-bios reset --apply --yes --expected-revision REV` | use the revision returned by preview |
 | `agent-bios migrate` | preview legacy global cleanup; --apply --yes performs it |
@@ -175,6 +180,20 @@ cp "$RECOVERY_BACKUP/${B#/}" "$B"
 agent-bios migrate
 agent-bios migrate --apply --yes
 ```
+
+## App defaults
+
+`uninstall` and `reset` remove app defaults as `agent-bios app defaults off` does, and
+`reset`'s preview lists what would go. Where a host's removal is refused, the step
+stops before it removes anything and names the reason; settle that file and run the
+step again. What you changed in their files or lines stays and is named: remove it by
+hand. After a reset, app defaults are off; run `use` to turn them on again.
+
+`install`, `update` and `migrate` write app defaults that are on again. A refused
+write leaves the install a success and is named in the setup summary with the command
+to run. An update by a one-line install command shows no summary, so check
+`agent-bios app defaults status` after one. The cases `use`,
+`status` and `off` refuse or report are in [App defaults](advanced-launch.md#app-defaults).
 
 ## Installation and rollback
 

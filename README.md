@@ -170,7 +170,8 @@ Keep using `bash install.sh <command>` from that source for management. A global
 
 `claude` and `codex` called with arguments, from a script, or in a shell without the
 [shell connection](docs/advanced-launch.md#shell-connection) run the CLI itself and
-receive no agent-bios content. Where installation connected your shell (zsh,
+receive no agent-bios content unless you turned on
+[app defaults](docs/advanced-launch.md#app-defaults). Where installation connected your shell (zsh,
 PowerShell), `claude` or `codex` typed alone opens the launcher. If you have an older
 global installation, read [migration](docs/recovery.md#ownership-and-legacy-migration)
 before changing it.
@@ -207,6 +208,22 @@ In a conversation, ask for your agent-bios instructions: the extension returns y
 saved selection as context for that conversation only. Nothing is added until you ask,
 and a conversation already in progress receives nothing on its own.
 [Desktop use, confirmation and limits →](docs/setup.md#use-instructions-in-claude-desktop)
+
+### Sessions without the launcher
+
+The Code tab of the Claude desktop app, the Codex desktop app and a `claude` or
+`codex` that runs the CLI itself can start with your saved instruction selection and
+one preset's child tiers. It is off until you turn it on:
+
+```bash
+agent-bios app defaults use
+agent-bios app defaults status
+agent-bios app defaults off
+```
+
+`use` writes into your Claude and Codex user configuration, so every session of that
+host on the computer reads it; `off` removes what it wrote.
+[What app defaults write, refuse and keep →](docs/advanced-launch.md#app-defaults)
 
 ## Your instruction library
 
@@ -275,7 +292,9 @@ requires your confirmation.
 
 - **No default global rewrite.** Private installation leaves native instruction
   files, discovery directories, and hook settings alone. Explicit legacy
-  migration is a separate operation.
+  migration is a separate operation, and
+  [app defaults](docs/advanced-launch.md#app-defaults) write into a host's user
+  configuration only after you turn them on.
 - **Separate selection from permission.** Turning an item on does not bypass
   native hook/agent opt-in, host trust, or execution permissions.
 - **Know what is verified.** `agent-bios verify` checks stored content and owned
@@ -295,7 +314,7 @@ requires your confirmation.
 | Author, enable, restore, or inspect instructions items | [Instructions](docs/instructions.md) |
 | Understand snapshots, storage, and session evidence | [Session model](docs/session-model.md) |
 | Migrate, reset, or resolve installation conflicts | [Recovery](docs/recovery.md) |
-| Configure presets, globals, shell connection, native hooks, or review | [Advanced launch](docs/advanced-launch.md) |
+| Configure presets, globals, shell connection, app defaults, native hooks, or review | [Advanced launch](docs/advanced-launch.md) |
 | Learn the instructions and preserve a discovery | [Understand!](docs/understand.md) |
 | Check prerequisites and optional tools | [Dependencies](DEPENDENCIES.md) |
 | Develop this repository | [Contributing](CONTRIBUTING.md) — requires a checkout |
