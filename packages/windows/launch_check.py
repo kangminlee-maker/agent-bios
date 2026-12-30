@@ -374,22 +374,49 @@ STARTED = {
 }
 # The same lines where no profile holds the connection: every one of them starts the CLI.
 STARTED_WITHOUT = {"launcher": [], "hosts": [[], [], [], *STARTED["hosts"], []], "notes": STARTED["notes"]}
+# Typed where `codex` is the files npm installs, which the launcher would start through cmd.exe:
+# `codex` alone starts the CLI as it was typed, and `claude` alone starts the launcher. The note is
+# the extension of the first file the session finds for `codex` among programs, which the block reads.
+TYPED_NPM = (
+    "codex", "  Codex  ", "codex resume --last", "claude",
+    "Set-Content -LiteralPath $env:TYPED_NOTES -Value ([string](Get-Command codex -CommandType Application | "
+    "Select-Object -First 1).Extension)",
+)
+STARTED_NPM = {"launcher": ["claude"], "hosts": [[], [], ["resume", "--last"]], "notes": ".cmd"}
 
 
-def typed(shell: Path, env: dict[str, str], hosts: Path, logs: Path) -> dict[str, object]:
-    """Type TYPED at the prompt of a new session of the edition and return what started.
+def npm_files(shim: Path, host: str) -> Path:
+    """The two files npm writes beside `<host>.cmd`: a shell script under the bare name, and a
+    PowerShell script, which is the one a PowerShell session runs for the name."""
+    script = shim / f"{host}.ps1"
+    if not script.is_file():
+        (shim / host).write_text('#!/bin/sh\nexec "$(dirname "$0")/stub-host.exe" "$@"\n', encoding="ascii",
+                                 newline="\n")
+        script.write_text("$basedir = Split-Path $MyInvocation.MyCommand.Definition -Parent\r\n"
+                          'if ($MyInvocation.ExpectingInput) { $input | & "$basedir/stub-host.exe" $args } '
+                          'else { & "$basedir/stub-host.exe" $args }\r\n'
+                          "exit $LASTEXITCODE\r\n", encoding="ascii", newline="")
+    return shim
+
+
+def typed(shell: Path, env: dict[str, str], hosts: Path, logs: Path, lines: tuple[str, ...] = TYPED,
+          codex: str = "program") -> dict[str, object]:
+    """Type `lines` at the prompt of a new session of the edition and return what started.
 
     The session is one a person opens: it has a console of its own, loads its profiles and the line
     editor, and takes each line from the keys written to its console. First on its PATH are a
     launcher that writes its arguments down where the real one would open a menu, and the stub
-    host as `claude` and as `codex`. Another process types, so this one keeps its own console.
+    host as `claude` and as `codex`: `codex` as a program, or with `codex="npm shim"` as the three
+    files npm installs. Another process types, so this one keeps its own console.
 
     Returns the launcher's starts, each start of a host with its arguments, what was piped to the
     one start that read its input, the notes the lines left (the exit status with `$?`, what kind
     of command `claude` is, whether the session is one into another computer, and what a function
     the person named `claude` wrote), what PSReadLine lists for the Enter key, whether the line
     reader is the connection's, and the screen."""
-    programs = [host_forms(hosts / host, host)["program"] for host in ("claude", "codex")]
+    programs = [host_forms(hosts / "claude", "claude")["program"], host_forms(hosts / "codex", "codex")[codex]]
+    if codex == "npm shim":
+        npm_files(programs[1], "codex")
     stubs = hosts / "launcher"
     if not stubs.is_dir():
         stubs.mkdir()
@@ -401,7 +428,7 @@ def typed(shell: Path, env: dict[str, str], hosts: Path, logs: Path) -> dict[str
                   STUB_HOST_LOG=str(logs / "hosts.jsonl"), TYPED_LAUNCHER_LOG=str(logs / "launcher.txt"),
                   TYPED_NOTES=str(logs / "notes.txt"), TYPED_ENTER=str(logs / "enter.txt"),
                   TYPED_READER=str(logs / "reader.txt"))
-    lines = [*TYPED, "Set-Content -LiteralPath $env:TYPED_ENTER -Value ([string](Get-PSReadLineKeyHandler -Bound | "
+    lines = [*lines, "Set-Content -LiteralPath $env:TYPED_ENTER -Value ([string](Get-PSReadLineKeyHandler -Bound | "
                      "Where-Object { $_.Key -eq 'Enter' } | Select-Object -First 1).Function)",
              "Set-Content -LiteralPath $env:TYPED_READER -Value "
              "([string]$function:PSConsoleHostReadLine.ToString().Contains('" + connection().MARK + "'))"]

@@ -828,6 +828,20 @@ class PowerShellConnectionTests(PowerShellFixture, unittest.TestCase):
                        "Get-Command agent-launch.cmd, agent-launch.exe -CommandType Application",
                        "            } catch { }\n            $lines\n        }.GetNewClosure()"):
             self.assertIn(needed, block)
+        # codex alone stays as typed where the first file PATH gives for it is a .cmd or .bat file,
+        # the form the launcher starts through cmd.exe: the launcher is named only inside that test,
+        # and claude is not asked about.
+        self.assertIn("                        $form = ''\n"
+                      "                        if ($name.Equals('codex')) {\n"
+                      "                            $found = Get-Command codex -CommandType Application "
+                      "-ErrorAction SilentlyContinue | Select-Object -First 1\n"
+                      "                            if ($found) { $form = ([string]$found.Extension)"
+                      ".ToLowerInvariant() }\n"
+                      "                        }\n"
+                      "                        if (-not ($form.Equals('.cmd') -or $form.Equals('.bat'))) {\n"
+                      "                            $lines = @('agent-launch ' + $name)\n"
+                      "                        }\n", block)
+        self.assertEqual(1, block.count("agent-launch ' + $name"))
 
     def test_the_policy_a_new_session_will_have_decides_each_edition(self):
         cases = (

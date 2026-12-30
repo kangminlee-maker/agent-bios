@@ -101,6 +101,15 @@ pipe, a redirection or an assignment reaches the CLI exactly as it does without 
 block, and so does every call from a script. An alias or a function you have named
 `claude` or `codex` stays yours: the line runs it.
 
+`codex` alone also runs as typed where `codex` is a `.cmd` or `.bat` file, which is
+how npm installs it. The launcher hands Codex its instructions on the command line,
+and that line is longer than `cmd.exe` takes for such a file
+([Starting a model host](#starting-a-model-host)), so a launch of a preset that
+carries instructions would be refused. The block reads the first file PowerShell
+finds for `codex` among programs; a Codex installed as a program opens the launcher.
+`agent-launch codex` still opens the launcher with either form, and its Vanilla
+preset starts a Codex that npm installed.
+
 The block acts in a PowerShell console that has the line editor, whatever its key
 bindings and its edit mode are. A window without PSReadLine has no connection: the
 PowerShell ISE, a session PowerShell starts for a screen reader, and a session that
