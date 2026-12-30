@@ -133,7 +133,9 @@ existing profile keeps its bytes outside the block, its encoding and its line
 endings; a profile that does not exist is created holding the block alone. After
 writing, a new session of that edition is started once, and the block stays only if
 that session reads its lines through the connection; otherwise the profile is put
-back exactly as it was. Open a new PowerShell window to load it. The
+back exactly as it was. Open a new PowerShell window to load it. `codex` alone
+runs as typed where `codex` is a `.cmd` or `.bat` file, as npm installs it: the
+launcher's Codex launch through that form is refused for its length. The
 [Windows guide](windows.md#shell-connection-in-powershell) says what the block
 does and where the connection is not in force.
 

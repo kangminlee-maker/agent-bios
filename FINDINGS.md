@@ -1002,8 +1002,21 @@ single-dash argument with a colon, reaches the CLI as typed, with its piped inpu
 after a status of 7; `AGENT_LAUNCH_TUI=0` makes the bare name run the CLI; and a function the person names
 `claude` runs in the launcher's place. Without the block every one of those lines reaches the CLI.
 
+`codex` alone is returned as typed where the first file the session finds for `codex` among programs is a
+`.cmd` or `.bat` file, the form npm installs: the launcher starts that form through `cmd.exe`, and a Codex
+launch that carries instructions is longer than `cmd.exe` takes (F-52). 0.21.7 sent that line to the
+launcher, so a person whose `codex` opened Codex met a refusal in its place. The qualification types
+`codex` where it is the three files npm writes, a shell script under the bare name, a `.cmd` file and a
+`.ps1` file: in both editions the first program found is the `.cmd` file, `codex` alone starts the CLI
+with no argument, and `claude` alone starts the launcher.
+
 Not covered:
 
+- The rule reads the form of `codex`, not whether a launch would be refused. An installation whose
+  selection of instructions leaves a Codex line short enough for a `.cmd` file (F-52) has `codex` alone
+  run as typed all the same, and so does a person whose launch profile names another Codex program than
+  the one `PATH` gives; `agent-launch codex` opens the launcher for both. A Codex that npm installed was
+  not run: the stub host stands in the three files' place.
 - Shells without a connection: bash and fish, cmd.exe and Git Bash. Install says so and names
   `agent-launch claude`. zsh is recognised by `$SHELL`, so a person whose login shell is another one and who
   starts zsh by hand is told there is no connection; `agent-bios shell restore` connects them.

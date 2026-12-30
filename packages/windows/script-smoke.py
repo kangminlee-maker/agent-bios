@@ -403,7 +403,8 @@ class Driver:
         The first lifecycle gives each edition a profile a person wrote; the second takes the
         profiles as they are, which on a new account is none. Lines are typed at the prompt of a
         new session of each edition, in a console of its own: with the block, `claude` or `codex`
-        alone starts the launcher and every other line reaches the CLI as it was typed; without
+        alone starts the launcher and every other line reaches the CLI as it was typed, as does
+        `codex` alone where it is the files npm installs; without
         it, every line reaches the CLI. `agent-bios shell remove` gives every profile back byte
         for byte and leaves the off record, and an install after it writes nothing. Returns what
         `disconnected` holds the profiles to once the application is uninstalled.
@@ -482,6 +483,15 @@ class Driver:
                          edition=row["shell"].name, launcher=connected["launcher"], hosts=connected["hosts"],
                          notes=connected["notes"], enter=connected["enter"],
                          not_run=["the real launcher's menu, which a recording launcher stands in for"])
+            shimmed = launch_check.typed(row["shell"], person, hosts, home / "connection calls" / f"npm codex {number}",
+                                         lines=launch_check.TYPED_NPM, codex="npm shim")
+            found = {name: shimmed[name] for name in launch_check.STARTED_NPM}
+            assert found == launch_check.STARTED_NPM and shimmed["reader"] == "True", shimmed
+            self.checked("typed where codex is the files npm installs, a .cmd file first among programs: codex "
+                         "alone starts the CLI as typed, and claude alone starts agent-launch",
+                         edition=row["shell"].name, launcher=shimmed["launcher"], hosts=shimmed["hosts"],
+                         first_program=shimmed["notes"],
+                         not_run=["a Codex that npm installed, which the stub host stands in for"])
 
         self.cli(shell, root, person, "shell", "remove")
         assert turned_off() and all(launch_check.as_found(row) for row in before), [

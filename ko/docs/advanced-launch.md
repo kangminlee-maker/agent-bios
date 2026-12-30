@@ -88,6 +88,8 @@ PowerShell에서는 Windows PowerShell 5.1과, `pwsh.exe`가 PATH에 있을 때 
 알린다. 기존 프로필은 블록 밖의 바이트, 인코딩, 줄바꿈을 그대로 유지한다. 쓴 뒤에는
 그 에디션의 새 세션을 한 번 시작해 그 세션이 연결을 거쳐 줄을 읽는지 확인하고,
 아니면 프로필을 원래대로 되돌린다. 새 PowerShell 창을 열면 적용된다.
+`codex`가 npm이 설치하는 형식인 `.cmd`나 `.bat` 파일이면 `codex`만 입력한 줄도 입력한
+그대로 실행한다. 런처의 Codex 실행은 그 형식에서 명령줄 길이 때문에 거절되기 때문이다.
 블록이 하는 일과 연결이 적용되지 않는 곳은 [Windows 안내](../../docs/windows.md#shell-connection-in-powershell)에 있다.
 
 연결이 쓴 것은 모두 `runtime/shell-connection.json`에 기록하고, 사용자 파일은 바꾸기

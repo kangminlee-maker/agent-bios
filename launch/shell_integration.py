@@ -56,10 +56,14 @@ ASK_READER = ("$found = ''; try { if (Test-Path -LiteralPath function:PSConsoleH
 # it is, unless it is one of the two names alone, which is returned as `agent-launch <name>`. A name
 # the person has an alias or a function for stays theirs, and so does a line typed for another
 # computer's session. A name is compared character for character, which PowerShell's own operators
-# do not do. Whatever goes wrong inside it, the line is returned as it was read.
+# do not do. A `codex` that is a .cmd or .bat file, the form npm installs, is returned as typed:
+# the launcher hands Codex its instructions on the command line, which is longer than cmd.exe
+# takes for such a file (compose/instructions_session.py start_refusal). Whatever goes wrong
+# inside it, the line is returned as it was read.
 POWERSHELL_BLOCK = (
     "# Typing claude or codex alone runs agent-launch claude or agent-launch codex. Every other line",
-    "# runs as typed. agent-bios manages this block: agent-bios shell remove takes it out.",
+    "# runs as typed, and so does codex alone where codex is a .cmd or .bat file, as npm installs it.",
+    "# agent-bios manages this block: agent-bios shell remove takes it out.",
     "& {",
     "    try {",
     "        if ($Host.Name -ne 'ConsoleHost') { return }",
@@ -79,7 +83,15 @@ POWERSHELL_BLOCK = (
     + " -ErrorAction SilentlyContinue) -and",
     "                            (Get-Command agent-launch.cmd, agent-launch.exe -CommandType Application"
     + " -ErrorAction SilentlyContinue)) {",
-    "                        $lines = @('agent-launch ' + $name)",
+    "                        $form = ''",
+    "                        if ($name.Equals('codex')) {",
+    "                            $found = Get-Command codex -CommandType Application"
+    + " -ErrorAction SilentlyContinue | Select-Object -First 1",
+    "                            if ($found) { $form = ([string]$found.Extension).ToLowerInvariant() }",
+    "                        }",
+    "                        if (-not ($form.Equals('.cmd') -or $form.Equals('.bat'))) {",
+    "                            $lines = @('agent-launch ' + $name)",
+    "                        }",
     "                    }",
     "                }",
     "            } catch { }",
