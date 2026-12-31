@@ -730,7 +730,7 @@ class PinTests(unittest.TestCase):
                 before = set((self.root / 'runtime/activations').glob('*/journal.json'))
                 status, err = self._launch_fresh_claude('fake-claude', env)
                 self.assertEqual(status, 3)
-                self.assertEqual(err.count('could not be closed'), 1, err)
+                self.assertEqual(err.count('could not be kept'), 1, err)
                 self.assertIn('stays pending', err)
                 left = set((self.root / 'runtime/activations').glob('*/journal.json')) - before
                 self.assertEqual(len(left), 1)
@@ -800,6 +800,82 @@ class PinTests(unittest.TestCase):
                                                  env={'PATH': os.environ.get('PATH', '')})
         self.assertEqual(result, {'pinned': [], 'pending': [record['intent_id']]})
         self.assertIn(f"activation {record['intent_id']} remains pending: FileNotFoundError", captured.getvalue())
+
+    def test_recovery_passes_over_an_activation_its_pin_or_snapshot_refuses(self):
+        # The pin was written and the journal's last write was not, so recovery meets the pin
+        # again. What refuses it there is that activation's trouble, and the launch goes on.
+        env = {'CLAUDE_CONFIG_DIR': str(self.root / 'native'), 'PATH': os.environ.get('PATH', '')}
+        snapshot = pathlib.Path(self.snapshot['path'])
+        aside = self.root / 'aside'
+
+        def another_activation(pin):
+            pin.write_text(json.dumps({**json.loads(pin.read_text()), 'intent_id': 'f' * 32}))
+
+        for name, damage, reason in (
+                ('the pin holds no JSON', lambda pin: pin.write_text('{"host": '), 'JSONDecodeError'),
+                ('the pin is of another activation', another_activation, 'SessionError'),
+                ('the snapshot was edited', lambda pin: next(
+                    f for f in sorted(snapshot.rglob('*')) if f.is_file()).write_text('edited'), 'Error'),
+                ('the snapshot is gone', lambda pin: shutil.rmtree(snapshot), 'SessionError')):
+            with self.subTest(name):
+                shutil.copytree(snapshot, aside)
+                record = session.prepare(self.root, 'claude', self.snapshot, [])
+                session.observe_and_pin(self.root, record, 'half-recorded-session', {'method': 'test-control'})
+                folder = self.root / 'runtime/activations' / record['intent_id']
+                session.atomic_json(folder / 'journal.json', {**record, 'state': 'HOST_OBSERVED'})
+                pin = self.root / 'sessions/pins/claude/half-recorded-session.json'
+                damage(pin)
+                damaged = pin.read_bytes()
+                try:
+                    with contextlib.redirect_stderr(io.StringIO()) as captured:
+                        result = session.recover_activations(self.root, host='claude', env=env)
+                    self.assertEqual(result, {'pinned': [], 'pending': [record['intent_id']]})
+                    self.assertRegex(captured.getvalue(),
+                                     f"activation {record['intent_id']} remains pending: \\w*{reason}: ")
+                    self.assertEqual(pin.read_bytes(), damaged)
+                finally:
+                    shutil.rmtree(folder)
+                    pin.unlink()
+                    shutil.rmtree(snapshot, ignore_errors=True)
+                    aside.rename(snapshot)
+
+    def test_a_record_failure_that_passed_is_made_good_when_claude_exits(self):
+        # One failed look or write while Claude runs, and none after. The exit check still
+        # closes a session that wrote nothing and pins one that wrote its transcript.
+        native = self.root / 'native'
+        activations = self.root / 'runtime/activations'
+        env = {'CLAUDE_CONFIG_DIR': str(native), 'TRACE_CWD': str(self.root.resolve()),
+               'PATH': os.environ.get('PATH', '')}
+        fake = self.root / 'fake-claude'
+        transcript = ('mkdir -p "$CLAUDE_CONFIG_DIR/projects/project"\n'
+                      'printf \'{"sessionId":"%s","cwd":"%s"}\\n\' "$2" "$TRACE_CWD" '
+                      '> "$CLAUDE_CONFIG_DIR/projects/project/$2.jsonl"\n')
+        for name, body, target, fails in (
+                ('no transcript', '', 'claude_evidence', lambda *args: True),
+                ('the pin', transcript, 'atomic_json', lambda path, data: 'pins' in pathlib.Path(path).parts),
+                ('the last journal write', transcript, 'atomic_json',
+                 lambda path, data: data['state'] == 'PINNED')):
+            with self.subTest(name):
+                fake.write_text(f'#!/bin/sh\n{body}sleep 1\nexit 3\n')
+                fake.chmod(0o755)
+                real, failed = getattr(session, target), []
+
+                def fails_once(*args):
+                    if not failed and fails(*args):
+                        failed.append(args)
+                        raise OSError(errno.EIO, 'Input/output error')
+                    return real(*args)
+
+                with mock.patch.object(session, target, side_effect=fails_once):
+                    status, err = self._launch_fresh_claude(str(fake), env)
+                self.assertEqual(len(failed), 1)
+                self.assertEqual(status, 3)
+                self.assertNotIn('could not be kept', err)
+                records = [json.loads(journal.read_text()) for journal in activations.glob('*/journal.json')]
+                self.assertEqual([record['state'] for record in records], ['PINNED'] if body else [])
+                if body:
+                    session.read_pin(self.root, 'claude', records[0]['session_id'])
+                    shutil.rmtree(activations / records[0]['intent_id'])
 
     def test_recovery_passes_an_activation_its_owner_closed_while_it_was_pinned(self):
         # The journal is rewritten while its owner removes the activation: the write finds no

@@ -1418,8 +1418,9 @@ def recover_activations(state_root, command=None, host=None, env=None):
     """Recover the launching host's records, or inspect both hosts when no host is specified.
 
     One record's trouble is that record's. A journal that cannot be read or holds no JSON, and
-    a record the system refuses to process (a working directory that is gone, a pin that cannot
-    be written), stays pending with the reason on stderr, and the launch goes on to its own work."""
+    a record that cannot be pinned (a working directory that is gone, a pin that cannot be written
+    or belongs to another activation, a snapshot that is missing or was edited), stays pending with
+    the reason on stderr, and the launch goes on to its own work."""
     env = dict(os.environ if env is None else env)
     intents, _ = session_paths(state_root)
     result = {'pinned': [], 'pending': []}
@@ -1446,7 +1447,7 @@ def recover_activations(state_root, command=None, host=None, env=None):
             continue
         try:
             pinned = _recover_activation(state_root, record, command, host, env)
-        except OSError as exc:
+        except (OSError, RuntimeError, ValueError) as exc:
             try:
                 path.lstat()
             except FileNotFoundError:
@@ -1603,19 +1604,22 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
     _no_server_running()
     child = subprocess.Popen(native, cwd=cwd, env=env)
     # The record is the launcher's and the session is the person's. Where the record cannot
-    # be kept, the launcher stops looking and the host runs to its own end; the activation
-    # stays for a later launch to recover, and the report waits for the host's exit, when
-    # the terminal is the launcher's again. The host's own status is what comes back.
-    stopped = None
+    # be kept, the launcher stops looking and the host runs to its own end. The check after the
+    # exit tries once more, for a failure that passed; where it fails too, the activation stays
+    # for a later launch to recover and the failure is reported, when the terminal is the
+    # launcher's again. The host's own status is what comes back.
+    looking = True
     try:
         while True:
-            if record['state'] == 'PREPARED' and stopped is None:
+            if looking and record['state'] == 'PREPARED':
                 try:
                     evidence = claude_evidence(record, env)
                     if evidence:
                         observe_and_pin(state_root, record, requested_id, evidence)
-                except (OSError, RuntimeError, ValueError) as exc:
-                    stopped = exc
+                except (OSError, RuntimeError, ValueError):
+                    looking = False
+                    # A pin that failed part way has moved the state on in memory.
+                    record['state'] = 'PREPARED'
             if child.poll() is not None:
                 break
             time.sleep(0.15)
@@ -1628,13 +1632,9 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
                 child.kill()
                 child.wait(timeout=5)
     status = _exit_status(child.returncode)
-    if stopped is not None:
-        print(f"agent-bios: the record of Claude session {requested_id} could not be kept while it ran: "
-              f"{type(stopped).__name__}: {stopped}; activation {record['intent_id']} stays pending.", file=sys.stderr)
-        return status
     try:
         _settle_exited_claude(state_root, record, requested_id, env)
     except (OSError, RuntimeError, ValueError) as exc:
-        print(f"agent-bios: the record of Claude session {requested_id} could not be closed after it ended: "
+        print(f"agent-bios: the record of Claude session {requested_id} could not be kept: "
               f"{type(exc).__name__}: {exc}; activation {record['intent_id']} stays pending.", file=sys.stderr)
     return status
