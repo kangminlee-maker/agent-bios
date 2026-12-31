@@ -387,6 +387,9 @@ npm installs, takes 8,191: such a launch is refused before it starts, with the f
 (`compose/instructions_session.py` `start_refusal`). Measured on macOS from the argument list; no Codex launch
 was run on Windows. A Claude launch hands its text by file
 (`design/windows-install/2026-12-28T1418--92566056--a-claude-launch-hands-its-text-by-file.md`).
+The text is written in ASCII on every system (`_toml_value`), so a character outside ASCII takes six units
+there, or ten past U+FFFF, and a selection in Korean reaches either limit several times sooner than its
+length says. Windows hands an argument over in UTF-16 and would take each as it is.
 
 Four things beside the length, read from the code and not run on Windows. The length turns on the
 instructions installed and selected. On an installation in the default selection mode, a launch with
@@ -630,27 +633,6 @@ Alternatives:
 - The derivation writes the field each time it runs.
 - The field leaves the override rows.
 - It stays, as the table says it is not authority.
-
-## F-70 — a path with a character outside the Basic Multilingual Plane breaks the Codex launch values
-
-The Codex launch passes its contract, each child description and template path, and each server
-command as `-c KEY=VALUE` with the value written by `json.dumps`. A character outside the Basic
-Multilingual Plane, an emoji for one, is written as two `\uXXXX` halves, and TOML takes neither half
-as a character: `tomllib` refuses `"/x/\ud83d\udd2c lab"`. A `by-target` or `deep-review` contract
-carries the path of the launcher and of the profile, so an installation under such a folder hands
-Codex instructions whose command names a path that does not exist. Run at 231f0f06 for the value;
-the session side is a reviewer's run through the repository's own Codex decoder, without a live
-Codex session. The same value written with `ensure_ascii=False` parses.
-
-Writing every value that way changes the stored bytes of 42 of the 142 review cells, which hold an
-em dash as `\u2014`, so it is a change of its own.
-
-Alternatives:
-
-- One writer for a TOML string, used by every `-c` value and by the private instruction serializer,
-  with the stored cells regenerated in that change.
-- The launch refuses an installation or profile path that holds such a character and says why.
-- It stays.
 
 ## F-71 — a removed public name kept in a trailing comment answers K3 no
 
