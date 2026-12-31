@@ -1374,64 +1374,93 @@ def _claude_transcript_may_exist(record, env):
     return False
 
 
+def _recover_activation(state_root, record, command, host, env):
+    """Pin one listed activation that is not pinned yet: the session id it is pinned under, or None
+    where it stays pending."""
+    try:
+        recorded_cwd(record)
+        native_env = restore_environment(record, env)
+        _record_instruction_choice(record, native_env, check_paths=False)
+    except SessionError as exc:
+        print(f"agent-bios: activation {record['intent_id']} remains pending: {exc}", file=sys.stderr)
+        return None
+    if record['state'] == 'HOST_OBSERVED':
+        observe_and_pin(state_root, record, record['session_id'], record['evidence'])
+        return record['session_id']
+    evidence = None
+    requested = record.get('requested_session_id')
+    if requested and record['host'] == 'claude':
+        try:
+            evidence = claude_evidence(record, env)
+        except SessionError as exc:
+            print(f"agent-bios: activation {record['intent_id']} remains pending: {exc}", file=sys.stderr)
+    elif requested and record['host'] == 'codex' and host == 'codex' and command:
+        validate_session_id(requested)
+        try:
+            native_env = restore_environment(record, env)
+            with CodexServer(command, config_flags(record['argv']), record['cwd'], native_env, state_root) as server:
+                observed = server.call('thread/read', {'threadId': requested, 'includeTurns': False})
+            if observed.get('thread', {}).get('id') == requested:
+                # A recovered activation resolves the rollout too, or its pin would carry no
+                # rollout keys and read as one written before this binding existed.
+                pin_codex_rollout(record, resolve_codex_rollout(
+                    state_root, requested, observed.get('thread', {}), native_env))
+                evidence = {'method': 'recovered-thread/read+' + record['rollout_method']}
+        except SessionError as exc:
+            print(f"agent-bios: activation {record['intent_id']} remains pending: {exc}", file=sys.stderr)
+    if not evidence:
+        return None
+    observe_and_pin(state_root, record, requested, evidence)
+    return requested
+
+
 def recover_activations(state_root, command=None, host=None, env=None):
-    """Recover the launching host's records, or inspect both hosts when no host is specified."""
+    """Recover the launching host's records, or inspect both hosts when no host is specified.
+
+    One record's trouble is that record's. A journal that cannot be read or holds no JSON, and
+    a record the system refuses to process (a working directory that is gone, a pin that cannot
+    be written), stays pending with the reason on stderr, and the launch goes on to its own work."""
     env = dict(os.environ if env is None else env)
     intents, _ = session_paths(state_root)
     result = {'pinned': [], 'pending': []}
     for path in sorted(intents.glob('*/journal.json')):
         if path.is_symlink() or redirected(path.parent):
             raise SessionError(f'an activation journal behind a link: {path}')
+        intent_id = path.parent.name
         try:
-            text = path.read_text()
+            record = json.loads(path.read_text())
         except FileNotFoundError:
             # Another launcher closed this activation between the listing and this read:
             # `launch` removes the activation of a Claude session that ended untouched.
             continue
-        record = json.loads(text)
-        if not isinstance(record, dict) or record.get('intent_id') != path.parent.name or not re.fullmatch('[0-9a-f]{32}', path.parent.name):
+        except (OSError, ValueError) as exc:
+            # Unread, the record names no host, so a launch of either host lists it.
+            print(f"agent-bios: activation {intent_id} remains pending: {type(exc).__name__}: {exc}", file=sys.stderr)
+            result['pending'].append(intent_id)
+            continue
+        if not isinstance(record, dict) or record.get('intent_id') != intent_id or not re.fullmatch('[0-9a-f]{32}', intent_id):
             raise SessionError('activation journal identity does not match its owned directory')
         if host is not None and record.get('host') != host:
             continue
-        if record.get('state') in ('PREPARED', 'HOST_OBSERVED'):
+        if record.get('state') not in ('PREPARED', 'HOST_OBSERVED'):
+            continue
+        try:
+            pinned = _recover_activation(state_root, record, command, host, env)
+        except OSError as exc:
             try:
-                recorded_cwd(record)
-                native_env = restore_environment(record, env)
-                _record_instruction_choice(record, native_env, check_paths=False)
-            except SessionError as exc:
-                print(f"agent-bios: activation {record.get('intent_id', path.parent.name)} remains pending: {exc}", file=sys.stderr)
-                result['pending'].append(record.get('intent_id', path.parent.name))
+                path.lstat()
+            except FileNotFoundError:
+                # The other point where a record can vanish: its owner removed the activation
+                # while the journal was being rewritten here, and that is the end of the record.
                 continue
-        if record.get('state') == 'HOST_OBSERVED':
-            observe_and_pin(state_root, record, record['session_id'], record['evidence'])
-            result['pinned'].append(record['session_id'])
-        elif record.get('state') == 'PREPARED':
-            evidence = None
-            requested = record.get('requested_session_id')
-            if requested and record['host'] == 'claude':
-                try:
-                    evidence = claude_evidence(record, env)
-                except SessionError as exc:
-                    print(f"agent-bios: activation {record.get('intent_id', '?')} remains pending: {exc}", file=sys.stderr)
-            elif requested and record['host'] == 'codex' and host == 'codex' and command:
-                validate_session_id(requested)
-                try:
-                    native_env = restore_environment(record, env)
-                    with CodexServer(command, config_flags(record['argv']), record['cwd'], native_env, state_root) as server:
-                        observed = server.call('thread/read', {'threadId': requested, 'includeTurns': False})
-                    if observed.get('thread', {}).get('id') == requested:
-                        # A recovered activation resolves the rollout too, or its pin would carry no
-                        # rollout keys and read as one written before this binding existed.
-                        pin_codex_rollout(record, resolve_codex_rollout(
-                            state_root, requested, observed.get('thread', {}), native_env))
-                        evidence = {'method': 'recovered-thread/read+' + record['rollout_method']}
-                except SessionError as exc:
-                    print(f"agent-bios: activation {record['intent_id']} remains pending: {exc}", file=sys.stderr)
-            if evidence:
-                observe_and_pin(state_root, record, requested, evidence)
-                result['pinned'].append(requested)
-            else:
-                result['pending'].append(record['intent_id'])
+            except OSError:
+                pass
+            print(f"agent-bios: activation {intent_id} remains pending: {type(exc).__name__}: {exc}", file=sys.stderr)
+            pinned = None
+        if pinned:
+            result['pinned'].append(pinned)
+        else:
+            result['pending'].append(intent_id)
     return result
 
 
@@ -1464,6 +1493,50 @@ def create_codex_session(command, argv, state_root, record, cwd, env):
                     {'method': 'thread/start+inject_items+read+' + record['rollout_method'],
                      'thread_path': thread.get('path')})
     return host_id
+
+
+def _exit_status(returncode):
+    """A host's return code as the status a shell reports for it: 128 plus the signal's number for a
+    host a signal ended, which Python reports as that number negated."""
+    return 128 - returncode if returncode < 0 else returncode
+
+
+def _settle_exited_claude(state_root, record, requested_id, env):
+    """After Claude exited with its session unpinned: pin the transcript, keep the activation where a
+    transcript may exist, and close it otherwise."""
+    if record['state'] != 'PREPARED':
+        return
+    # The transcript may land between the last poll and the exit.
+    evidence = claude_evidence(record, env)
+    if evidence:
+        observe_and_pin(state_root, record, requested_id, evidence)
+        return
+    if _claude_transcript_may_exist(record, env):
+        print(f"agent-bios: no host session evidence; activation {record['intent_id']} retained for recovery.", file=sys.stderr)
+        return
+    # Claude writes no transcript for a session closed before its first turn, and nothing
+    # writes one after the host exits, so this activation can never be resumed or recovered.
+    # Removing it is housekeeping: where that fails the host's own status is still what comes
+    # back, and the report says what the failure left. A removal can delete the journal and
+    # then fail on the folder, as under a parent that cannot be written, and an activation
+    # with no journal is one recovery no longer lists.
+    intents, _ = session_paths(state_root)
+    folder = intents / record['intent_id']
+    try:
+        shutil.rmtree(folder)
+    except OSError as exc:
+        try:
+            (folder / 'journal.json').lstat()
+            left = 'could not be removed and stays pending'
+        except FileNotFoundError:
+            left = 'closed, and its folder could not be removed'
+        except OSError:
+            left = 'could not be removed and stays pending'
+        print(f"agent-bios: Claude exited without creating session {requested_id}; "
+              f"activation {record['intent_id']} {left}: {exc}", file=sys.stderr)
+    else:
+        print(f"agent-bios: Claude exited without creating session {requested_id}; "
+              f"activation {record['intent_id']} closed.", file=sys.stderr)
 
 
 def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume_id=None,
@@ -1504,7 +1577,7 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
         else:
             validate_codex_hooks(command, pinned, argv, record['cwd'], env, state_root)
         _no_server_running()
-        return subprocess.call(native, cwd=record['cwd'], env=env)
+        return _exit_status(subprocess.call(native, cwd=record['cwd'], env=env))
     snapshot = _verified_launch_snapshot(state_root, snapshot)
     argv = compose_argv(command, argv, host, snapshot, cwd, env, include_global_instructions, state_root,
                         own=own)
@@ -1521,7 +1594,7 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
         create_codex_session(command, argv, state_root, record, cwd, env)
         native = host_command(command, ['resume', record['session_id'], *argv])
         _no_server_running()
-        return subprocess.call(native, cwd=cwd, env=env)
+        return _exit_status(subprocess.call(native, cwd=cwd, env=env))
     requested_id = str(uuid.uuid4())
     record['requested_session_id'] = requested_id
     intents, _ = session_paths(state_root)
@@ -1529,47 +1602,22 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
     native = host_command(command, app_default_session_args(['--session-id', requested_id, *argv], state_root))
     _no_server_running()
     child = subprocess.Popen(native, cwd=cwd, env=env)
+    # The record is the launcher's and the session is the person's. Where the record cannot
+    # be kept, the launcher stops looking and the host runs to its own end; the activation
+    # stays for a later launch to recover, and the report waits for the host's exit, when
+    # the terminal is the launcher's again. The host's own status is what comes back.
+    stopped = None
     try:
         while True:
-            if record['state'] == 'PREPARED':
-                evidence = claude_evidence(record, env)
-                if evidence:
-                    observe_and_pin(state_root, record, requested_id, evidence)
-            if child.poll() is not None:
-                if record['state'] == 'PREPARED':
-                    # The transcript may land between the last poll and the exit.
+            if record['state'] == 'PREPARED' and stopped is None:
+                try:
                     evidence = claude_evidence(record, env)
                     if evidence:
                         observe_and_pin(state_root, record, requested_id, evidence)
-                if record['state'] == 'PREPARED':
-                    if _claude_transcript_may_exist(record, env):
-                        print(f"agent-bios: no host session evidence; activation {record['intent_id']} retained for recovery.", file=sys.stderr)
-                    else:
-                        # Claude writes no transcript for a session closed before its first
-                        # turn, and nothing writes one after the host exits, so this
-                        # activation can never be resumed or recovered. Removing it is
-                        # housekeeping: where that fails the host's own status is still
-                        # what comes back, and the report says what the failure left. A
-                        # removal can delete the journal and then fail on the folder, as
-                        # under a parent that cannot be written, and an activation with
-                        # no journal is one recovery no longer lists.
-                        folder = intents / record['intent_id']
-                        try:
-                            shutil.rmtree(folder)
-                        except OSError as exc:
-                            try:
-                                (folder / 'journal.json').lstat()
-                                left = 'could not be removed and stays pending'
-                            except FileNotFoundError:
-                                left = 'closed, and its folder could not be removed'
-                            except OSError:
-                                left = 'could not be removed and stays pending'
-                            print(f"agent-bios: Claude exited without creating session {requested_id}; "
-                                  f"activation {record['intent_id']} {left}: {exc}", file=sys.stderr)
-                        else:
-                            print(f"agent-bios: Claude exited without creating session {requested_id}; "
-                                  f"activation {record['intent_id']} closed.", file=sys.stderr)
-                return child.returncode
+                except (OSError, RuntimeError, ValueError) as exc:
+                    stopped = exc
+            if child.poll() is not None:
+                break
             time.sleep(0.15)
     finally:
         if child.poll() is None:
@@ -1579,3 +1627,14 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait(timeout=5)
+    status = _exit_status(child.returncode)
+    if stopped is not None:
+        print(f"agent-bios: the record of Claude session {requested_id} could not be kept while it ran: "
+              f"{type(stopped).__name__}: {stopped}; activation {record['intent_id']} stays pending.", file=sys.stderr)
+        return status
+    try:
+        _settle_exited_claude(state_root, record, requested_id, env)
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f"agent-bios: the record of Claude session {requested_id} could not be closed after it ended: "
+              f"{type(exc).__name__}: {exc}; activation {record['intent_id']} stays pending.", file=sys.stderr)
+    return status

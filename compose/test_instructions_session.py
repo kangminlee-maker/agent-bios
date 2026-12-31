@@ -647,6 +647,180 @@ class PinTests(unittest.TestCase):
         self.assertEqual(len(list(activations.iterdir())), 1)
         self.assertEqual(session.recover_activations(self.root, env=env), {'pinned': [], 'pending': []})
 
+    @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root writes where the mode forbids it')
+    def test_a_pin_that_cannot_be_written_leaves_claude_running(self):
+        # The host writes its transcript and the launcher cannot write the pin. The session
+        # is the person's: it runs to its own end with its own status, the failure is said
+        # once, and a later launch pins the session from the activation that stayed.
+        native = self.root / 'native'
+        activations = self.root / 'runtime/activations'
+        marker = self.root / 'reached-its-end'
+        env = {'CLAUDE_CONFIG_DIR': str(native), 'ACTIVATIONS': str(activations), 'MARKER': str(marker),
+               'TRACE_CWD': str(self.root.resolve()), 'PATH': os.environ.get('PATH', '')}
+        fake = self.root / 'fake-claude'
+        fake.write_text('#!/bin/sh\nchmod 500 "$ACTIVATIONS"/*\n'
+                        'mkdir -p "$CLAUDE_CONFIG_DIR/projects/project"\n'
+                        'printf \'{"sessionId":"%s","cwd":"%s"}\\n\' "$2" "$TRACE_CWD" '
+                        '> "$CLAUDE_CONFIG_DIR/projects/project/$2.jsonl"\n'
+                        'sleep 1\n: > "$MARKER"\nexit 3\n')
+        fake.chmod(0o755)
+        try:
+            status, err = self._launch_fresh_claude(str(fake), env)
+        finally:
+            for folder in activations.iterdir():
+                folder.chmod(0o700)
+        self.assertEqual(status, 3)
+        self.assertTrue(marker.exists(), 'the host was ended before it reached its end')
+        self.assertEqual(err.count('could not be kept'), 1, err)
+        self.assertIn('PermissionError', err)
+        self.assertNotIn('Traceback', err)
+        journals = list(activations.glob('*/journal.json'))
+        self.assertEqual(len(journals), 1)
+        requested = json.loads(journals[0].read_text())['requested_session_id']
+        self.assertEqual(session.recover_activations(self.root, env=env), {'pinned': [requested], 'pending': []})
+
+    def test_a_working_directory_replaced_by_a_link_leaves_claude_running(self):
+        # The evidence check refuses a working directory that became a link while the host
+        # runs. The refusal is the launcher's own: the host runs on and its status comes back.
+        native = self.root / 'native'
+        work = self.root / 'work'
+        work.mkdir()
+        marker = self.root / 'reached-its-end'
+        env = {'CLAUDE_CONFIG_DIR': str(native), 'WORK': str(work.resolve()), 'MARKER': str(marker),
+               'PATH': os.environ.get('PATH', '')}
+        fake = self.root / 'fake-claude'
+        fake.write_text('#!/bin/sh\nmv "$WORK" "$WORK.real"\nln -s "$WORK.real" "$WORK"\n'
+                        'sleep 1\n: > "$MARKER"\nexit 3\n')
+        fake.chmod(0o755)
+        with mock.patch.object(session, 'compose_argv', return_value=[]), \
+                mock.patch.object(session, 'validate_claude_plugins'), \
+                contextlib.redirect_stderr(io.StringIO()) as captured:
+            status = session.launch(str(fake), [], self.root, 'claude', self.snapshot, work, env)
+        err = captured.getvalue()
+        self.assertEqual(status, 3)
+        self.assertTrue(marker.exists(), 'the host was ended before it reached its end')
+        self.assertEqual(err.count('could not be kept'), 1, err)
+        self.assertIn('no longer canonical', err)
+        journals = list((self.root / 'runtime/activations').glob('*/journal.json'))
+        self.assertEqual(len(journals), 1)
+        self.assertEqual(session.recover_activations(self.root, env=env)['pending'], [journals[0].parent.name])
+
+    def test_a_record_failure_after_claude_exited_returns_the_status_claude_gave(self):
+        # The transcript lands between the last poll and the exit, and the record of it fails:
+        # by the pin's write, or by the evidence check. Claude's status is what comes back.
+        native = self.root / 'native'
+        env = {'CLAUDE_CONFIG_DIR': str(native), 'PATH': os.environ.get('PATH', '')}
+
+        class ExitedChild:
+            def __init__(self, args, cwd, env):
+                self.returncode = 3
+
+            def poll(self):
+                return 3
+
+        refused = session.SessionError('session working directory is no longer canonical')
+        for name, patches in (
+                ('the pin is not written', {'claude_evidence': [None, {'method': 'native-session-log'}],
+                                            'observe_and_pin': PermissionError(errno.EACCES, 'Permission denied')}),
+                ('the evidence check refuses', {'claude_evidence': [None, refused]})):
+            with self.subTest(name), contextlib.ExitStack() as stack:
+                for target, effect in patches.items():
+                    stack.enter_context(mock.patch.object(session, target, side_effect=effect))
+                stack.enter_context(mock.patch.object(session.subprocess, 'Popen', ExitedChild))
+                before = set((self.root / 'runtime/activations').glob('*/journal.json'))
+                status, err = self._launch_fresh_claude('fake-claude', env)
+                self.assertEqual(status, 3)
+                self.assertEqual(err.count('could not be closed'), 1, err)
+                self.assertIn('stays pending', err)
+                left = set((self.root / 'runtime/activations').glob('*/journal.json')) - before
+                self.assertEqual(len(left), 1)
+                # The next case starts with nothing to recover, so its launch reads no evidence first.
+                shutil.rmtree(left.pop().parent)
+
+    def test_a_host_a_signal_ended_gives_the_status_a_shell_gives(self):
+        native = self.root / 'native'
+        env = {'CLAUDE_CONFIG_DIR': str(native), 'PATH': os.environ.get('PATH', '')}
+        fake = self.root / 'fake-claude'
+        fake.write_text('#!/bin/sh\nkill -TERM $$\n')
+        fake.chmod(0o755)
+        status, _ = self._launch_fresh_claude(str(fake), env)
+        self.assertEqual(status, 143)
+        # A resume and a Codex session return through the same reading of the host's status.
+        record = session.prepare(self.root, 'codex', self.snapshot, [])
+        session.observe_and_pin(self.root, record, 'signalled-session', {'method': 'test-control'})
+        def a_thread_was_made(command, argv, state_root, record, cwd, env):
+            record['session_id'] = 'started-session'
+
+        with mock.patch.object(session.subprocess, 'call', return_value=-15), \
+                mock.patch.object(session, 'validate_codex_hooks'), \
+                mock.patch.object(session, 'create_codex_session', side_effect=a_thread_was_made), \
+                mock.patch.object(session, 'compose_argv', return_value=[]), \
+                contextlib.redirect_stderr(io.StringIO()):
+            resumed = session.launch('codex', [], self.root, 'codex', {}, resume_id='signalled-session')
+            started = session.launch('codex', [], self.root, 'codex', self.snapshot, self.root, {})
+        self.assertEqual((resumed, started), (143, 143))
+
+    @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root reads where the mode forbids it')
+    def test_recovery_passes_over_a_record_it_cannot_read_and_says_why(self):
+        # One activation whose journal cannot be read, or holds no JSON, is that activation's
+        # trouble: a launch of either host lists it as pending with the reason and goes on.
+        native = self.root / 'native'
+        env = {'CLAUDE_CONFIG_DIR': str(native), 'PATH': os.environ.get('PATH', '')}
+        activations = self.root / 'runtime/activations'
+        for name, damage, reason in (
+                ('unreadable', lambda journal: journal.chmod(0o000), 'PermissionError'),
+                ('no JSON', lambda journal: journal.write_text('{"intent_id": '), 'JSONDecodeError')):
+            with self.subTest(name):
+                record = session.prepare(self.root, 'claude', self.snapshot, [])
+                journal = activations / record['intent_id'] / 'journal.json'
+                damage(journal)
+                try:
+                    for host in ('claude', 'codex'):
+                        with contextlib.redirect_stderr(io.StringIO()) as captured:
+                            result = session.recover_activations(self.root, host=host, env=env)
+                        self.assertEqual(result, {'pinned': [], 'pending': [record['intent_id']]})
+                        self.assertIn(f"activation {record['intent_id']} remains pending: {reason}",
+                                      captured.getvalue())
+                finally:
+                    shutil.rmtree(journal.parent)
+
+    def test_recovery_passes_over_a_codex_activation_whose_working_directory_is_gone(self):
+        # The app server cannot start in a folder that is gone. The system's error is that
+        # activation's reason to stay pending, and later Codex launches go on.
+        gone = self.root / 'gone'
+        gone.mkdir()
+        record = session.prepare(self.root, 'codex', self.snapshot, [], gone.resolve())
+        record['requested_session_id'] = 'thread-of-a-removed-folder'
+        session.atomic_json(self.root / 'runtime/activations' / record['intent_id'] / 'journal.json', record)
+        gone.rmdir()
+        protocol = session.codex_protocol_for(session.__file__)
+        with mock.patch.object(protocol, 'ensure_schema'), \
+                contextlib.redirect_stderr(io.StringIO()) as captured:
+            result = session.recover_activations(self.root, command=sys.executable, host='codex',
+                                                 env={'PATH': os.environ.get('PATH', '')})
+        self.assertEqual(result, {'pinned': [], 'pending': [record['intent_id']]})
+        self.assertIn(f"activation {record['intent_id']} remains pending: FileNotFoundError", captured.getvalue())
+
+    def test_recovery_passes_an_activation_its_owner_closed_while_it_was_pinned(self):
+        # The journal is rewritten while its owner removes the activation: the write finds no
+        # folder. The record is gone with its owner's consent and is nothing to report.
+        native = self.root / 'native'
+        env = {'CLAUDE_CONFIG_DIR': str(native), 'PATH': os.environ.get('PATH', '')}
+        closed = session.prepare(self.root, 'claude', self.snapshot, [])
+        closed.update(state='HOST_OBSERVED', session_id='observed-session', evidence={'method': 'test-control'})
+        folder = self.root / 'runtime/activations' / closed['intent_id']
+        session.atomic_json(folder / 'journal.json', closed)
+
+        def the_owner_closes_it_first(*args, **kwargs):
+            shutil.rmtree(folder)
+            raise FileNotFoundError(errno.ENOENT, 'No such file or directory', str(folder / 'journal.json'))
+
+        with mock.patch.object(session, 'observe_and_pin', side_effect=the_owner_closes_it_first), \
+                contextlib.redirect_stderr(io.StringIO()) as captured:
+            result = session.recover_activations(self.root, host='claude', env=env)
+        self.assertEqual(result, {'pinned': [], 'pending': []})
+        self.assertEqual(captured.getvalue(), '')
+
     def test_pinned_snapshot_mutation_is_refused_before_resume(self):
         record = session.prepare(self.root, 'codex', self.snapshot, [])
         session.observe_and_pin(self.root, record, 'snapshot-session', {'method': 'test-control'})

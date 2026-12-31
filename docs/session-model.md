@@ -116,6 +116,17 @@ for the link stays pending on each later launch of Claude, also once the link le
 where the session wrote no transcript. A removal that deletes the record and fails on its
 folder closes the activation and leaves the empty folder.
 
+The record is the launcher's and the session is the person's. Where the launcher cannot
+keep the record while Claude runs, as when the pin cannot be written or the working
+directory the session started in has become a link, it stops looking and Claude runs to
+its own end; the launcher says what failed once Claude has exited, and the activation
+stays pending for a later launch. A failure in the record after the host has exited is
+reported the same way. Either way the launch returns the host's exit status, and for a
+host a signal ended that is 128 plus the signal's number, as a shell reports it. The
+pending check passes over an activation it cannot process: a journal it cannot read or
+parse, a pin it cannot write, or a Codex working directory that is gone leaves that
+activation pending with the reason on stderr, and the session starts.
+
 Real-host probes cover Codex and Claude first-turn delivery,
 including instructions propagation to a launcher-generated Claude workhorse. Claude
 resume restores the pin's exact environment provenance rather than changing an unset
