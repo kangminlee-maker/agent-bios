@@ -8401,16 +8401,27 @@ def _toml_key(segment: str) -> str:
     """
     if segment and all((c.isascii() and c.isalnum()) or c in "-_" for c in segment):
         return segment
-    return json.dumps(segment, ensure_ascii=False)
+    return _toml_str(segment)
 
 
 def _toml_str(value: str) -> str:
-    """Deterministic TOML string: JSON escaping is a valid TOML basic string."""
-    return json.dumps(value, ensure_ascii=False)
+    """Deterministic TOML string: JSON escaping is a valid TOML basic string, once DEL is
+    escaped."""
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def _toml_str_list(values: list[str]) -> str:
     return "[" + ", ".join(_toml_str(v) for v in values) + "]"
+
+
+def _toml_argument(value: str | list[str]) -> str:
+    """The TOML of one `-c` value, in ASCII: a system hands an argument over in its locale's
+    encoding, which need not hold the character. TOML's own escapes, because JSON spells a
+    character past U+FFFF, an emoji for one, as two halves TOML refuses, and Codex takes a
+    value that is not TOML as the characters it is written with."""
+    written = _toml_str(value) if isinstance(value, str) else _toml_str_list(value)
+    return re.sub(r"[^\x00-\x7f]", lambda found: (
+        f"\\u{ord(found[0]):04x}" if ord(found[0]) < 0x10000 else f"\\U{ord(found[0]):08x}"), written)
 
 
 def _render_registration(answers: dict[str, Any]) -> str:
@@ -9426,7 +9437,7 @@ def _toml_scalar(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, str):
-        return json.dumps(value, ensure_ascii=False)
+        return _toml_str(value)
     if isinstance(value, int):
         return str(value)
     if isinstance(value, float):
@@ -12054,7 +12065,7 @@ def run_contract(
     # disambiguation above can generate a name no author wrote, and a reader who cannot see
     # it cannot tell which server a tool call reached.
     #
-    # Rendered from the whole triple, quoted as JSON, because reconciling this against argv
+    # Rendered from the whole triple, quoted as argv quotes it, because reconciling the two
     # is the point: a command or an argument carrying a space would otherwise read as two.
     # Empty on every route that registers nothing, which includes every legacy one.
     registrations = (
@@ -12064,7 +12075,7 @@ def run_contract(
     mcp_clause = ""
     if registrations:
         rendered = "; ".join(
-            f"{name} = {json.dumps(command)} {json.dumps(server_args)}"
+            f"{name} = {_toml_argument(command)} {_toml_argument(server_args)}"
             for name, command, server_args in registrations
         )
         mcp_clause = (
@@ -12083,12 +12094,12 @@ def run_contract(
     # Codex only, because this is where the divergence is: `claude_agents` derives its
     # descriptions from the tier, model and effort the `tiers:` clause already states, so
     # nothing an author writes reaches claude's `--agents` without passing through that
-    # clause. The paths are rendered whole, quoted as JSON, because reconciling this
+    # clause. The paths are rendered whole, quoted as argv quotes them, because reconciling this
     # against argv is the point.
     child_clause = ""
     if plan["delegation"] and plan["host"] == "codex":
         rendered_children = "; ".join(
-            f"{tier} = {json.dumps(description)} at {json.dumps(str(path))}"
+            f"{tier} = {_toml_argument(description)} at {_toml_argument(str(path))}"
             for tier, description, path, _ in (
                 child_agent_registrations(plan)
                 if child_registrations is None
@@ -12549,7 +12560,7 @@ def project_args(plan: dict[str, Any], materialize_agents: bool = True) -> list[
         args = [
             "--model", main["model"],
             "-c", f'model_reasoning_effort="{main_effort}"',
-            "-c", f"developer_instructions={json.dumps(contract)}",
+            "-c", f"developer_instructions={_toml_argument(contract)}",
             "-c", f"features.multi_agent={'true' if plan['delegation'] else 'false'}",
         ]
         # A model can select V2 independently of the legacy switch. An explicitly
@@ -12569,14 +12580,14 @@ def project_args(plan: dict[str, Any], materialize_agents: bool = True) -> list[
                 plan, materialize_agents, child_registrations
             ).items():
                 args += [
-                    "-c", f"agents.{tier}.description={json.dumps(description)}",
-                    "-c", f"agents.{tier}.config_file={json.dumps(str(path))}",
+                    "-c", f"agents.{tier}.description={_toml_argument(description)}",
+                    "-c", f"agents.{tier}.config_file={_toml_argument(str(path))}",
                 ]
         for name, command, server_args in mcp_registrations:
             args += [
                 "-c", f"mcp_servers.{name}.enabled=true",
-                "-c", f"mcp_servers.{name}.command={json.dumps(command)}",
-                "-c", f"mcp_servers.{name}.args={json.dumps(server_args)}",
+                "-c", f"mcp_servers.{name}.command={_toml_argument(command)}",
+                "-c", f"mcp_servers.{name}.args={_toml_argument(server_args)}",
             ]
         return args
     args = ["--model", main["model"]]

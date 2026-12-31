@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import uuid
 import unicodedata
 
@@ -492,7 +493,7 @@ def replace_developer(argv, text):
             continue
         result.append(token)
         index += 1
-    return [*result, '-c', 'developer_instructions=' + json.dumps(text), *tail]
+    return [*result, '-c', 'developer_instructions=' + _toml_value(text), *tail]
 
 
 def instruction_value(argv, host):
@@ -502,7 +503,11 @@ def instruction_value(argv, host):
         return '\n\n'.join(values)
     for i, a in enumerate(argv[:-1]):
         if a in ('-c', '--config') and argv[i + 1].startswith('developer_instructions='):
-            return json.loads(argv[i + 1].split('=', 1)[1])
+            try:
+                return tomllib.loads('v = ' + argv[i + 1].split('=', 1)[1])['v']
+            except tomllib.TOMLDecodeError as exc:
+                raise SessionError(f'the developer_instructions of this launch are not TOML, so Codex would '
+                                   f'not read them as text: {exc}') from exc
     return ''
 
 
@@ -546,9 +551,15 @@ def _codex_hook_config(snapshot):
 
 
 def _toml_value(value):
-    """Serialize the JSON values used by hook config as TOML inline values."""
+    """The TOML of one `-c` value: the instruction text, or the JSON values used by hook config. It
+    is ASCII, since a system hands an argument over in its locale's encoding, which need not hold the
+    character. TOML's own escapes, because JSON spells a character past U+FFFF, an emoji for one, as
+    two halves TOML refuses, and Codex takes a value that is not TOML as the characters it is written
+    with."""
     if isinstance(value, str):
-        return json.dumps(value, ensure_ascii=False)
+        return re.sub('[^\x00-\x7e]', lambda found: (
+            f'\\u{ord(found[0]):04x}' if ord(found[0]) < 0x10000 else f'\\U{ord(found[0]):08x}'),
+            json.dumps(value, ensure_ascii=False))
     if isinstance(value, bool):
         return str(value).lower()
     if isinstance(value, (int, float)):

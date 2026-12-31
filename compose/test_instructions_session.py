@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import types
 import unittest
 import uuid
@@ -210,6 +211,22 @@ class PinTests(unittest.TestCase):
         self.assertIn('features.multi_agent=true', result)
         self.assertEqual(result.count('developer_instructions="new"'), 1)
         self.assertNotIn('--config=developer_instructions="old"', result)
+
+    def test_a_codex_value_is_toml_that_reads_back_as_the_text(self):
+        # Codex reads a -c value as TOML and takes one that is not TOML as the characters it is
+        # written with, so one character TOML refuses costs the session its whole instruction text.
+        # The value is ASCII, since a system hands an argument over in its locale's encoding.
+        text = '한글 — 🔬 "quoted" \\ud83d \\ back\ttab\n\x7f\x01 end'
+        result = session.replace_developer(['--model', 'm'], text)
+        self.assertEqual(tomllib.loads('v = ' + result[-1].split('=', 1)[1])['v'], text)
+        self.assertEqual(session.instruction_value(result, 'codex'), text)
+        value = {'command': text, text: [text, 1, True]}
+        written = session._toml_value(value)
+        self.assertEqual(tomllib.loads('v = ' + written)['v'], value)
+        self.assertTrue(result[-1].isascii() and written.isascii())
+        # A folder name the locale cannot decode is held as a lone surrogate, which no TOML spells.
+        with self.assertRaisesRegex(session.SessionError, 'developer_instructions .* not TOML'):
+            session.instruction_value(session.replace_developer([], 'at /home/caf\udce9/x'), 'codex')
 
     def test_private_codex_cwd_overrides_fail_before_projection_or_native_access(self):
         forms = (["--cd", "/other-project"], ["--cd=/other-project"], ["-C", "/other-project"],

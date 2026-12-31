@@ -151,7 +151,7 @@
       "channels": {
         "password_database": [
           {
-            "line": 160,
+            "line": 161,
             "guarded_by": "HOME",
             "reason": "The read is `pwd.getpwuid(os.getuid()).pw_dir`, reached only inside `if home is None:` where `home = env.get('HOME')`. The run always hands this writer HOME, so the branch is unreachable for a confined run — and the value is used to BUILD A LOOKUP PATTERN for Claude's own user-scope instruction files, not a destination. Established from the source, which is the only way this one can be established: running the writer against a real HOME to see where it lands is the accident this whole unit exists to prevent."
           }
@@ -301,7 +301,7 @@
       "writes_without_override": "install_roots",
       "fixed_roots": [
         {
-          "derived_at_line": 10390,
+          "derived_at_line": 10401,
           "root": "INSTRUCTIONS_STATUS_PATH = pathlib.Path("
         }
       ],

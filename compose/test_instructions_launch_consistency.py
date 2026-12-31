@@ -203,6 +203,37 @@ class ReviewWrapperResolutionTests(unittest.TestCase):
             "codex-helm": launcher.cross_helm_command({"review_host": "codex"}),
         }
 
+    def test_every_codex_value_is_toml_where_a_path_or_a_description_holds_an_emoji(self):
+        # Codex takes a -c value that is not TOML as the characters it is written with, and a
+        # system hands an argument over in its locale's encoding, so each value is ASCII. The
+        # contract states each path and description as the argument beside it spells it.
+        odd = 'lab 🔬 한글 \x7f'
+        with tempfile.TemporaryDirectory() as temporary:
+            templates = Path(temporary) / 'agents 🔬'
+            templates.mkdir()
+            for tier in ('frontier', 'workhorse', 'sweep'):
+                (templates / f'{tier}.toml').write_text(f'description = "{tier} {odd[:-1]}\\u007f"\n', encoding='utf-8')
+            profile = (fixtures.SOURCE / 'launch/agent-launch.toml').read_text(encoding='utf-8')
+            self.assertIn('"${CODEX_HOME}/agents/', profile)
+            config = Path(temporary) / 'profiles.toml'
+            config.write_text(profile.replace('"${CODEX_HOME}/agents/', f'"{templates.as_posix()}/'), encoding='utf-8')
+            servers = [('gate', f'/{odd}/server', ['--at', odd])]
+            with mock.patch.dict(os.environ, {'XDG_CACHE_HOME': str(Path(temporary) / 'cache 🔬')}), \
+                    mock.patch.object(launcher, 'review_mcp_servers', return_value=servers):
+                plan = launcher.build_plan(launcher.load_config(config), 'codex', 'balanced')
+                argv = launcher.project_args(plan, materialize_agents=False)
+        written = dict(argv[i + 1].split('=', 1) for i, word in enumerate(argv) if word == '-c')
+        self.assertEqual([key for key, value in written.items() if not value.isascii()], [])
+        read = {key: tomllib.loads('v = ' + value)['v'] for key, value in written.items()}
+        self.assertEqual((read['mcp_servers.gate.command'], read['mcp_servers.gate.args']), tuple(servers[0][1:]))
+        contract = read['developer_instructions']
+        self.assertIn(f"gate = {written['mcp_servers.gate.command']} {written['mcp_servers.gate.args']}", contract)
+        for tier in ('frontier', 'workhorse', 'sweep'):
+            self.assertEqual(read[f'agents.{tier}.description'], f'{tier} {odd}')
+            self.assertIn('cache 🔬', read[f'agents.{tier}.config_file'])
+            self.assertIn(f"{tier} = {written[f'agents.{tier}.description']} at "
+                          f"{written[f'agents.{tier}.config_file']}", contract)
+
     def test_private_review_adapters_win_over_native_decoys(self):
         with mock.patch.dict(os.environ, self.env, clear=True):
             actual = self.resolved()
