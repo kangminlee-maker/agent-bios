@@ -83,51 +83,6 @@ Alternatives:
 4. **Expose an explicit cleanup path.** Add a command that lists evidence-less intents and
    forgets a named one. Risk: the operator must know the command exists.
 
-## F-33 — a forked Codex thread's activation pins no transcript until a fork's naming is measured
-
-A Codex activation resolves the rollout the host wrote in two steps, and since review X round 2
-both steps go through one test (`_rollout_of_thread` in `compose/instructions_session.py`): the
-candidate must lie inside the resolved configured home's sessions tree, have one link, and carry
-exactly one id in its name, that id being this thread's. The host's index row is an association
-by itself, but it carries only a path, so it is held to the same test — and a rollout the host
-names with two ids, which is how a fork is written (`rollout-<when>-<parent>-fork-<child>.jsonl`),
-is refused by the single-id rule.
-
-The effect is a class of sessions, not an edge case: every activation of a thread the host forked
-records `rollout_path: null`, `rollout_id: null`, `rollout_method: "rollout_unresolved"`, with both
-attempts named on stderr. To the inventory that pin reads `rollout_unresolved` on its own
-`--pin` evidence path, and the rollout itself, which no pin then names, reads `unpinned` or
-`rollout_unmatched` depending on the state's other pins. Nothing is wrongly attributed; a forked
-session's selection and delivery are simply unknown.
-
-This follows D-20261111-18c350 deliberately — a path is not an association, and a wrong join
-attributes one session's delivered bytes to another — and the refusal is the safe direction. What
-is not established is the premise the rule rests on for forks: which of a fork name's two ids is
-the thread the row answers for. Evidence (the lead's independent reproduction over
-`062b76d..49477a0`, 2026-11-11): the probe `index_row_fork_named_file` resolves `index` on
-6bdb4db, where the index step took the last id of the name, and resolves nothing on acc301c and
-49477a0. No measurement of a real fork exists; the 2026-11-11 measurement under a temporary
-`CODEX_HOME` covered a new unforked thread only.
-
-Closing it needs that measurement on the installed host: what the host names a fork's rollout,
-whether the file's `session_meta.id` is the fork's own thread id or the parent's, and whether the
-index row for a forked thread points at the fork's file or the parent's. Then one of these:
-
-1. **Admit the fork shape in the index step only.** The row is the association, so take the path
-   it names and read the id from the fork position of the name. Risk: it rests entirely on the
-   naming convention being stable and on the fork position being the thread the row answers for;
-   if either is wrong the join is silent and wrong, which is the failure this rule exists to
-   prevent.
-2. **Admit it in both steps.** A fork-named path from `thread.path` is this thread's by the same
-   reading. Risk: the same, plus `thread.path` carries no association at all, so a stale path to
-   a fork of another thread would be accepted on its name alone.
-3. **Carry the row's claim as a weaker evidence kind.** Resolve the fork's path but record it as
-   its own `rollout_method`, so a reader can tell a name-agreed join from a row-only one. Risk: a
-   new evidence grade that no current reader distinguishes, which reads as a join until every
-   consumer is taught the difference.
-4. **Leave it refused and say so to the user.** Keep the rule and name the fork case in the
-   activation's message, so a forked session's owner knows why its pin records no transcript.
-   Risk: a whole class of sessions stays unknown for as long as nobody measures the naming.
 ---
 
 ## F-32 — two of C2's thirteen calls had their structured output refused inside the host
@@ -200,7 +155,7 @@ Found by the first three-day run of 2026-11-14 (S3's dry measure). S2 holds a wi
 `views.make_window`'s measure: the packet's fixed overhead, the window's text, and the omission list at its
 longest. Two parts of the packet S3 really builds are still not in it: the call id, whose length follows the run
 id and the view's file name, and the list of expected observations due (`stage_read.expected_text`), which S2
-cannot know. Both fit only in what the fixed overhead leaves over (`packet.py --self-test` prints the room; 449
+cannot know. Both fit only in what the fixed overhead leaves over (`packet.py --self-test` prints the room; 975
 bytes for a read packet with a 13-character call id).
 
 Reach: a window cut to within that room of the bound, in a run with long view names or with observations due.
@@ -547,24 +502,10 @@ Alternatives:
 - On Windows start the CLI in a job object that ends with the runner.
 - On every platform have a runner remove reviewer folders older than a day when it starts.
 
-## F-57 — a profile that configures one host fails when private instructions are on
-
-`launch/agent-launch.py` `main` sets `config["hosts"]["codex"]["agent_templates"]` whenever private
-instructions are enabled, before it knows which hosts the profile configures. A profile with no `[hosts.codex]`
-table ends there with `KeyError: 'codex'` on a Claude launch, a dry run included. A profile with no
-`[hosts.claude]` table launches on Codex. So with private instructions on, the deep route's handling of an
-other host that is not configured (reviewers on the session's family, with the cause shown) is reached from
-a profile that configures Codex alone and not from one that configures Claude alone.
-
-Alternatives:
-
-- Set the templates only where the profile has that host.
-- Refuse a profile without both hosts when it is loaded, with a diagnostic that names the missing table.
-
 ## F-58 — the receipt chain's real mode picks the adapter by the launch host
 
 `gates/check-receipt-chain.py --real` asks `host_dispatch_command` for the host of the first covering launch,
-while the launcher picks a method's mechanism by the host of its binding (`review_mechanism`). For a
+while the launcher picks a method's mechanism by the host of its binding (`derive_review_mechanism`). For a
 cross-family row the two differ, so the real mode can call a chainable method unchainable or chain it through
 the other host's adapter. The gate runs the offline mode, which pins a stub to the plan's seat.
 
@@ -766,19 +707,18 @@ Alternatives:
 - The skill is left out of the listing for a main whose tier allows no reviewing setup.
 - It stays, with the fallback disclosed after the choice as now.
 
-## F-68 — four planted faults in the launcher pass the gate legs that cover them
+## F-68 — three planted faults in the launcher pass the gate legs that cover them
 
-One fault at a time on a23117d8, where the unplanted tree passed every leg named and a reversed occasion
-sentence failed `deep_review_surface`:
+One fault at a time on c240957c, 2026-12-31, where the unplanted tree passed `gates/check_parity.py`,
+which holds every leg named, and the Custom menu's own entries built once before its loop failed it:
 
-- The Custom menu's entries built once before its loop and not each time the menu is shown:
-  `deep_review_surface` and `launcher_module_api` pass. The gate rebuilds the selection with
-  `apply_review_plan` and does not drive `customize`.
+- The review entries of the Custom menu built once before its loop and not each time they are shown:
+  `deep_review_surface` and `launcher_module_api` pass. The gate drives `customize` through the review
+  entries once, and a list built before the loop serves that one showing.
 - A registered capability's command quoted when the profile is loaded: `deep_review_surface`,
   `launcher_review_contract` and `reviewer_runner` pass.
 - The warning about a reviewer's folder left behind withheld for a Claude reviewer that exited 0:
   `reviewer_runner` passes.
-- The profile path made absolute for the print option alone: the same three legs pass.
 
 Whether each fault changes what a session or a user sees was not run. A planted fault is run for the
 checks that guard the goal of the change in hand (D-20261227-4f4082), so these wait for a change to
@@ -787,16 +727,16 @@ their area.
 Alternatives:
 
 - Each leg is strengthened when its area is next changed.
-- All four are strengthened now.
+- All three are strengthened now.
 - It stays.
 
 ## F-69 — the override line references of the destinations table are stale
 
 `derived_at_line` in `session-distill/tables/destinations.json` is, in the table's own words, "for a
-reader; nothing reads it". In the row of `launch/agent-launch.py` at a23117d8 the six override
-references point at lines that hold other code: `AGENT_BIOS_UPDATE_CHECK_STATE` says 8712 and is read
-at 8728, `AGENT_LAUNCH_VERSION_FILE` says 8321 and is read at 8721. The `fixed_roots` reference, which
-`destinations.py` reads, is right.
+reader; nothing reads it". On c240957c 20 of the table's 35 override references point at lines that
+hold other code, all six in the row of `launch/agent-launch.py` among them: `AGENT_BIOS_UPDATE_CHECK_STATE`
+says 10355 where the derivation finds 10404, `AGENT_LAUNCH_VERSION_FILE` says 8337 where it finds 10397.
+The `fixed_roots` reference, which `destinations.py` reads, is right.
 
 Alternatives:
 
@@ -858,12 +798,14 @@ Alternatives:
 
 ## F-73 — saving a Custom preset needs the Codex child templates on a machine without Codex
 
-On a standalone installation whose profile holds both host tables, with the Codex CLI missing and
-no templates under the Codex home, Save in the Custom menu of a Claude session with delegation on
-is refused: "would write a preset that no longer builds on codex (cannot load Codex agent template
-…)". Start from the same menu launches. Save rebuilds the plan for each configured host and
-projects its arguments, which reads the templates of the host that is not there. A reviewer's run,
-on 3ac92f56 and on its parent.
+With private instructions off, on a profile that holds both host tables, with the Codex CLI missing
+and no templates under the Codex home, Save in the Custom menu of a Claude session with delegation
+on is refused: "would write a preset that no longer builds on codex (cannot load Codex agent
+template …)". Start from the same menu launches. Save rebuilds the plan for each configured host
+and projects its arguments, which reads the templates of the host that is not there. With private
+instructions on, which is how install sets the launcher up, the templates come from the store and
+Save goes through. A reviewer's run, on 3ac92f56 and on its parent; run both ways on c240957c,
+2026-12-31.
 
 Alternatives:
 
@@ -898,8 +840,8 @@ delegates.
 
 Alternatives:
 
-- The store's cleanup removes the folders no pin and no pending activation names, as it does for
-  snapshots.
+- A cleanup removes the folders no pin and no pending activation names. The store has none: nothing
+  removes a snapshot either.
 - It stays, and the size is what a change of instructions or preset adds.
 
 ## F-76 — excluding the global instructions is refused for every Windows path
@@ -950,7 +892,7 @@ Alternatives:
 Windows refuses to rename a folder while any program has a file inside it open, and a scanner opens a new
 file as its writer closes it. A launch of 0.21.6 on a Windows PC ended there: `the launch files could not be
 written at …: [WinError 5]`, at the rename that publishes its folder, while the snapshot and the release of
-the same installation, renamed after a pass over their files, went through. The four places that publish a
+the same installation, renamed after a pass over their files, went through. Four places that publish a
 folder by renaming it — the launch folder, the snapshot, the release, the Windows release — ask again for
 `RENAME_WAIT_S`, ten seconds, while nothing stands under the folder's name (`compose/host_platform.py`
 `rename_folder`), say what they wait for after two, and a launch still refused then names the rule in its
@@ -967,6 +909,9 @@ Not covered:
 
 - A program that keeps a file of the new folder open for longer than the wait. The launch stops and nothing
   is left under the folder's name.
+- The fifth place. An install that registers the app connection publishes its folder under
+  `runtime/app-bridges` by one rename that is not asked again (`compose/instructions_app.py` `register`),
+  so a refusal there ends the registration. Read from the code; not run on Windows.
 - The places that replace one file by renaming another over it. A scanner opens a file with sharing that
   lets its own rename through, and none of them was reported.
 - An installer of an earlier release that loads this release's store in its own process. It fails at the
@@ -979,6 +924,7 @@ Alternatives:
   a folder another one is still writing waits for it.
 - The launch folder is read back before it is renamed, as the snapshot and the release are, so that a
   scanner is done with its files by then.
+- The app connection publishes its folder through `rename_folder`, as the other four places do.
 - It stays.
 
 
@@ -1017,15 +963,21 @@ Not covered:
   run as typed all the same, and so does a person whose launch profile names another Codex program than
   the one `PATH` gives; `agent-launch codex` opens the launcher for both. A Codex that npm installed was
   not run: the stub host stands in the three files' place.
-- Shells without a connection: bash and fish, cmd.exe and Git Bash. Install says so and names
-  `agent-launch claude`. zsh is recognised by `$SHELL`, so a person whose login shell is another one and who
-  starts zsh by hand is told there is no connection; `agent-bios shell restore` connects them.
+- Shells without a connection: bash and fish, cmd.exe and Git Bash. On macOS and Linux install says so and
+  names `agent-launch claude`. On Windows install reports on the PowerShell connection whichever shell it
+  ran from (`ShellIntegration.supported`), so a person in cmd.exe or Git Bash reads that typing `claude`
+  alone in a new terminal opens the launcher, where `docs/advanced-launch.md` § Shell connection says
+  those two shells are told they have no connection. zsh is recognised by `$SHELL`, so a person whose
+  login shell is another one and who starts zsh by hand is told there is no connection;
+  `agent-bios shell restore` connects them.
 - A person's own `claude` or `codex` in zsh. The zsh connection takes the two names
   (`launch/agent-launch.zsh`): an alias of the person's under either name is turned off and a function is
   replaced, before each command, where the PowerShell block leaves a person's alias or function in
   control. The options the alias added and what the function did around the CLI no longer apply, and
-  nothing on the screen says so; `shell-shadow.log` under the state directory holds one line for each name
-  in each shell. Up to 0.21.6 only a person who asked for the connection met this, and an update now
+  nothing on the screen says so. `shell-shadow.log` in `~/.local/share/agent-bios`, wherever
+  `AGENT_BIOS_STATE_DIR` puts the state directory, holds one line for each name in each shell where the
+  alias or the function appears after the block has loaded; one that exists when the block loads is
+  taken with no line. Up to 0.21.6 only a person who asked for the connection met this, and an update now
   connects whoever has no choice recorded. `agent-bios shell remove` takes the connection out, and a new
   terminal has the alias or the function again.
 - A PC whose execution policy refuses scripts: `Restricted`, `AllSigned`, or no scope defined, which is how
@@ -1063,12 +1015,13 @@ Not covered:
   and the Windows bootstrap refresh the work environment without showing its output, so an update that
   connects a shell, or finds it turned off, prints nothing about it; `agent-bios shell` shows the state.
 - An install of an earlier release over a state directory that holds the off record. That release reads
-  any record as a receipt of a zsh connection and refuses with `shell connection receipt does not match
+  any record as a receipt of a zsh connection and refuses with `shell connection record does not match
   HOME/ZDOTDIR`; `agent-bios shell restore` of this release leaves a receipt it reads.
 
 Alternatives:
 
 - A connection for bash and fish, by the same block and record in their startup files.
+- On Windows, the line install prints names PowerShell as the shell the connection is in.
 - In zsh, leaving a name to the person's own alias or function where their startup files define it before
   the block, as the PowerShell block does: for a connection install makes by default alone, or for every
   connection. Weighed 2026-12-29 and not taken: the zsh connection keeps both names, and
@@ -1138,8 +1091,8 @@ Measured 2026-12-29 on Claude Code 2.1.358, Codex CLI 0.180.0 and both desktop a
   that option leaves out `config.toml` alone; a child role quoted the home file, the project file and its
   role file. The same call with the launcher's `balanced` text as its project file used 20,600 input
   tokens against 14,327 without it: about 6,300 a reading.
-- This repository's own `AGENTS.md`, 45,958 bytes, in `codex debug prompt-input`: the session holds it up
-  to byte 32,713 and nothing after. A 40,200-byte project file was delivered whole with
+- A project `AGENTS.md` of 45,958 bytes in `codex debug prompt-input`: the session holds it up to byte
+  32,713 and nothing after. A 40,200-byte project file was delivered whole with
   `project_doc_max_bytes = 65536` in the person's `config.toml`, with the same key after `-c`, and with
   it in a trusted project's `.codex/config.toml`; it stayed cut while the project was not trusted.
 
@@ -1190,7 +1143,8 @@ Not covered:
   host is gone.
 - A stop right after the record is replaced or removed leaves the record and a host's files apart:
   `status` says `off` while files stay, or `changed` for files never written.
-- Putting a file back after a failure is not preceded by a last read of it.
+- Putting one of the product's own files back after a failure is not preceded by a last read of it; a
+  person's file is read once more before it goes back.
 - A role under another name counts as naming a role file only where its `config_file` is spelled as
   recorded.
 - A recorded role of a tier this release has no more goes with a refresh even where the person
@@ -1212,8 +1166,6 @@ Not covered:
   setting that leaves the home file out for one process.
 - A capture taken before `use` from an `AGENTS.md` with no final line end reads as changed after `use`,
   which adds the line end; capture again.
-- A Codex session in this repository holds the first 32,713 bytes of its `AGENTS.md`; nothing here
-  raises `project_doc_max_bytes`.
 - No automated check starts either desktop app, and the versions of the two apps measured were not recorded.
 
 Alternatives:
@@ -1224,6 +1176,31 @@ Alternatives:
   instruction file or by leaving the block out of that session.
 - The launcher leaves the selection out of a Codex child's role file while the home file holds the same
   text.
-- This repository's `AGENTS.md` goes under the limit, or the launcher passes a higher
-  `project_doc_max_bytes` to a Codex session.
 - It stays.
+
+## F-81 — a failure in the launcher's own record-keeping ends a Claude that is running
+
+From the start of a new Claude session until its transcript is pinned, the launcher looks for the
+transcript and writes the pin every 0.15 seconds while Claude runs (`compose/instructions_session.py`
+`launch`). An exception raised there leaves the loop through its `finally`, which terminates the host.
+After the pin the loop only waits for the host. Run on c240957c, 2026-12-31, with a stand-in host that
+stays open for three seconds:
+
+- The recorded working directory replaced by a link while the host runs: the launch exits 2 with
+  `SessionError: session working directory is no longer canonical` while the host is open, and the host
+  does not reach its next line.
+- The activation folder made unwritable after the host wrote its transcript: the launch exits 1 with a
+  `PermissionError` traceback, and the host does not reach its next line.
+
+These are the second and third cases of F-66, met while the host is still open: there the launch returns
+another status than the host's, here the person's session ends. Claude writes its transcript with a
+session's first turn, so the second case falls just after the first message is sent. A real Claude was
+not run, and a failure of another kind in that write, a full disk among them, was not tried.
+
+Alternatives:
+
+- A failure there is reported once on stderr, the launcher stops looking and waits for the host, and the
+  activation stays for recovery.
+- The host is ended for a failure that makes the session's record wrong, the working directory's among
+  them, and waited for where the record could only not be written.
+- It stays: a session whose record cannot be kept does not run on.
