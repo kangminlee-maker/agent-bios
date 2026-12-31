@@ -13,8 +13,10 @@ from contextlib import closing
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
+import uuid
 from unittest import mock
 
 import instructions_session as session
@@ -582,6 +584,159 @@ class PinTests(unittest.TestCase):
                 link.symlink_to(old, target_is_directory=True)
                 self.assertEqual(session.recover_activations(self.root, env=env),
                                  {'pinned': [requested], 'pending': []})
+
+    def _aged(self, record, age):
+        """The journal of an activation, written as one made `age` seconds ago."""
+        record['created'] = time.time() - age
+        session.atomic_json(self.root / 'runtime/activations' / record['intent_id'] / 'journal.json', record)
+        return record
+
+    def _prepared_claude(self, native, age):
+        record = session.prepare(self.root, 'claude', self.snapshot, [], self.root.resolve(),
+                                 {'CLAUDE_CONFIG_DIR': str(native)})
+        record['requested_session_id'] = str(uuid.uuid4())
+        return self._aged(record, age)
+
+    def _recover(self, env, host='claude'):
+        with contextlib.redirect_stderr(io.StringIO()) as captured:
+            result = session.recover_activations(self.root, host=host, env=env)
+        return result, captured.getvalue()
+
+    def test_recovery_closes_an_old_activation_whose_session_wrote_nothing(self):
+        # The launcher was killed while its untouched Claude was open, so nothing closed the
+        # activation. A day on, the first launch of Claude closes it and says so once.
+        native = self.root / 'native'
+        env = {'CLAUDE_CONFIG_DIR': str(native)}
+        activations = self.root / 'runtime/activations'
+        (native / 'projects').mkdir(parents=True)
+        for name in ('an empty projects folder', 'projects without the session'):
+            with self.subTest(name):
+                if name.startswith('projects'):
+                    (native / 'projects/project').mkdir()
+                    (native / 'projects/project/another-session.jsonl').write_text('{}\n')
+                orphan = self._prepared_claude(native, 25 * 3600)
+                recent = self._prepared_claude(native, 3600)
+                result, err = self._recover(env)
+                self.assertEqual(result, {'pinned': [], 'pending': [recent['intent_id']]})
+                self.assertIn(f"activation {orphan['intent_id']} closed", err)
+                self.assertFalse((activations / orphan['intent_id']).exists())
+                self.assertEqual(self._recover(env), (result, ''))
+                shutil.rmtree(activations / recent['intent_id'])
+
+    def test_recovery_keeps_an_old_activation_a_transcript_may_belong_to(self):
+        # What the exit check keeps, age does not close: a transcript that is there and is
+        # refused, a configuration folder that is not the one recorded, a projects folder that
+        # cannot be listed, and a record of the other host or with no time in it. Nor does it
+        # close where the folder is out of reach, as on a volume that is not mounted, or where
+        # the record itself is refused.
+        native = self.root / 'native'
+        env = {'CLAUDE_CONFIG_DIR': str(native)}
+        activations = self.root / 'runtime/activations'
+
+        def refused(record):
+            trace = native / 'projects/project' / f"{record['requested_session_id']}.jsonl"
+            trace.parent.mkdir(parents=True)
+            trace.write_text(json.dumps({'sessionId': record['requested_session_id'], 'cwd': '/'}) + '\n')
+
+        def moved(record):
+            record['config_home'] = str(self.root / 'the-folder-it-started-in')
+
+        def unlisted(record):
+            (native / 'projects').rmdir()
+            (native / 'projects').write_text('not a folder')
+
+        def codex(record):
+            record['host'] = 'codex'
+            record['environment'] = session.environment_provenance('codex', {'CODEX_HOME': str(native)})
+
+        def untimed(record):
+            record.pop('created')
+
+        def no_folder_recorded(record):
+            record.pop('config_home')
+
+        def unmounted(record):
+            shutil.rmtree(native)
+
+        def mount_point_left(record):
+            shutil.rmtree(native / 'projects')
+
+        def refused_choice(record):
+            record['include_global_instructions'] = False
+
+        def refused_id(record):
+            record['requested_session_id'] = '../x'
+
+        for change in (refused, moved, unlisted, codex, untimed, no_folder_recorded, unmounted, mount_point_left,
+                       refused_choice, refused_id):
+            with self.subTest(change.__name__):
+                (native / 'projects').mkdir(parents=True)
+                record = self._prepared_claude(native, 25 * 3600)
+                change(record)
+                session.atomic_json(activations / record['intent_id'] / 'journal.json', record)
+                result, _ = self._recover(env, host=record['host'])
+                self.assertEqual(result, {'pinned': [], 'pending': [record['intent_id']]})
+                shutil.rmtree(activations / record['intent_id'])
+                shutil.rmtree(native, ignore_errors=True)
+
+    def test_recovery_closes_an_old_activation_once_its_configuration_link_is_back(self):
+        # Kept at the exit because the link led elsewhere, and that session wrote nothing.
+        old, new, link = self.root / 'profile-a', self.root / 'profile-b', self.root / 'config-link'
+        for folder in (old, new):
+            (folder / 'projects').mkdir(parents=True)
+        link.symlink_to(old, target_is_directory=True)
+        env = {'CLAUDE_CONFIG_DIR': str(link)}
+        record = self._prepared_claude(link, 25 * 3600)
+        link.unlink()
+        link.symlink_to(new, target_is_directory=True)
+        self.assertEqual(self._recover(env)[0], {'pinned': [], 'pending': [record['intent_id']]})
+        link.unlink()
+        link.symlink_to(old, target_is_directory=True)
+        self.assertEqual(self._recover(env)[0], {'pinned': [], 'pending': []})
+
+    def test_an_open_session_outlives_the_closing_of_its_activation(self):
+        # A session left open and untouched for over a day, whose launcher still runs, when
+        # another launch closes its activation. Its first turn makes the record again and pins
+        # it; left untouched to its end, its launcher finds the activation closed.
+        native = self.root / 'native'
+        env = {'CLAUDE_CONFIG_DIR': str(native), 'PATH': os.environ.get('PATH', '')}
+        activations = self.root / 'runtime/activations'
+        for used in (True, False):
+            with self.subTest(used=used):
+                (native / 'projects').mkdir(parents=True)
+                class OpenClaude:
+                    returncode = None
+
+                    def __init__(child, args, cwd, env):
+                        child.requested, child.polls = args[args.index('--session-id') + 1], 0
+
+                    def poll(child):
+                        child.polls += 1
+                        if child.polls == 1:
+                            journal, = activations.glob('*/journal.json')
+                            self._aged(json.loads(journal.read_text()), 25 * 3600)
+                            self.assertEqual(session.recover_activations(self.root, host='claude', env=env),
+                                             {'pinned': [], 'pending': []})
+                            self.assertFalse(journal.parent.exists())
+                            if used:
+                                trace = native / 'projects/project' / f'{child.requested}.jsonl'
+                                trace.parent.mkdir(parents=True)
+                                trace.write_text(json.dumps({'sessionId': child.requested,
+                                                             'cwd': str(self.root.resolve())}) + '\n')
+                        if child.polls == 3:
+                            child.returncode = 0
+                        return child.returncode
+
+                with mock.patch.object(session.subprocess, 'Popen', OpenClaude):
+                    status, err = self._launch_fresh_claude('fake-claude', env)
+                self.assertEqual(status, 0)
+                self.assertNotIn('could not be', err)
+                journals = [json.loads(journal.read_text()) for journal in activations.glob('*/journal.json')]
+                self.assertEqual([journal['state'] for journal in journals], ['PINNED'] if used else [])
+                if used:
+                    session.read_pin(self.root, 'claude', journals[0]['session_id'])
+                    shutil.rmtree(activations / journals[0]['intent_id'])
+                    shutil.rmtree(native)
 
     def test_recovery_passes_an_activation_another_launcher_closed(self):
         # Two launchers at once: one lists the activations, the other closes its untouched

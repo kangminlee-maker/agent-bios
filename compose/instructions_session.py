@@ -1374,19 +1374,36 @@ def _claude_transcript_may_exist(record, env):
     return False
 
 
+# How old an activation is before recovery closes it for want of a transcript. A younger one may be a
+# session another launcher has open and nobody has typed in yet. An older one may be too: its launcher
+# writes the record again when it pins the session, and one whose launcher is gone gets no pin.
+UNTOUCHED_AFTER = 24 * 3600
+
+
+def _left_untouched(record, env):
+    """Whether an activation with no evidence is an old one of a Claude session that wrote nothing, as
+    a launcher that was killed leaves behind. It is the check a launch makes when Claude exits, and the
+    folder of the transcripts has to be there: a volume that is not mounted holds none either."""
+    created = record.get('created')
+    if not isinstance(created, (int, float)) or time.time() - created < UNTOUCHED_AFTER:
+        return False
+    # A record that names no folder, or another than the one reached now, stops at the first question.
+    return not _claude_transcript_may_exist(record, env) and (pathlib.Path(record['config_home']) / 'projects').is_dir()
+
+
 def _recover_activation(state_root, record, command, host, env):
-    """Pin one listed activation that is not pinned yet: the session id it is pinned under, or None
-    where it stays pending."""
+    """Pin one listed activation that is not pinned yet, or close it where its session wrote nothing:
+    'pinned', 'closed', or 'pending' where it stays."""
     try:
         recorded_cwd(record)
         native_env = restore_environment(record, env)
         _record_instruction_choice(record, native_env, check_paths=False)
     except SessionError as exc:
         print(f"agent-bios: activation {record['intent_id']} remains pending: {exc}", file=sys.stderr)
-        return None
+        return 'pending'
     if record['state'] == 'HOST_OBSERVED':
         observe_and_pin(state_root, record, record['session_id'], record['evidence'])
-        return record['session_id']
+        return 'pinned'
     evidence = None
     requested = record.get('requested_session_id')
     if requested and record['host'] == 'claude':
@@ -1394,6 +1411,13 @@ def _recover_activation(state_root, record, command, host, env):
             evidence = claude_evidence(record, env)
         except SessionError as exc:
             print(f"agent-bios: activation {record['intent_id']} remains pending: {exc}", file=sys.stderr)
+            return 'pending'
+        if not evidence and _left_untouched(record, env):
+            intents, _ = session_paths(state_root)
+            shutil.rmtree(intents / record['intent_id'])
+            print(f"agent-bios: activation {record['intent_id']} closed: its Claude session was started over "
+                  "a day ago and has no transcript.", file=sys.stderr)
+            return 'closed'
     elif requested and record['host'] == 'codex' and host == 'codex' and command:
         validate_session_id(requested)
         try:
@@ -1409,9 +1433,9 @@ def _recover_activation(state_root, record, command, host, env):
         except SessionError as exc:
             print(f"agent-bios: activation {record['intent_id']} remains pending: {exc}", file=sys.stderr)
     if not evidence:
-        return None
+        return 'pending'
     observe_and_pin(state_root, record, requested, evidence)
-    return requested
+    return 'pinned'
 
 
 def recover_activations(state_root, command=None, host=None, env=None):
@@ -1420,7 +1444,8 @@ def recover_activations(state_root, command=None, host=None, env=None):
     One record's trouble is that record's. A journal that cannot be read or holds no JSON, and
     a record that cannot be pinned (a working directory that is gone, a pin that cannot be written
     or belongs to another activation, a snapshot that is missing or was edited), stays pending with
-    the reason on stderr, and the launch goes on to its own work."""
+    the reason on stderr, and the launch goes on to its own work. An old activation of a Claude
+    session that wrote nothing is closed."""
     env = dict(os.environ if env is None else env)
     intents, _ = session_paths(state_root)
     result = {'pinned': [], 'pending': []}
@@ -1446,21 +1471,21 @@ def recover_activations(state_root, command=None, host=None, env=None):
         if record.get('state') not in ('PREPARED', 'HOST_OBSERVED'):
             continue
         try:
-            pinned = _recover_activation(state_root, record, command, host, env)
+            outcome = _recover_activation(state_root, record, command, host, env)
         except (OSError, RuntimeError, ValueError) as exc:
             try:
                 path.lstat()
             except FileNotFoundError:
-                # The other point where a record can vanish: its owner removed the activation
-                # while the journal was being rewritten here, and that is the end of the record.
+                # The other point where a record can vanish: its owner or another launch removed
+                # the activation while it was handled here, and that is the end of the record.
                 continue
             except OSError:
                 pass
             print(f"agent-bios: activation {intent_id} remains pending: {type(exc).__name__}: {exc}", file=sys.stderr)
-            pinned = None
-        if pinned:
-            result['pinned'].append(pinned)
-        else:
+            outcome = 'pending'
+        if outcome == 'pinned':
+            result['pinned'].append(record['session_id'])
+        elif outcome == 'pending':
             result['pending'].append(intent_id)
     return result
 
@@ -1524,7 +1549,9 @@ def _settle_exited_claude(state_root, record, requested_id, env):
     intents, _ = session_paths(state_root)
     folder = intents / record['intent_id']
     try:
-        shutil.rmtree(folder)
+        # Another launch may have closed it already, as an old one (_left_untouched).
+        if os.path.lexists(folder):
+            shutil.rmtree(folder)
     except OSError as exc:
         try:
             (folder / 'journal.json').lstat()

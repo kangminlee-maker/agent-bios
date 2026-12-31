@@ -51,40 +51,6 @@ for different clauses. Any behavior experiment needs a bounded question and scop
 
 ---
 
-## F-18 — an activation orphaned by a killed launcher stays pending with no way out
-
-`claude_evidence` in `compose/instructions_session.py` accepts exactly one proof that a
-requested session became real: a native transcript at
-`<config home>/projects/<slug>/<session id>.jsonl`. Claude does not create that file until
-the user submits a first turn. `launch` handles the ordinary case: when the Claude child
-exits and no transcript entry exists for the requested session, it removes the activation
-directory, because nothing writes a transcript after the host exits. A transcript that exists
-but that `claude_evidence` refuses (a link, an unreadable file, another working directory)
-keeps the activation.
-
-The remaining case is a launcher that dies while Claude runs (killed terminal, `SIGKILL`).
-Its loop never sees the child exit, so the intent stays `PREPARED`. `recover_activations`
-cannot tell an orphaned intent whose Claude already exited untouched from one whose Claude
-is still running, applies no age test, and the journal's `created` field is read nowhere.
-Such an intent prints "activation(s) lack host evidence" on every later launch, and
-`_active_intents` in `compose/instructions_install.py` makes `uninstall` preserve the
-release directory. Removing the journal directory by hand is the only route.
-
-Alternatives:
-
-1. **Widen the evidence set.** Accept a host artifact that exists from session start, such
-   as the per-session environment directory. Risk: those paths answer to the host and to
-   hook configuration rather than to a contract agent-bios holds.
-2. **Retire an intent by age.** Read `created` and drop an evidence-less intent past a
-   threshold. Risk: the threshold is a judgement.
-3. **Record the child's process identity.** Store the Claude PID and start time in the
-   journal so recovery can see that the host is gone. Risk: a new journal field and a
-   platform-specific liveness probe for a rare path.
-4. **Expose an explicit cleanup path.** Add a command that lists evidence-less intents and
-   forgets a named one. Risk: the operator must know the command exists.
-
----
-
 ## F-32 — two of C2's thirteen calls had their structured output refused inside the host
 
 Found by WP-08e's reading of C2 (2026-11-10, the run's usage and call records, counts only). S3's window 8 of the
@@ -608,45 +574,7 @@ Alternatives:
    `claude agents --json`, and pin that session. Risk: two host output formats become a contract.
 3. **Keep the activation and recover by transcript.** Leave the activation pending when the host
    returned at once, and let recovery match a transcript by working directory and start time. Risk:
-   the match is a judgement, and F-18's orphan case widens.
-
-## F-63 — an activation kept for a moved configuration link stays pending for good
-
-When Claude exits with no transcript for the requested session and the configuration folder it reaches
-is not the one recorded at the start, `launch` keeps the activation (D-20261226-e6d2b3). Where that
-session wrote no transcript, nothing closes the activation afterwards: `recover_activations` finds no
-evidence for it and lists it as pending on each later launch of Claude, also once the link leads back
-to the recorded folder. Run with a stand-in host that moved the link and wrote nothing: the activation
-was pending on each recovery run after the link was put back. The cost is one line on stderr per launch
-and a retained snapshot.
-
-Alternatives:
-
-- Recovery closes a pending Claude activation when the folder reached equals the recorded one and holds
-  no entry for the session, as the exit check does.
-- A launcher option lists the pending activations and closes the ones the user names.
-- It stays: a session whose link moves under it and that writes nothing is rare.
-
-## F-64 — a transcript out of sight when Claude exits costs the session its activation
-
-The exit check compares the resolved path of the configuration folder with the recorded one and, where
-the two are equal, looks there for an entry named for the session. Equal paths do not show that the
-folder held the transcript throughout. A reviewer ran three cases with a stand-in host that wrote a
-transcript carrying the requested id and working directory: the folder renamed after the write, a link
-moved to a second folder and back with the write made while it led there, and a profile's shared
-`projects` link redirected after the write. In each the launch said Claude created no session, removed
-the activation and left no pin, and a resume was refused once the transcript was back in sight. Not run
-again here; whether Claude itself writes through a link that is redirected while it runs is not
-measured.
-
-Alternatives:
-
-- The journal records the folder's device and inode at the start and the exit check compares them too.
-  It covers the rename and not the link that returns.
-- The exit check stops closing, and recovery closes an activation at a later launch when the folder is
-  reached as recorded and holds no entry (F-63's first alternative), so a transcript that comes back
-  in sight in between is pinned.
-- It stays: each case needs the folder changed under a running session.
+   the match is a judgement, and the activation is closed a day later where nothing matches.
 
 ## F-67 — a menu entry or a skill listing offers a review the launch cannot run
 

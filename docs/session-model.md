@@ -105,15 +105,22 @@ requires the requested session ID and working directory in the same record. Othe
 directory targets, linked project folders and linked logs supply no evidence. An
 unverified activation stays pending and the next session can start. When Claude exits
 and no transcript entry exists for the requested session, the launcher closes that
-activation, so a session opened and closed untouched leaves no activation behind. Its
+activation, so a session opened and closed untouched leaves no activation behind. Where
+the launcher was killed before that, the first launch of Claude a day or more after the
+session started closes it by the same check, where the folder of the transcripts can be
+seen; a session still open then is recorded again
+at its first turn, as long as its launcher runs. Its
 launch files stay: they are named by what they hold, a later launch with the same
 instructions and preset uses them again, and nothing removes them. A launch or a
 resume that finds something else under that name stops and names the path; once its
 owner has moved it away, the next launch writes the folder again. The activation
 stays pending where the configuration folder is reached through a link that led elsewhere
 when the session started, and where the activation cannot be removed. An activation kept
-for the link stays pending on each later launch of Claude, also once the link leads back,
-where the session wrote no transcript. A removal that deletes the record and fails on its
+for the link stays pending on each later launch of Claude while the link leads elsewhere;
+once it leads back, the session is pinned if it wrote a transcript and its activation is
+closed after that day if it wrote none. The check sees the folders as they are when it
+runs: a transcript written where a link or a rename has since taken it out of sight does
+not keep its activation. A removal that deletes the record and fails on its
 folder closes the activation and leaves the empty folder.
 
 The record is the launcher's and the session is the person's. Where the launcher cannot
