@@ -80,7 +80,8 @@ and of PowerShell 7, and `claude` or `codex` typed alone in a new PowerShell win
 then opens the launcher. [Advanced launch](advanced-launch.md#shell-connection) says
 when install writes the block, what it leaves alone and how `agent-bios shell remove`
 and `agent-bios shell restore` turn it off and on. The Command Prompt and Git Bash
-have no connection; type `agent-launch claude` there.
+have no connection; type `agent-launch claude` in the first and `agent-launch.cmd claude`
+in Git Bash, which does not add `.cmd` to a name.
 
 The block is the one thing agent-bios installs that PowerShell reads as a script, so
 it is written only where the execution policy a new session will have runs local

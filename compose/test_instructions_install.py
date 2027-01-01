@@ -9,6 +9,7 @@ import json
 import instructions_install
 import instructions_session
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -17,8 +18,10 @@ import tempfile
 import unittest
 import unittest.mock
 
+from instructions_app import AppBridge
 from instructions_install import InstructionsInstaller, InstallError
-from instructions_transaction import TransactionPendingError, confirmed_release, guard_pending
+from instructions_store import InstructionsStore, InstructionsStoreError
+from instructions_transaction import TransactionError, TransactionPendingError, confirmed_release, guard_pending
 
 
 SOURCE = Path(__file__).resolve().parent.parent
@@ -142,6 +145,40 @@ class InstructionsInstallTests(_InstallerFixture):
                     self.assertIn("author-only path is not a private runtime payload: "
                                   + entry.rstrip("/"), str(raised.exception))
 
+    def test_a_relative_private_root_is_refused_with_the_path_it_stands_for(self) -> None:
+        home = self.state.parent
+        outside = {key: value for key, value in os.environ.items() if not key.startswith("AGENT_BIOS_")}
+        for name, value in (("AGENT_BIOS_STATE_DIR", "state"), ("AGENT_BIOS_INSTRUCTIONS_DIR", "../" + home.name + "/user"),
+                            ("AGENT_BIOS_CORPUS_DIR", "user")):
+            others = {key: kept for key, kept in self.env.items()
+                      if name == "AGENT_BIOS_STATE_DIR" or key != "AGENT_BIOS_INSTRUCTIONS_DIR"}
+            message = f"{name} must be an absolute path.*set it to {re.escape(str((home / value).resolve()))}$"
+            with self.subTest(name=name), contextlib.chdir(home):
+                with self.assertRaisesRegex(TransactionError, message):
+                    InstructionsInstaller(self.repo, {**others, name: value})
+                with unittest.mock.patch.dict(os.environ, {**outside, **others, name: value}, clear=True), \
+                        self.assertRaisesRegex(InstructionsStoreError, message):
+                    InstructionsStore(self.repo)
+                with self.assertRaisesRegex(TransactionError, message):
+                    AppBridge(self.repo, {**others, name: value})
+                learned = subprocess.run([sys.executable, str(SOURCE / "learn/collect-learning.py"), "--host", "claude",
+                                          "--no-upload"], env={**outside, **others, name: value}, text=True,
+                                         input=json.dumps({"lesson": "A lesson long enough to be held.",
+                                                           "domain": "builder-base",
+                                                           "supporting_sessions": ["claude:abcde"]}),
+                                         capture_output=True, timeout=60)
+                self.assertRegex(learned.stderr, f"^collect-learning: not written: {message}")
+                self.assertEqual(1, learned.returncode)
+        # An empty value stands for no path. A path a caller gives is read once, so it may be relative.
+        with self.assertRaisesRegex(TransactionError, "unset it for the default place$"):
+            InstructionsInstaller(self.repo, {**self.env, "AGENT_BIOS_STATE_DIR": ""})
+        # What no variable names follows HOME, whatever that is.
+        InstructionsInstaller(self.repo, {"HOME": "relative-home"})
+        with contextlib.chdir(home):
+            store = InstructionsStore(self.repo, Path("state"), Path("user"))
+        self.assertEqual((True, True), (store.state_root.is_absolute(), store.user_root.is_absolute()))
+        self.assertFalse(self.state.exists())
+
     def test_launcher_reachability_answers_whether_the_deployed_launcher_can_be_typed(self) -> None:
         # install() writes the launcher into a directory the caller's PATH may not
         # carry. Nothing in the installed tree records that, so the completion
@@ -152,7 +189,7 @@ class InstructionsInstallTests(_InstallerFixture):
         self.assertEqual(str(bin_root), absent["directory"])
         self.assertFalse(absent["on_path"])
         # This home's shell has no connection, and reporting writes none.
-        self.assertEqual({"state": "none", "startup_paths": [], "unconnected": []}, absent["shell_connection"])
+        self.assertEqual({"shell": "zsh", "state": "none", "startup_paths": [], "unconnected": []}, absent["shell_connection"])
         self.assertFalse((self.state / "runtime" / "shell-connection.json").exists())
         for path in (f"/usr/bin:{bin_root}", f"{bin_root}/", f"{bin_root}//"):
             reachable = InstructionsInstaller(self.repo, {**self.env, "PATH": path}).launcher_reachability()

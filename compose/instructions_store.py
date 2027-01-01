@@ -25,12 +25,13 @@ import uuid
 from typing import Any, Iterator
 
 try:
-    from instructions_transaction import environment_value, transaction_lock, guard_pending, pending_operations, operation_scope_active, reject_symlink_ancestors
+    from instructions_transaction import INSTRUCTIONS_DIR_VARIABLES, STATE_DIR_VARIABLES, environment_value, require_absolute, transaction_lock, guard_pending, pending_operations, operation_scope_active, reject_symlink_ancestors, TransactionError
 except ImportError:
-    from .instructions_transaction import environment_value, transaction_lock, guard_pending, pending_operations, operation_scope_active, reject_symlink_ancestors
+    from .instructions_transaction import INSTRUCTIONS_DIR_VARIABLES, STATE_DIR_VARIABLES, environment_value, require_absolute, transaction_lock, guard_pending, pending_operations, operation_scope_active, reject_symlink_ancestors, TransactionError
 
 SCHEMA_VERSION = 1
 RECEIPT_DIR = "receipts"
+NEEDS_CHECKOUT = "needs an agent-bios checkout; this package does not carry the files it names"
 RECEIPT_SCHEMA = "InstallationReceipt/v1"
 RECEIPT_ROLES = {"release", "owned"}
 RECEIPT_INSTALLER = {"digest_at_import", "digest", "build", "root", "files", "package_modules_run"}
@@ -377,7 +378,7 @@ class InstructionsStore:
     """The private instructions source, transaction journal, and snapshot compiler.
 
     ``state_root`` is deploy/runtime-owned. ``user_root`` is deliberately a
-    separate authority: install never overwrites it.
+    separate authority: install never overwrites it. Both are absolute.
     """
 
     def __init__(self, repo: Path, state_root: Path | None = None, user_root: Path | None = None):
@@ -388,6 +389,16 @@ class InstructionsStore:
         self.user_root = Path(user_root or environment_value(os.environ,
             "AGENT_BIOS_INSTRUCTIONS_DIR", "AGENT_BIOS_CORPUS_DIR", str(Path.home() / ".config/agent-bios/corpus")
         )).expanduser()
+        # A path the caller gives is read once, from this folder; a variable is read again by others.
+        if state_root:
+            self.state_root = self.state_root.absolute()
+        if user_root:
+            self.user_root = self.user_root.absolute()
+        try:
+            require_absolute(os.environ, (() if state_root else STATE_DIR_VARIABLES)
+                             + (() if user_root else INSTRUCTIONS_DIR_VARIABLES))
+        except TransactionError as exc:
+            raise InstructionsStoreError(str(exc)) from exc
         self.runtime = self.state_root / "runtime"
         self.sessions = self.state_root / "sessions"
 
@@ -1403,6 +1414,8 @@ class InstructionsStore:
                     raise ValidationError("enable values must be booleans or null")
                 elif ref not in available or available[ref].get("active", True) is False:
                     raise ValidationError("recover or restore a removed item before enabling it")
+                elif value and self._needs_checkout(available[ref]):
+                    raise ValidationError(f"{ref} {NEEDS_CHECKOUT}")
                 else:
                     overrides[ref] = value
             if overrides:
@@ -1575,6 +1588,19 @@ class InstructionsStore:
 
     # ---- immutable snapshots and history -----------------------------------
 
+    def _needs_checkout(self, item: dict[str, Any]) -> bool:
+        """Whether a packaged guide is for the instructions author, and this package root is no checkout.
+
+        Such a guide sends its reader to repository files the package does not carry. The
+        inventory keeps it, so a migration still recognises the copy an earlier release wrote."""
+        if item.get("kind") != "guide" or item["package_id"].startswith("@local/"):
+            return False
+        try:
+            from assemble import author_tree, declares_author
+        except ImportError:
+            from .assemble import author_tree, declares_author
+        return declares_author(item["body"]) and not author_tree(self.repo)
+
     def _selected_items(self, items: list[dict[str, Any]], selection: list[str] | None,
                         overrides: dict[str, bool] | None = None, *, mode: str = "default",
                         host: str | None = None, cwd: str | Path | None = None) -> list[dict[str, Any]]:
@@ -1585,6 +1611,8 @@ class InstructionsStore:
         working = Path(cwd or Path.cwd()).resolve()
         selected: list[dict[str, Any]] = []
         for item in items:
+            if self._needs_checkout(item):
+                continue
             origin = item.get("origin", {})
             if origin.get("type") == "instruction_import":
                 scope = origin.get("scope", {})
@@ -1671,6 +1699,11 @@ class InstructionsStore:
             selected = self._selected_items(active, effective_selection, self._enabled_overrides(user),
                                             mode=mode, host=host, cwd=working)
             self._require_resolved(selected)
+            # Left out of every selection; a person who named the guide itself is told.
+            asked_for = set(effective_selection or []) | {
+                ref for ref, value in self._enabled_overrides(user).items() if value}
+            withheld = [{"ref": item["ref"], "surface": item["surface"], "reason": NEEDS_CHECKOUT}
+                        for item in active if mode != "none" and item["ref"] in asked_for and self._needs_checkout(item)]
             selected, promotion_warnings = self._resolve_promotions(selected, user, host, baseline_ref)
             bootstrap_path = self.repo / "compose" / "bootstrap" / "SKILL.md"
             if not bootstrap_path.is_file():
@@ -1730,7 +1763,7 @@ class InstructionsStore:
                     output = {
                         "instruction_text": compiled.get("instruction_text", ""),
                         "files": sorted(set(files) | ({"bootstrap/SKILL.md"} if mode != "none" else set())), "item_refs": compiled.get("item_refs", []),
-                        "unavailable": compiled.get("unavailable", []) + promotion_warnings,
+                        "unavailable": compiled.get("unavailable", []) + promotion_warnings + withheld,
                     }
                     assets = _snapshot_assets(compiled.get("assets", {}), files)
                     if assets:

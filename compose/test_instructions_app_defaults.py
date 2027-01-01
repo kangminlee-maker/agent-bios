@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -1657,6 +1658,32 @@ class LauncherDeliveryTests(AppDefaultsFixture, unittest.TestCase):
         resumed, _ = self.launch("--resume-session", pin.stem, "claude")
         self.assertEqual(settings, self.settings(resumed)[0])
         self.assertEqual(TIER_DENIES, self.denies(resumed))
+
+    def test_a_dry_run_of_a_resume_prints_what_a_resume_starts_and_starts_nothing(self):
+        self.launch("--preset", "balanced", "claude")
+        (pin,) = (self.state / "sessions/pins/claude").iterdir()
+        self.use()
+        before = {path: path.read_bytes() for path in self.state.rglob("*") if path.is_file()}
+        previewed, _ = self.launch("--dry-run", "--resume-session", pin.stem, "claude")
+        self.assertFalse((self.calls / "argv").exists())
+        self.assertEqual(before, {path: path.read_bytes() for path in self.state.rglob("*") if path.is_file()})
+        resumed, _ = self.launch("--resume-session", pin.stem, "claude")
+        self.assertEqual(pin.stem, previewed[previewed.index("--resume") + 1])
+        self.assertEqual(resumed, previewed)
+
+    def test_a_relative_state_directory_is_refused_with_the_path_it_stands_for(self):
+        # A session's own commands inherit the variable and run in folders of their own.
+        os.chdir(self.state.parent)
+        meant = {self.state.name: f", or set it to {self.state.resolve()}", "": ""}
+        for preset in ("solo", "vanilla"):
+            for value, advice in meant.items():
+                message = f"AGENT_BIOS_STATE_DIR must be an absolute path: unset it for the default place{re.escape(advice)}$"
+                with self.subTest(preset=preset, value=value), \
+                        patch.dict(os.environ, {"AGENT_BIOS_STATE_DIR": value}), \
+                        self.assertRaisesRegex(RuntimeError, message):
+                    self.launch("--preset", preset, "claude")
+        self.assertFalse((self.calls / "argv").exists())
+        self.assertEqual([], list((self.state / "sessions/pins/claude").glob("*")))
 
     def test_a_resume_follows_the_state_of_that_moment_and_leaves_the_pin_alone(self):
         for preset in ("balanced", "solo"):

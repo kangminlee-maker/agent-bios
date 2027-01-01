@@ -258,7 +258,10 @@ def format_setup_result(result: dict[str, Any], language: str = "en", *, interfa
                            directory=str(reach.get("directory"))))
         connection = reach.get("shell_connection") or {}
         state, rows = connection.get("state"), connection.get("unconnected") or []
-        if state == "connected":
+        if state == "connected" and connection.get("shell") == "PowerShell":
+            lines.append(t("Typing claude or codex alone in a new PowerShell window opens the launcher: the shell connection is in {files}. Command Prompt and Git Bash have no connection: type agent-launch claude in Command Prompt, agent-launch.cmd claude in Git Bash. Turn it off with agent-bios shell remove.",
+                           files=", ".join(str(path) for path in connection.get("startup_paths") or [])))
+        elif state == "connected":
             lines.append(t("Typing claude or codex alone in a new terminal opens the launcher: the shell connection is in {files}. Turn it off with agent-bios shell remove.",
                            files=", ".join(str(path) for path in connection.get("startup_paths") or [])))
         elif state == "off":

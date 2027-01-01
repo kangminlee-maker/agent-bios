@@ -1051,8 +1051,11 @@ def main():
     # Capture is an immutable private source. Model-visible projections are
     # composed when an activated session is started, never written globally.
     sys.path.insert(0, str(REPO / "compose"))
-    from instructions_store import InstructionsStore
-    store = InstructionsStore(REPO)
+    from instructions_store import InstructionsStore, InstructionsStoreError
+    try:
+        store = InstructionsStore(REPO)
+    except InstructionsStoreError as exc:
+        sys.exit(f"collect-learning: not written: {exc}")
     destination = store.user_root / "learnings" / host
     if args.dry_run:
         print(f"collect-learning: [dry] private capture host={host} -> {destination / 'events.jsonl'}")

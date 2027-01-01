@@ -258,6 +258,21 @@ class SetupResultTests(unittest.TestCase):
         self.assertIn("the shell connection is in /h/.zshrc", text)
         self.assertIn("agent-bios shell remove", text)
         self.assertNotIn("PATH", summary(connected))
+        # On Windows the connection is in PowerShell alone, whichever shell the install ran from.
+        profile = {**connected, "shell": "PowerShell", "startup_paths": ["C:/d/PowerShell/profile.ps1"]}
+        windows = summary(profile)
+        self.assertIn("alone in a new PowerShell window opens the launcher: the shell connection is in "
+                      "C:/d/PowerShell/profile.ps1", windows)
+        self.assertIn("Command Prompt and Git Bash have no connection: type agent-launch claude in Command Prompt, agent-launch.cmd claude in Git Bash", windows)
+        self.assertIn("agent-bios shell remove", windows)
+        self.assertNotIn("new terminal", windows)
+        self.assertNotIn("PowerShell", text)
+        for language in ("ko", "ja"):
+            translated = summary(profile, language=language)
+            self.assertNotIn("Typing claude", translated)
+            for kept in ("PowerShell", "C:/d/PowerShell/profile.ps1", "Git Bash", "agent-launch claude", "agent-launch.cmd claude",
+                         "agent-bios shell remove"):
+                self.assertIn(kept, translated)
         off = summary({"state": "off", "startup_paths": [], "unconnected": []})
         self.assertIn("you turned the shell connection off", off)
         self.assertIn("agent-bios shell restore", off)

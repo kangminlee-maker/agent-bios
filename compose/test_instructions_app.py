@@ -1,6 +1,7 @@
 """Isolated native discovery ownership and explicit Codex app context delivery."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -11,10 +12,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
+import host_platform
 from instructions_app import AppBridge, AppError, AppSessions
 from instructions_install import InstructionsInstaller
-from instructions_store import InstructionsStore
+from instructions_store import InstructionsStore, InstructionsStoreError
 from instructions_transaction import TransactionError, confirmed_release
 
 
@@ -107,6 +110,53 @@ class AppInstructionsTests(unittest.TestCase):
         self.assertTrue(Path(result["generation"]).is_dir())
         self.assertFalse(self.bridge.unregister()["changed"])
         self.assert_protected()
+
+    def test_registration_asks_again_for_a_folder_windows_refuses_to_rename(self):
+        # The folder is published by a rename, which Windows refuses while a scanner holds a new
+        # file of it open. The refusal is given here twice, on any system.
+        replace, asked = os.replace, []
+
+        def refused(source, target, **kwargs):
+            if Path(target).parent == self.bridge.generations:
+                asked.append(Path(target).name)
+                if len(asked) <= 2:
+                    raise PermissionError(errno.EACCES, "Access is denied", str(source), 5, str(target))
+            return replace(source, target, **kwargs)
+
+        with patch.object(host_platform, "WINDOWS", True), patch.object(os, "replace", side_effect=refused):
+            result = self.bridge.register()
+        self.assertEqual([Path(result["generation"]).name] * 3, asked)
+        self.assertTrue(self.bridge.status()["registered"])
+        self.assertEqual([Path(result["generation"])], list(self.bridge.generations.iterdir()))
+
+    def test_an_author_only_guide_reaches_a_session_from_a_checkout_alone(self):
+        ref = "@agent-bios/core:guide-session-distill-workflow"
+        packaged, checkout = self.store(), InstructionsStore(SOURCE, self.state, self.user)
+        for host in ("claude", "codex"):
+            with self.subTest(host=host):
+                without, held = packaged.snapshot(host), checkout.snapshot(host)
+                self.assertEqual({ref}, set(held["item_refs"]) - set(without["item_refs"]))
+                named = [any("session-distill-workflow" in path.read_text(encoding="utf-8")
+                             for path in Path(snapshot["path"]).glob("router/*")) for snapshot in (without, held)]
+                self.assertEqual([False, True], named)
+                self.assertNotIn(ref, packaged.snapshot(host, ["all"], dry_run=True)["item_refs"])
+        # A selection that names it is told what is left out; one that only covers it is not.
+        def told(store, *args, **kwargs):
+            return [row["reason"] for row in store.snapshot(*args, **kwargs)["unavailable"] if row["ref"] == ref]
+
+        reason = "needs an agent-bios checkout; this package does not carry the files it names"
+        self.assertEqual([[reason]] * 2, [told(packaged, "claude", [ref]), told(packaged, "codex", [ref], dry_run=True)])
+        self.assertEqual([[]] * 3, [told(packaged, "claude"), told(packaged, "claude", ["all"]),
+                                    told(checkout, "claude", [ref])])
+        # The inventory keeps it, as switched off, and switching it on says what it needs.
+        enabled = {store: next(row["enabled"] for row in store.list_items() if row["ref"] == ref)
+                   for store in (packaged, checkout)}
+        self.assertEqual({packaged: False, checkout: True}, enabled)
+        with self.assertRaisesRegex(InstructionsStoreError, "needs an agent-bios checkout"):
+            packaged.plan({"operation": "enable", "items": {ref: True}})
+        plan = checkout.plan({"operation": "enable", "items": {ref: True}})
+        checkout.apply(plan["plan_id"], expected_revision=plan["expected_revision"])
+        self.assertEqual([reason], told(packaged, "claude"))
 
     def test_legacy_member_inventory_remains_owned_and_refresh_keeps_original_bytes(self):
         current = Path(self.bridge.register()["generation"])

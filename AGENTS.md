@@ -195,12 +195,12 @@ reuse / extend / rename / split explicitly, in the same change — in the graph.
 3. **Shipped prose names only paths the user will have** — instructions markdown and
    shipped config alike, because a launch preset's mission instructs an agent as a
    guide does. A file may name author-side paths only by declaring `audience: author`
-   and stating `Requires an agent-bios checkout` in its own text; the private catalog
-   delivers such a file all the same (`FINDINGS.md` F-47). A nonexistent path fails
+   and stating `Requires an agent-bios checkout` in its own text; the private store
+   gives such a guide to a session only from a checkout. A nonexistent path fails
    regardless of the declaration.
 
-The declaration has one reader: the gate imports `author_only` from
-`compose/assemble.py`. Author-side imports shipped, never the reverse, since the
+The declaration has one reader, in `compose/assemble.py`: the gate imports
+`author_only` from it and the store `declares_author`. Author-side imports shipped, never the reverse, since the
 payload cannot depend on `gates/`.
 
 The shipped UI wheels and `compose/ui_runtime/manifest.json` are generated: change

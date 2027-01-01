@@ -564,7 +564,7 @@ class DefaultConnectionTests(ShellFixture, unittest.TestCase):
         self.assertFalse(self.manager.receipt.exists())
         installer = InstructionsInstaller(SOURCE, self.zsh)
         connection = installer.install()["shell_connection"]
-        self.assertEqual({"state": "connected", "startup_paths": [str(self.manager.startup)], "unconnected": []},
+        self.assertEqual({"shell": "zsh", "state": "connected", "startup_paths": [str(self.manager.startup)], "unconnected": []},
                          connection)
         self.assertEqual(connection, installer.launcher_reachability()["shell_connection"])
         self.assertTrue(self.manager.status()["enabled"])
@@ -595,7 +595,7 @@ class DefaultConnectionTests(ShellFixture, unittest.TestCase):
         self.assertEqual(OFF, json.loads(self.manager.receipt.read_bytes()))
         self.assertEqual("off", self.manager.choice())
         self.assertEqual(self.original, self.manager.startup.read_bytes())
-        self.assertEqual({"state": "off", "startup_paths": [], "unconnected": []}, self.install()["shell_connection"])
+        self.assertEqual({"shell": "zsh", "state": "off", "startup_paths": [], "unconnected": []}, self.install()["shell_connection"])
         self.assertEqual(OFF, json.loads(self.manager.receipt.read_bytes()))
         self.assertFalse(self.manager.script.exists())
         self.assertEqual(self.original, self.manager.startup.read_bytes())
@@ -1276,7 +1276,7 @@ class PowerShellInstallTests(PowerShellFixture, unittest.TestCase):
     def test_install_connects_each_edition_and_reports_the_one_it_could_not(self):
         self.policies[POWERSHELL_5] = {}
         connection = self.installer.install("none")["shell_connection"]
-        self.assertEqual({"state": "connected", "startup_paths": [str(self.profiles[POWERSHELL_7])],
+        self.assertEqual({"shell": "PowerShell", "state": "connected", "startup_paths": [str(self.profiles[POWERSHELL_7])],
                           "unconnected": [{"shell": POWERSHELL_5, "why": "policy", "detail": "Undefined"}]}, connection)
         self.assertEqual(connection, self.installer.launcher_reachability()["shell_connection"])
         self.assertFalse(self.profiles[POWERSHELL_5].exists())
@@ -1303,7 +1303,7 @@ class PowerShellInstallTests(PowerShellFixture, unittest.TestCase):
         self.started.clear()
         asked = []
         self.installer._shell_manager = lambda: self._counting(asked)
-        self.assertEqual({"state": "off", "startup_paths": [], "unconnected": []},
+        self.assertEqual({"shell": "PowerShell", "state": "off", "startup_paths": [], "unconnected": []},
                          self.installer.install()["shell_connection"])
         self.assertEqual([], asked)
         self.assertEqual([], self.started)

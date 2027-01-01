@@ -3189,6 +3189,15 @@ def author_only_preset_is_withheld_without_a_checkout():
         if module.preset_withheld(preset, checkout):
             mark_fail("the author-only preset is withheld in a checkout, where it is the one tree "
                       "that can run it")
+        # The store withholds an author-only guide by the same question, from its own reader.
+        sys.path.insert(0, str(pathlib.Path("compose").resolve()))
+        try:
+            from assemble import author_tree
+        finally:
+            sys.path.pop(0)
+        for tree in (packaged, checkout):
+            if author_tree(tree) != module.author_tree(tree):
+                mark_fail(f"compose/assemble.py and the launcher disagree on whether {tree.name} is a checkout")
         ordinary = {"label": "x", "mode": "builder"}
         if module.preset_withheld(ordinary, packaged):
             mark_fail("a preset with no audience declaration was withheld; only an author-only "

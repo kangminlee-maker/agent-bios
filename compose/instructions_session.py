@@ -1578,6 +1578,30 @@ def _settle_exited_claude(state_root, record, requested_id, env):
               f"activation {record['intent_id']} closed.", file=sys.stderr)
 
 
+def _resumption(command, state_root, host, resume_id, env):
+    """What a resume starts, read from its pin with no host started: the record, its snapshot, the
+    session's environment and the command."""
+    record = read_pin(state_root, host, resume_id)
+    env = restore_environment(record, env)
+    env.update(recorded_launch_environment(record))
+    pinned = _verified_launch_snapshot(state_root, {'path': record['snapshot_path'], 'content_ref': record['content_ref']})
+    argv = record['argv']
+    native = host_command(command, ['resume', resume_id, *argv] if host == 'codex' else
+                          app_default_session_args(['--resume', resume_id, *argv], state_root))
+    return record, pinned, env, native
+
+
+def preview_resume(command, state_root, host, resume_id, env=None):
+    """The command a resume of this session starts and the folder it starts it in. Nothing is
+    started or written, so what only the host can answer is left to the resume itself."""
+    record, _, env, native = _resumption(command, state_root, host, resume_id,
+                                         dict(os.environ if env is None else env))
+    _record_instruction_choice(record, env)
+    if host == 'claude':
+        launch_folder(state_root, record['argv'], record['cwd'])
+    return native, record['cwd']
+
+
 def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume_id=None,
            include_global_instructions=True, launch_environment=None, own=None):
     """Start a pinned native session, returning its exit status. `launch_environment` holds
@@ -1601,15 +1625,10 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
     if recovered['pending']:
         print(f"agent-bios: {len(recovered['pending'])} activation(s) lack host evidence; their snapshots remain retained.", file=sys.stderr)
     if resume_id:
-        record = read_pin(state_root, host, resume_id)
-        env = restore_environment(record, env)
-        env.update(recorded_launch_environment(record))
+        record, pinned, env, native = _resumption(command, state_root, host, resume_id, env)
+        argv = record['argv']
         if not _record_instruction_choice(record, env):
             _claude_exclusion_version(command, record['cwd'], env)
-        pinned = _verified_launch_snapshot(state_root, {'path': record['snapshot_path'], 'content_ref': record['content_ref']})
-        argv = record['argv']
-        native = host_command(command, ['resume', resume_id, *argv] if host == 'codex' else
-                              app_default_session_args(['--resume', resume_id, *argv], state_root))
         if host == 'claude':
             validate_claude_plugins(command, pinned, record['cwd'], env)
             validate_launch_files(command, state_root, argv, record['cwd'], env)

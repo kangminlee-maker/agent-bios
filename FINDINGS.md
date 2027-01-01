@@ -327,20 +327,6 @@ Alternatives:
 - Make every public top-level function a root and leave only underscored helpers to the reachability rule; this
   widens each module's audit at once and may name effects the suites now pass.
 
-## F-47 — an author-only guide is delivered to users who do not have the checkout
-
-`compose/assemble.py` `author_only` has gates as its only callers. `compose/instructions_catalog.py` compiles
-`audience: author` guides like any other, so a session of a packaged install lists `session-distill-workflow.md`,
-which sends its reader to `design/session-distill/` files the package does not carry. Found by the cross-provider
-review of the global installer's removal, 2026-12-26; the retired installer withheld these files, the private one
-never did.
-
-Alternatives:
-
-- Leave author-only items out of the compiled snapshot when the package root is not a checkout, and keep them in the
-  inventory migration reads.
-- Drop the audience and make each such guide useful without the checkout.
-
 ## F-48 — migrate does not see a global installation when the private state root is redirected
 
 The retired global installer always recorded its deployment under `$HOME/.local/share/agent-bios`.
@@ -684,19 +670,6 @@ Alternatives:
   profile lets the save through.
 - It stays.
 
-## F-74 — a dry run of a resume starts the session
-
-`agent-launch --dry-run --resume-session <id> <host>` resumes the session: the resume is decided
-before the dry run is looked at (`launch/agent-launch.py` `main`, the `args.resume_session`
-branch), so the host is started with the pinned arguments. Read from the code on 99fce8af and on
-its base c2aeb8f9; a reviewer's run reported the same on both.
-
-Alternatives:
-
-- The two options together are refused, with what a resume starts.
-- A dry run of a resume prints the host command the pin records and starts nothing.
-- It stays.
-
 ## F-75 — the files of a Claude launch stay under the state root
 
 A Claude launch of a private installation writes its prompt file and child tiers to
@@ -730,40 +703,14 @@ Alternatives:
   Windows shows which spelling Claude Code matches an exclusion by.
 - The refusal stays, and its message says exclusion is not available on Windows.
 
-## F-77 — a relative state directory is recorded as it was given
-
-With `AGENT_BIOS_STATE_DIR` set to a relative path, a session's pin holds the snapshot's path relative, as
-the root was given (`compose/instructions_store.py` keeps the root as given; `compose/instructions_session.py`
-`prepare`). A resume finds the pin under the state directory as it is given then, and reads the snapshot's
-recorded path from the folder the command is run in. By where those two lead, no pin is found
-(`no instructions pin for claude session …`), the recorded path leads outside the store (`session pin names
-an unowned snapshot`), or both lead to the one store and the session is resumed, as from a sibling folder
-that names it `../state`.
-
-What the host is handed is absolute: the files of a launch, and the snapshot's plugin folders, which
-`_claude_plugin_paths` resolves when the session is composed. So where a store was moved and is found again
-under its relative name, a resume validates the plugin folders at the store's new place and hands the host
-the recorded ones at its former place. A reviewer's run showed that for a 0.21.5 session started with
-`--instructions-native`, on 0.21.5's code and on this one's; no changed plugin was run. The reviewer's
-earlier run on a31e48a4 and d26251ca had a resumed session read a prompt file left at the former place, while
-the launch files were still named relative. The default state directory is absolute.
-
-Alternatives:
-
-- The state directory is made absolute where it is read from the environment, so every path a session
-  records is.
-- A relative `AGENT_BIOS_STATE_DIR` is refused, with the absolute path it stands for.
-- It stays.
-
-
 ## F-78 — a folder Windows refuses to rename is waited for, for ten seconds
 
 Windows refuses to rename a folder while any program has a file inside it open, and a scanner opens a new
 file as its writer closes it. A launch of 0.21.6 on a Windows PC ended there: `the launch files could not be
 written at …: [WinError 5]`, at the rename that publishes its folder, while the snapshot and the release of
-the same installation, renamed after a pass over their files, went through. Four places that publish a
-folder by renaming it — the launch folder, the snapshot, the release, the Windows release — ask again for
-`RENAME_WAIT_S`, ten seconds, while nothing stands under the folder's name (`compose/host_platform.py`
+the same installation, renamed after a pass over their files, went through. The five places that publish a
+folder by renaming it — the launch folder, the snapshot, the release, the Windows release, the app
+connection — ask again for `RENAME_WAIT_S`, ten seconds, while nothing stands under the folder's name (`compose/host_platform.py`
 `rename_folder`), say what they wait for after two, and a launch still refused then names the rule in its
 message.
 
@@ -778,9 +725,6 @@ Not covered:
 
 - A program that keeps a file of the new folder open for longer than the wait. The launch stops and nothing
   is left under the folder's name.
-- The fifth place. An install that registers the app connection publishes its folder under
-  `runtime/app-bridges` by one rename that is not asked again (`compose/instructions_app.py` `register`),
-  so a refusal there ends the registration. Read from the code; not run on Windows.
 - The places that replace one file by renaming another over it. A scanner opens a file with sharing that
   lets its own rename through, and none of them was reported.
 - An installer of an earlier release that loads this release's store in its own process. It fails at the
@@ -793,7 +737,6 @@ Alternatives:
   a folder another one is still writing waits for it.
 - The launch folder is read back before it is renamed, as the snapshot and the release are, so that a
   scanner is done with its files by then.
-- The app connection publishes its folder through `rename_folder`, as the other four places do.
 - It stays.
 
 
@@ -833,10 +776,8 @@ Not covered:
   the one `PATH` gives; `agent-launch codex` opens the launcher for both. A Codex that npm installed was
   not run: the stub host stands in the three files' place.
 - Shells without a connection: bash and fish, cmd.exe and Git Bash. On macOS and Linux install says so and
-  names `agent-launch claude`. On Windows install reports on the PowerShell connection whichever shell it
-  ran from (`ShellIntegration.supported`), so a person in cmd.exe or Git Bash reads that typing `claude`
-  alone in a new terminal opens the launcher, where `docs/advanced-launch.md` § Shell connection says
-  those two shells are told they have no connection. zsh is recognised by `$SHELL`, so a person whose
+  names `agent-launch claude`; on Windows it names PowerShell as the shell the connection is in and
+  the command to type in the other two, `agent-launch.cmd claude` in Git Bash, which was not run there. zsh is recognised by `$SHELL`, so a person whose
   login shell is another one and who starts zsh by hand is told there is no connection;
   `agent-bios shell restore` connects them.
 - A person's own `claude` or `codex` in zsh. The zsh connection takes the two names
@@ -890,7 +831,6 @@ Not covered:
 Alternatives:
 
 - A connection for bash and fish, by the same block and record in their startup files.
-- On Windows, the line install prints names PowerShell as the shell the connection is in.
 - In zsh, leaving a name to the person's own alias or function where their startup files define it before
   the block, as the PowerShell block does: for a connection install makes by default alone, or for every
   connection. Weighed 2026-12-29 and not taken: the zsh connection keeps both names, and

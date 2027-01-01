@@ -30,7 +30,9 @@ no agent-bios snapshot, launch contract, tier binding, or permission flag. After
 fresh private install—or after an explicit legacy migration—the native CLI therefore
 receives no automatic agent-bios content; the user's own native global and project
 instructions still follow the host's normal loading rules. `--resume-session ID`
-loads the recorded host/session pin rather than resolving current defaults.
+loads the recorded host/session pin rather than resolving current defaults; with
+`--dry-run` it prints the command that resume would start and the folder it would
+start it in, and starts nothing.
 
 [App defaults](advanced-launch.md#app-defaults) are the opt-in exception: while they
 are on for a host, its sessions read the saved selection and are offered one preset's
@@ -70,7 +72,7 @@ that delegates, its child tiers) under
 `~/.local/share/agent-bios/sessions/`, and user packages, overlays, tombstones,
 learnings, history, and trash under `~/.config/agent-bios/corpus/`. The corresponding
 `AGENT_BIOS_STATE_DIR` and `AGENT_BIOS_INSTRUCTIONS_DIR` environment variables relocate
-those private roots; `AGENT_LAUNCH_VENV` relocates the managed dependency environment.
+those private roots, each as an absolute path; `AGENT_LAUNCH_VENV` relocates the managed dependency environment.
 The `corpus/` directory name is retained for storage compatibility; the naming
 change does not move user data. Older environment names remain
 [compatibility aliases](instructions.md#compatibility).

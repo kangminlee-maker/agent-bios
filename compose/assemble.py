@@ -163,11 +163,21 @@ def author_only(path):
         text = path.read_text(encoding="utf-8")
     except OSError:
         return False
+    return declares_author(text)
+
+
+def declares_author(text):
+    """`author_only` for a guide's text: does its frontmatter declare `audience: author`?"""
     if not text.startswith("---\n"):
         return False
     front = text.split("---\n", 2)[1]
     return any(ln.split(":", 1)[1].strip() == "author"
                for ln in front.splitlines() if ln.startswith("audience:"))
+
+
+def author_tree(root):
+    """Is this package root an agent-bios checkout? `gates/` is in every checkout and in no package."""
+    return (root / "gates").is_dir()
 
 
 class GuideMemberError(ValueError):
