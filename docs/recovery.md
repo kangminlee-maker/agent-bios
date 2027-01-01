@@ -40,9 +40,22 @@ instruction block in the Codex home's `config.toml` and `AGENTS.md`.
 | `agent-bios reset --apply --yes --expected-revision REV` | use the revision returned by preview |
 | `agent-bios migrate` | preview legacy global cleanup; --apply --yes performs it |
 | `agent-bios update` | git pull + reinstall (clone), or print the npm or install-command update line |
+| `agent-bios update --check` | ask npm for the latest version and record the answer for the launcher |
 | `agent-bios uninstall` | remove owned runtime entries; retain user instructions and pinned sessions |
 
 `agent-launch` examples assume `~/.local/bin` is on `PATH`; otherwise use `"$HOME/.local/bin/agent-launch"`. From a checkout, deploy with `bash install.sh install` at its root, not the globally installed CLI. A blocked npm postinstall message does not deploy the instructions; the explicit `install` command remains necessary.
+
+## Version and update notice
+
+The launcher's **Current setup** panel shows the installed version and its release date. When
+its last answer from npm is a day old or older, opening the launcher also starts `agent-bios
+update --check` in the background, which asks for the latest version through your npm's own
+configuration and records the answer in `~/.local/share/agent-bios/update-check.json`. The
+launcher does not wait for it, so a newer version shows from the next time you open it, with
+the command that says how to update where `agent-bios` is on your `PATH`. Nothing is installed by this.
+
+`AGENT_BIOS_UPDATE_CHECK=0` turns the lookup off and keeps the version. On Windows, and where
+npm is not installed, only the version shows; running the install command again updates.
 
 ## Ownership and legacy migration
 

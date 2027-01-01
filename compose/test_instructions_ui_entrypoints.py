@@ -35,6 +35,7 @@ class BundledUiEntrypointTests(unittest.TestCase):
         self.state, self.user = self.root / "state", self.root / "user"
         self.env = dict(os.environ, HOME=str(self.home), TMPDIR=str(self.temporary),
                         AGENT_BIOS_STATE_DIR=str(self.state), AGENT_BIOS_INSTRUCTIONS_DIR=str(self.user),
+                        AGENT_BIOS_UPDATE_CHECK="0",
                         CODEX_HOME=str(self.home / ".codex"), CLAUDE_CONFIG_DIR=str(self.home / ".claude"),
                         AGENT_LAUNCH_VENV=str(self.root / "missing-venv"), AGENT_BIOS_LEGACY_INSTALL="0",
                         AGENT_BIOS_PRIVATE_INSTRUCTIONS="0", TERM="xterm-256color", PYTHONDONTWRITEBYTECODE="1")

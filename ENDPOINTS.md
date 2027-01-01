@@ -34,10 +34,12 @@ any one of them turns it into a different operation:
   whatever registry, proxy, and credentials the user already configured — a private
   registry keeps working. `gates/check-endpoints.py` rejects shipped URLs outside
   its declared namespace, documentation and source-repository exceptions.
-- **The launcher never performs it.** The TUI reads a local cache
-  (`~/.local/share/agent-bios/update-check.json`) and at most spawns the installer
-  detached to refresh it, at most once every 24h. A launch is never blocked on the
-  network, and an offline machine records the attempt rather than retrying every launch.
+- **The launcher never performs it.** In a private installation the TUI reads a local cache
+  (`~/.local/share/agent-bios/update-check.json`) and at most spawns its own release's
+  installer, detached and from the release's directory, to refresh it, at most once every
+  24h (decided by the owner, 2027-01-01). A launch is never blocked on the network, and an
+  offline machine records the attempt rather than retrying every launch. Where the installer
+  has no such command (Windows) or no npm, nothing is asked and only the version shows.
 - **`AGENT_BIOS_UPDATE_CHECK=0` turns it off**, and the gates' launcher fixture sets
   exactly that — a gate that reaches the network is not a gate.
 

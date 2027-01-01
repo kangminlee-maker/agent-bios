@@ -10411,12 +10411,14 @@ INSTRUCTIONS_STATUS_PATH = pathlib.Path(
     )
 )
 
-VERSION_INFO_PATH = pathlib.Path(
-    os.environ.get(
-        "AGENT_LAUNCH_VERSION_FILE",
-        str(pathlib.Path.home() / ".local/share/agent-bios/version.json"),
-    )
-)
+
+def version_info_path() -> pathlib.Path | None:
+    """The package.json of the release this private installation runs; None outside one."""
+    explicit = os.environ.get("AGENT_LAUNCH_VERSION_FILE")
+    if explicit:
+        return pathlib.Path(explicit)
+    return instructions_package_root() / "package.json" if private_instructions_enabled() else None
+
 
 UPDATE_CHECK_PATH = pathlib.Path(
     os.environ.get(
@@ -10431,6 +10433,8 @@ UPDATE_CHECK_PATH = pathlib.Path(
 # than one that shows a stale badge, and the network operation belongs to the component
 # that already owns fetch-instructions (ENDPOINTS.md) rather than to the UI.
 UPDATE_CHECK_INTERVAL_S = 24 * 60 * 60
+# One launch draws the version line on several screens, sooner than a lookup answers.
+_UPDATE_CHECK_STARTED = False
 
 
 def _version_tuple(text: str) -> tuple[int, ...] | None:
@@ -10489,21 +10493,30 @@ def update_check_due(cache: dict | None, now: float) -> bool:
 
 
 def spawn_update_check() -> None:
-    """Fire and forget. Every failure here is silent BY DESIGN — a background
+    """Fire and forget, once in a launch. Every failure here is silent BY DESIGN — a background
     refresh that reported its own problems would interrupt a launch to say something
-    the user did not ask for and cannot act on."""
-    installer = shutil.which("agent-bios")
-    if not installer:
+    the user did not ask for and cannot act on.
+
+    The installer is the one of this release, which an installation without `agent-bios` on
+    PATH has too. It runs from the release, because npm reads the .npmrc of the project it is
+    started in and the registry of someone's project is not the one to ask."""
+    global _UPDATE_CHECK_STARTED
+    bash = shutil.which("bash")
+    if _UPDATE_CHECK_STARTED or not bash or os.name == "nt":  # `update` is install.sh's command
         return
+    _UPDATE_CHECK_STARTED = True
     try:
+        root = instructions_package_root()
         subprocess.Popen(
-            [installer, "update", "--check"],
+            [bash, str(root / "install.sh"), "update", "--check"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
+            cwd=root,
+            env={"AGENT_BIOS_PYTHON": sys.executable, **os.environ},
         )
-    except OSError:
+    except (OSError, LaunchError):
         pass
 
 
@@ -10531,13 +10544,13 @@ def load_instructions_status() -> dict[str, Any] | None:
 
 
 def version_label() -> str | None:
-    """The deployed agent-bios version + release date for the TUI, or None when
-    the marker is absent (uninstalled / dev checkout). `agent-bios install`
-    writes it from package.json (version + releaseDate). This is the deploy /
-    system version — distinct from the instructions content version in the distill hub."""
+    """The installed agent-bios version and release date for the TUI, with the newer version the
+    registry last named; None outside a private installation. This is the package's
+    version — distinct from the instructions content version in the distill hub."""
     try:
-        info = json.loads(VERSION_INFO_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        path = version_info_path()
+        info = json.loads(path.read_text(encoding="utf-8")) if path else None
+    except (OSError, ValueError, LaunchError):
         return None
     version = info.get("version") if isinstance(info, dict) else None
     if not version:
@@ -10548,7 +10561,11 @@ def version_label() -> str | None:
     if update_check_due(cache, time.time()):
         spawn_update_check()
     newer = update_available(version, cache)
-    return f"{label} · update v{newer} available" if newer else label
+    if not newer:
+        return label
+    # An installation made through npx or from a clone has no such command to type.
+    command = ": agent-bios update" if shutil.which("agent-bios") else ""
+    return f"{label} · " + t("tui.setup.update").format(version=newer) + command
 
 
 def display_width(text: str) -> int:

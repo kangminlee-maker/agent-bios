@@ -1010,9 +1010,8 @@ def _package_json_at(ref):
 def release_date_moves_with_the_version():
     """A version bump must carry its release date with it.
 
-    `install.sh` copies both fields into `$STATE_DIR/version.json` and the launcher renders them
-    together, so a bump that leaves `releaseDate` behind ships a package that tells every user
-    the wrong date. v0.9.9 did exactly that, and nothing noticed: the field is hand-maintained
+    The launcher renders both fields of the installed `package.json` together, so a bump that
+    leaves `releaseDate` behind ships a package that tells every user the wrong date. v0.9.9 did exactly that, and nothing noticed: the field is hand-maintained
     and no check held it to the version. It is a restatement of something the tag and the
     registry already know, which is why it drifts — the durable fix is to derive it, and this is
     the cheap guard until then.
@@ -1037,8 +1036,8 @@ def release_date_moves_with_the_version():
             return
         mark_fail(f"version moved {before.get('version')} -> {here.get('version')} while "
                   f"releaseDate stayed {here.get('releaseDate')}, which is not today. "
-                  "install.sh copies both into version.json and the launcher shows them "
-                  "together, so this ships the wrong date to every user of the new version.")
+                  "The launcher shows both together, so this ships the wrong date to every user "
+                  "of the new version.")
 
 
 @check
@@ -12402,25 +12401,32 @@ def launcher_module_api(fx):
             elif routed_plan.get("mode") == launcher_module.DISTILL_MODE:
                 mark_fail("agent-launch Custom inherited the distill mode from its baseline")
 
-    # Version line: version_label reads the deployed version marker
-    # ($STATE_DIR/version.json) that install writes from package.json. A
-    # present marker yields "agent-bios v<version> · <releaseDate>"; an absent
-    # one yields None (uninstalled / dev checkout, so the panel shows no line).
-    saved_version_path = launcher_module.VERSION_INFO_PATH
+    # Version line: version_label reads the package.json of the release it runs, for which
+    # AGENT_LAUNCH_VERSION_FILE can name another file. One that is there yields
+    # "agent-bios v<version> · <releaseDate>"; an absent one yields None, so the panel shows no line.
+    saved_version_path = os.environ.get("AGENT_LAUNCH_VERSION_FILE")
+    saved_update_path = launcher_module.UPDATE_CHECK_PATH
     try:
-        version_marker = pathlib.Path(tempfile.mkdtemp()) / "version.json"
+        version_marker = pathlib.Path(tempfile.mkdtemp()) / "package.json"
         version_marker.write_text('{"version": "9.9.9", "releaseDate": "2026-01-02"}')
-        launcher_module.VERSION_INFO_PATH = version_marker
+        os.environ["AGENT_LAUNCH_VERSION_FILE"] = str(version_marker)
+        # An answer of today: nothing to announce, and no lookup is due.
+        launcher_module.UPDATE_CHECK_PATH = version_marker.with_name("update-check.json")
+        launcher_module.UPDATE_CHECK_PATH.write_text(json.dumps({"checked_at": int(time.time())}))
         if launcher_module.version_label() != "agent-bios v9.9.9 · 2026-01-02":
             mark_fail(
-                "agent-launch version_label wrong with a marker present: "
+                "agent-launch version_label wrong with a version file present: "
                 f"{launcher_module.version_label()!r}"
             )
-        launcher_module.VERSION_INFO_PATH = version_marker.parent / "absent.json"
+        os.environ["AGENT_LAUNCH_VERSION_FILE"] = str(version_marker.parent / "absent.json")
         if launcher_module.version_label() is not None:
-            mark_fail("agent-launch version_label must be None when the marker is absent")
+            mark_fail("agent-launch version_label must be None when the version file is absent")
     finally:
-        launcher_module.VERSION_INFO_PATH = saved_version_path
+        launcher_module.UPDATE_CHECK_PATH = saved_update_path
+        if saved_version_path is None:
+            os.environ.pop("AGENT_LAUNCH_VERSION_FILE", None)
+        else:
+            os.environ["AGENT_LAUNCH_VERSION_FILE"] = saved_version_path
 
 
 @launcher_check

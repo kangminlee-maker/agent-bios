@@ -260,6 +260,7 @@
 # screens answered in one language and asked in another.
 "prompt.select" = "선택 [{default}] ({actions}): "
 "tui.setup.title" = "현재 설정"
+"tui.setup.update" = "v{version} 나옴"
 "setup.none" = "선택된 설정 없음"
 "setup.host" = "호스트 {host} | 프리셋 {preset}"
 "setup.bare" = "평소 CLI 설정으로 실행합니다. 런처가 실행 계약이나 권한 옵션을 추가하지 않습니다.\n전역 지침과 프로젝트 지침은 CLI의 기본 로딩 규칙에 따라 적용됩니다."
