@@ -25,6 +25,15 @@ launcher flow is selected with `--no-tui`, `b` is the back command. These contro
 agent-bios launch; they do not restore global instruction installation. The
 shell connection is controlled separately from the root **Shell connection** menu.
 
+A backend command in a profile, `[backends.<host>].command`, is a name on `PATH`, an
+absolute path or one that starts with `~`. A relative path such as `./bin/claude` is refused
+when the profile is read, with the path it means in the current folder: the launch and each
+reviewer read the profile from folders of their own.
+
+In a review method, `{command}` is written as one word of the shell, whatever the path of the
+tool holds. A template may put quotes around the slot itself. A path is the one found at the
+launch.
+
 ## Tiers and restricted seats
 
 Tier defaults come from the launch profile and the guides' Environment Binding
