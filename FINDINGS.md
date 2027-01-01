@@ -350,20 +350,6 @@ Alternatives:
 - Transfer the settled ids of the transferred events into the private per-host upload state, under the upload lock.
 - Rely on the receiving service to discard a known `learning_id`, and record that dependency in `ENDPOINTS.md`.
 
-## F-50 — no update notice on Windows or where npm is not installed
-
-The launcher shows its version everywhere, and a newer one only where its release's `install.sh update
---check` can ask npm. `compose/native_cli.py` has no `update` command, so Windows never asks, and the macOS
-and Linux install command needs no npm, so a person who used it on a machine without npm is told nothing.
-No shipped file may name a registry address (`gates/check-endpoints.py`), and the Windows build of a release
-appears after its npm version does, so an npm answer can name a version Windows cannot install yet.
-
-Alternatives:
-
-- The lookup moves into Python, runs through npm where there is one on every system, and the no-npm case stays.
-- The installers record the address they installed from, and the lookup asks that.
-- It stays: these people learn of a version when they run the install command again.
-
 ## F-52 — a Codex launch command line passes what an npm shim takes on native Windows
 
 The launcher hands a Codex host its instruction snapshot on the command line, in
@@ -987,4 +973,18 @@ Alternatives:
   instruction file or by leaving the block out of that session.
 - The launcher leaves the selection out of a Codex child's role file while the home file holds the same
   text.
+- It stays.
+
+## F-82 — `agent-bios learn` imports from the folder it is called in
+
+`install.sh` asks with `python -c 'from jsonschema import ...'` whether the Python can validate a learning, and
+`-c` puts the working directory first on the import path. In a project that holds a `jsonschema.py` or a
+`json.py`, `learn` runs that file, and where it does not answer as the library would, `learn` takes the other
+Python or says that JSON Schema support is missing. Run on 2027-01-01 with a `jsonschema.py` in the folder: the
+file ran and `learn` ended with status 1. The collector itself starts as a script, which does not read the folder.
+
+Alternatives:
+
+- Both probes take `''` off `sys.path` before the import, which keeps a library in the user's own site folder.
+- Both probes run with `-I`, which does not.
 - It stays.

@@ -313,6 +313,31 @@ class Driver:
             raise AssertionError({"argv": argv, "stdout": result.stdout[-4000:], "stderr": result.stderr[-4000:]})
         return result
 
+    def update_notice(self, shell: Path, root: Path, env: dict[str, str], binding: dict[str, object]) -> None:
+        """The launcher's version line, and the lookup it starts in the background. The installation page may
+        be out of reach here, so what has to hold is that the attempt is recorded where the launcher reads it."""
+        told = self.cli(shell, root, env, "update", as_json=False)
+        assert "/install.ps1 | iex" in told, told
+        probe = Path(env["HOME"]) / "version-line.py"
+        probe.write_text("""import importlib.util, json, pathlib, sys, time
+spec = importlib.util.spec_from_file_location("launcher", pathlib.Path(sys.argv[1]) / "launch/agent-launch.py")
+launcher = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = launcher
+spec.loader.exec_module(launcher)
+label, record = launcher.version_label(), launcher.UPDATE_CHECK_PATH
+deadline = time.monotonic() + 90
+while not record.exists() and time.monotonic() < deadline:
+    time.sleep(0.1)
+print(json.dumps({"label": label, "path": str(record), "record": json.loads(record.read_text()) if record.exists() else None}))
+""", encoding="utf-8")
+        package = str(binding["application_root"])
+        seen = json.loads(self.raw_python(binding, {**env, "AGENT_BIOS_PACKAGE_ROOT": package,
+                                                    "AGENT_BIOS_PRIVATE_INSTRUCTIONS": "1"}, probe, package).stdout)
+        assert str(seen["label"]).startswith(f"agent-bios v{self.release['version']}"), seen
+        assert seen["record"] and seen["record"]["current"] == self.release["version"], seen
+        self.checked("the launcher shows its version and its background lookup records the attempt",
+                     shell=shell.name, answer=seen["record"].get("latest"))
+
     def product(self, shell: Path, root: Path, env: dict[str, str], binding: dict[str, object]) -> dict[str, object]:
         home = Path(env["HOME"])
         project = home / "프로젝트 공백"
@@ -327,6 +352,7 @@ class Driver:
         assert installed["shell_connection"]["state"] == "connected", installed["shell_connection"]
         assert self.cli(shell, root, env, "verify")["stored"]
         assert self.cli(shell, root, env, "--version", as_json=False).strip() == self.release["version"]
+        self.update_notice(shell, root, env, binding)
         start = self.cli(shell, root, env, "setup", "start", "--language", "ko")
         assert start["cli_argv"][0].casefold() == str(binding["python"]["path"]).casefold()
         dependencies = self.cli(shell, root, env, "setup", "inspect", "--language", "ko")["dependencies"]

@@ -358,7 +358,7 @@
         "P5"
       ],
       "guard": "unguarded",
-      "anchor": "install.sh, compose/instructions.py, compose/instructions_install.py, compose/instructions_understand.py, compose/instructions_import.py, compose/instructions_app.py, compose/instructions_setup.py, compose/app_bridge/scripts/bridge.py, compose/instructions_setup_ui.py, compose/instructions_setup_i18n.py, compose/instructions_setup_cli.py, compose/setup/START.md, INSTALL.md, docs/setup.md, compose/native_cli.py",
+      "anchor": "install.sh, compose/instructions.py, compose/instructions_install.py, compose/instructions_understand.py, compose/instructions_import.py, compose/instructions_app.py, compose/instructions_setup.py, compose/app_bridge/scripts/bridge.py, compose/instructions_setup_ui.py, compose/instructions_setup_i18n.py, compose/instructions_setup_cli.py, compose/setup/START.md, INSTALL.md, docs/setup.md, compose/native_cli.py, compose/install_page.py",
       "desc": "A user-invocable operation with a named command owner; install/onboard default to terminal setup while JSON setup serves reviewed conversation installation through the same controller, reached from a public repository-link request or an installed skill",
       "evidence": "if [ \"$CMD\" = \"learn\" ]; then"
     },
@@ -1195,7 +1195,7 @@
     "domains": 5,
     "tier_bindings": 8,
     "subcommands": 18,
-    "payload_files": 109
+    "payload_files": 110
   },
   "golden_relationships": [
     {
