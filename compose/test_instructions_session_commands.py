@@ -75,28 +75,20 @@ class RegisteredToolTests(unittest.TestCase):
                                 env={"PATH": os.environ["PATH"], **env})
         return result.stdout or (result.returncode, result.stderr)
 
-    def test_the_shell_starts_the_registered_tool_however_the_template_quotes_it(self):
+    def test_the_shell_starts_the_registered_tool_whatever_its_path_holds(self):
         self.tool("tools/proof")
-        self.tool("tools it's/a")
-        for relative in ("tools$EDITION/proof", "my tools/proof", "tools it's/proof", "tools;x/proof"):
+        for relative in ("tools$EDITION/proof", "my tools/proof", "tools it's/proof", "tools;x/proof", "t{x}/proof"):
             tool = self.tool(relative)
-            for template in ("<< {command} >>", '<< "{command}" >>', "<< '{command}' >>",
-                             """<< sh -c '"{command}" x' >>""" if relative == "my tools/proof" else "<< {command} x >>"):
+            for template in ("<< {command} >>", "<< {command} x >>", "<< ({command}) >>", "<< {command}; >>"):
                 with self.subTest(tool=relative, template=template):
                     self.assertEqual(self.ran(self.render(template, tool)), tool)
 
-    def test_a_slot_inside_other_text_holds_the_path_as_it_is(self):
-        for template in ('send {{"tool": "{command}"}}', "send '{command}' on", 'run "{command}/run" now',
-                         'bash -c "\\"{command}\\" x"', """sh -c '"{command}" x'""", """sh -c 'exec "{command}" x'"""):
-            self.assertIn(template.format(command="/my tools/proof"), self.render(template, "/my tools/proof"))
-        for template in ('send {{"tool": "{command}"}}', """sh -c '"{command}" x'""", "run {command}/run"):
-            self.assertIn(template.format(command="/a$b/proof"), self.render(template, "/a$b/proof"))
-
-    def test_a_quoted_slot_of_its_own_is_the_line_of_the_shells_on_windows(self):
-        line = "C:/'My Tools/proof.exe'"
-        with mock.patch.object(launcher, "WINDOWS_SHELLS", True):
-            for template in ('run "{command}" --json', "run '{command}' --json", "run {command} --json"):
-                self.assertIn(f"run {line} --json", self.render(template, r"C:\My Tools\proof.exe"))
+    def test_a_slot_inside_other_text_holds_the_command_as_the_profile_spells_it(self):
+        for template in ('send {{"tool": "{command}"}}', 'send {{"tool": "{command}" }}', "send '{command}' on",
+                         'run "{command}"; then', 'run "{command}/run" now', "run {command}/run", "run {command}.sh",
+                         'bash -c "\\"{command}\\" x"', """sh -c 'exec "{command}" x'"""):
+            for command in ("/my tools/proof", "/a$b/proof", "~/proof"):
+                self.assertIn(template.format(command=command), self.render(template, command))
 
     def test_the_tool_is_the_file_the_launch_found_behind_a_linked_folder(self):
         tool = self.tool("real/tools/proof")
@@ -109,8 +101,7 @@ class RegisteredToolTests(unittest.TestCase):
     def test_a_home_path_is_the_one_the_method_was_resolved_by(self):
         tool = self.tool("tools/proof")
         with mock.patch.dict(os.environ, {"HOME": str(self.root)}):
-            for template in ("<< {command} >>", '<< "{command}" >>'):
-                self.assertEqual(self.ran(self.render(template, "~/tools/proof"), HOME="/nowhere"), tool)
+            self.assertEqual(self.ran(self.render("<< {command} >>", "~/tools/proof"), HOME="/nowhere"), tool)
 
     def test_a_relative_tool_is_the_one_found_at_the_launch_and_a_name_stays_a_name(self):
         tool = self.tool("tools/proof")

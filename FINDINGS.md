@@ -456,6 +456,20 @@ Alternatives:
 - The compiler leaves out a rule's sentence that names a guide that is not selected.
 - A selection is refused while a selected rule names a guide that is off.
 
+## F-60 — a review template that quotes `{command}` owns what the shell reads in the path
+
+Where a registered review method writes `{command}` without quotes, as a word of its own, the launcher fills in
+the word the shell reads as the tool's path (`launch/agent-launch.py` `render_review_method`). In quotes or inside
+other text the command goes in as the profile spells it, because the launcher cannot tell a shell word from a JSON
+value or a nested command. So with `"{command}"` a `$NAME` in the path is expanded, which can start another
+program, a leading `~` stays a `~`, and on native Windows PowerShell takes the quoted first word for text. The
+shipped templates write the slot without quotes, and `docs/advanced-launch.md` says to.
+
+Alternatives:
+
+- Refuse, by name, a template that quotes `{command}`. It would stop methods that work today.
+- Give a template a second slot for the path as plain text, and make `{command}` always the shell's word.
+
 ## F-61 — a cross-family native launch does not say when its review runs
 
 Each reviewing setup's sentence in `REVIEW_SETUPS` names its occasion, "when review gates fire", and a

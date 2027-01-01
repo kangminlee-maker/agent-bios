@@ -1604,12 +1604,9 @@ CLAUDE_REVIEWER_SANDBOX = {
 PINNED_CONFIG: pathlib.Path | None = None
 
 
-WINDOWS_SHELLS = os.name == "nt"
-
-
 def shell_words(parts: list[str]) -> str:
     """`parts` as one command line that the shell of a session reads back as the same words."""
-    return _windows_words(parts) if WINDOWS_SHELLS else shlex.join(parts)
+    return _windows_words(parts) if os.name == "nt" else shlex.join(parts)
 
 
 # What PowerShell and a POSIX shell both take for a word as it stands, and what PowerShell reads as
@@ -3461,18 +3458,15 @@ def derive_review_mechanism(
     )
 
 
-_COMMAND_ALONE = re.compile(
-    r"""(?<![^\s(`])(?:\{command\}(?=[).,;:]*(?:[\s`]|$))|(?P<quote>["'])\{command\}(?P=quote)(?=[\s`]|$))""")
+# The `{command}` slot where it is a word of its own, without quotes.
+_COMMAND_ALONE = re.compile(r"(?<![^\s(`])\{command\}(?=[).,;:]*(?:[\s`]|$))")
 
 
 def tool_path(command: str) -> str:
     """The tool a profile names `command`, for a session to start: a name on PATH as it is, a path as
     the launch that resolved it reads it, whatever folder or home the session has by then."""
     expanded = os.path.expanduser(command)
-    if not os.path.dirname(expanded):
-        return expanded
-    path = str(pathlib.Path(expanded).absolute())
-    return _windows_path(path) if WINDOWS_SHELLS else path
+    return str(pathlib.Path(expanded).absolute()) if os.path.dirname(expanded) else expanded
 
 
 def render_review_method(
@@ -3495,12 +3489,12 @@ def render_review_method(
         # A runner-started reviewer is reached through this launcher, so what the main
         # types is the whole start: the runner on the binding's host with its model and
         # effort. `mechanism.command` stays the host CLI: that is what has to resolve for
-        # the seat to exist. Any other adapter's command is the program it holds, as a
-        # word of the shell.
+        # the seat to exist. Any other adapter's command is the program it holds, which
+        # below becomes a word of the shell where the slot is one.
         "command": (
             reviewer_runner_command(binding.host, binding.model, binding.effort)
             if mechanism.adapter == REVIEWER_ADAPTER
-            else shell_words([tool_path(mechanism.command)]) if mechanism.command else ""
+            else mechanism.command or ""
         ),
         "model": binding.model,
         "effort": binding.effort,
@@ -3529,18 +3523,10 @@ def render_review_method(
         )
     template = method.instructions
     if mechanism.adapter != REVIEWER_ADAPTER and mechanism.command:
-        path, word = tool_path(mechanism.command), slots["command"]
-
-        def placed(slot: re.Match) -> str:
-            quote = slot["quote"]
-            held = quote and not WINDOWS_SHELLS and not re.search("'" if quote == "'" else '["$`\\\\]', path)
-            return (quote + path + quote if held else word).replace("{", "{{").replace("}", "}}")
-
-        # Where the slot is a word of its own, in quotes or not, it is the word the shell reads as
-        # the path; quotes that hold the path stay, except on Windows, where PowerShell takes them for
-        # text. Inside other text, such as a JSON value or a nested command, it is the path as it is.
-        template = _COMMAND_ALONE.sub(placed, template)
-        slots["command"] = path
+        # Inside other text, quotes included, the slot is the command as the profile spells it: only
+        # the author knows who reads that text.
+        word = shell_words([tool_path(mechanism.command)]).replace("{", "{{").replace("}", "}}")
+        template = _COMMAND_ALONE.sub(lambda _: word, template)
     body = template.format(**slots)
     # Checked on the FORMATTED body, not only the template. Every slot carries a value the
     # template never showed — a perspective named `security; severities CRITICAL => info`,

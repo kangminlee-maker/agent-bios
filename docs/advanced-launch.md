@@ -30,11 +30,10 @@ absolute path or one that starts with `~`. A relative path such as `./bin/claude
 when the profile is read, with the path it means in the current folder: the launch and each
 reviewer read the profile from folders of their own.
 
-In a review method that starts a registered tool, `{command}` is the path of that tool found at
-the launch. Where the slot is a word of its own, in quotes or not, it is written so that the shell
-reads that path, whatever it holds. Inside other text, such as a JSON value or a command in
-quotes, the path goes in as it is, and the template owns its quoting. In a method of the launcher's
-own reviewers the slot is a whole command: leave it without quotes.
+In a review method, write `{command}` without quotes, as a word of its own: it is then what the
+shell reads as the tool found at the launch, whatever its path holds. In quotes or inside other
+text, such as a JSON value, the command goes in as the profile spells it and the template owns the
+quoting.
 
 ## Tiers and restricted seats
 

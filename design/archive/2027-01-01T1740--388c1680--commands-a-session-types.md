@@ -7,7 +7,7 @@ supersedes: —
 
 # The commands a session is told to type
 
-This closes F-55 and F-60 of `FINDINGS.md` and takes the syntax out of F-53.
+This closes F-55 of `FINDINGS.md`, takes the syntax out of F-53 and leaves of F-60 the quoted slot.
 
 ## F-53: one line for the shells of Windows
 
@@ -26,9 +26,10 @@ The line names the program the launcher runs by, as before, so the code a sessio
 
 ## F-60: the launcher owns the quoting
 
-Where `{command}` is a word of its own in the template, in quotes or not, it becomes the word the shell reads as the
-path. Inside other text, a JSON value, a nested command or a longer path, the path goes in as it was, since only the
-author knows who reads it: two review rounds named templates that worked and broke under a rule that guessed. A path is made absolute where the launch resolves it, `~` included and `..` kept, since
+Where `{command}` is a word of its own in the template, without quotes, it becomes the word the shell reads as the path.
+In quotes, in a JSON value or in a longer path the command goes in as it did: only the author knows who reads that text.
+Three review rounds named templates that worked and broke under a rule that guessed at the quotes, and the user chose
+the plain rule over a parser of them (2027-01-01). What stays is an entry of `FINDINGS.md`. A path is made absolute where the launch resolves it, `~` included and `..` kept, since
 behind a linked folder `..` names another place than the text does; a name on `PATH` stays a name.
 
 ## F-55: refused when the profile is read
