@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""`agent-bios update --check` records what the registry answered, or that it did not answer.
+"""`agent-bios update --check` records what the registry answered, or that it did not answer, and the
+launcher of a private installation shows its version, asks once a day and announces a newer one.
 
 The registry is a fake `npm` on PATH, so nothing here reaches a network. The failing lookup is the
 half that matters: an offline machine must record its attempt, or it retries on every launch.
 """
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -11,10 +13,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
 
 
 @unittest.skipIf(os.name == "nt", "install.sh is the POSIX front end")
@@ -86,6 +91,91 @@ class UpdateCheckTest(unittest.TestCase):
                 self.assertEqual(2, result.returncode)
                 self.assertIn("agent-bios migrate", result.stdout)
         self.assertEqual([], list(self.home.iterdir()))
+
+
+class LauncherVersionTest(unittest.TestCase):
+    """The launcher's version line, with the real `update --check` of the package behind it."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="agent-bios-version-")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.home, self.state, self.stub, self.project = [
+            self.root / name for name in ("home", "state", "stub", "project")]
+        for path in (self.home, self.state, self.stub, self.project):
+            path.mkdir()
+        self.cache, self.asked = self.home / ".local/share/agent-bios/update-check.json", self.root / "asked"
+        npm = self.stub / "npm"
+        npm.write_text(f'#!/bin/sh\necho "$(pwd -P) $*" >> "{self.asked}"\necho 99.0.0\n', encoding="utf-8")
+        npm.chmod(0o755)
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith(("AGENT_BIOS_", "AGENT_LAUNCH_"))}
+        env.update(HOME=str(self.home), AGENT_BIOS_STATE_DIR=str(self.state),
+                   AGENT_BIOS_PRIVATE_INSTRUCTIONS="1", AGENT_BIOS_PACKAGE_ROOT=str(ROOT),
+                   AGENT_LAUNCH_LANG="en", PATH=f"{self.stub}{os.pathsep}/usr/bin{os.pathsep}/bin",
+                   AGENT_BIOS_PYTHON=sys.executable)
+        environment = patch.dict(os.environ, env, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.project)
+        spec = importlib.util.spec_from_file_location("version_test_launcher", ROOT / "launch/agent-launch.py")
+        self.launcher = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = self.launcher
+        spec.loader.exec_module(self.launcher)
+        self.launcher.load_catalogs(ROOT / "launch/agent-launch.toml")
+        self.here = f"agent-bios v{PACKAGE['version']} · {PACKAGE['releaseDate']}"
+
+    def record(self, latest, age=0):
+        self.cache.parent.mkdir(parents=True)
+        self.cache.write_text(json.dumps({"checked_at": int(time.time()) - age, "latest": latest}), encoding="utf-8")
+
+    def answered(self):
+        deadline = time.monotonic() + 30
+        while not self.cache.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(self.cache.exists(), "the lookup recorded nothing")
+
+    @unittest.skipIf(os.name == "nt", "the lookup is install.sh's")
+    def test_a_private_installation_asks_once_and_then_announces(self):
+        for _ in range(3):  # one launch draws several screens
+            self.assertEqual(self.here, self.launcher.version_label())
+        self.answered()
+        self.assertEqual(f"{self.here} · v99.0.0 available", self.launcher.version_label())
+        # Not from the user's project, whose .npmrc npm would read.
+        self.assertEqual(f"{ROOT} view {PACKAGE['name']} version\n", self.asked.read_text(encoding="utf-8"))
+
+    def test_the_notice_names_the_update_command_where_there_is_one(self):
+        self.record("99.0.0")
+        for found, notice in ((None, "v99.0.0 available"),
+                              ("/bin/agent-bios", "v99.0.0 available: agent-bios update")):
+            with self.subTest(found=found), patch.object(self.launcher.shutil, "which", return_value=found):
+                self.assertEqual(f"{self.here} · {notice}", self.launcher.version_label())
+
+    def test_an_answer_of_the_last_day_is_not_asked_for_again(self):
+        self.record(PACKAGE["version"], age=23 * 3600)
+        with patch.object(self.launcher.subprocess, "Popen") as started:
+            self.assertEqual(self.here, self.launcher.version_label())
+            started.assert_not_called()
+
+    @unittest.skipIf(os.name == "nt", "the lookup is install.sh's")
+    def test_an_older_answer_is_asked_for_again(self):
+        self.record(PACKAGE["version"], age=25 * 3600)
+        with patch.object(self.launcher.subprocess, "Popen") as started:
+            self.assertEqual(self.here, self.launcher.version_label())
+            started.assert_called_once()
+
+    def test_the_opt_out_shows_the_version_and_asks_nothing(self):
+        with patch.dict(os.environ, AGENT_BIOS_UPDATE_CHECK="0"), \
+                patch.object(self.launcher.subprocess, "Popen") as started:
+            self.assertEqual(self.here, self.launcher.version_label())
+            started.assert_not_called()
+
+    def test_a_launcher_outside_a_private_installation_shows_and_asks_nothing(self):
+        with patch.dict(os.environ, AGENT_BIOS_PRIVATE_INSTRUCTIONS="0"), \
+                patch.object(self.launcher.subprocess, "Popen") as started:
+            self.assertIsNone(self.launcher.version_label())
+            started.assert_not_called()
 
 
 if __name__ == "__main__":

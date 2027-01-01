@@ -264,6 +264,7 @@ Guide spreadsheet work toward the installed spreadsheet-processing skill.
 # screens answered in one language and asked in another.
 "prompt.select" = "Select [{default}] ({actions}): "
 "tui.setup.title" = "Current setup"
+"tui.setup.update" = "v{version} available"
 "setup.none" = "No setup selected."
 "setup.host" = "Host {host} | Preset {preset}"
 "setup.bare" = "Ordinary CLI settings; the launcher adds no launch contract or permission flags.\nGlobal and project instructions follow the CLI's normal loading rules."

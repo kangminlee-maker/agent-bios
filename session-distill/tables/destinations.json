@@ -283,11 +283,6 @@
           "derived_at_line": 10355
         },
         {
-          "override": "AGENT_LAUNCH_VERSION_FILE",
-          "class": "install_roots",
-          "derived_at_line": 8337
-        },
-        {
           "override": "CLAUDE_CONFIG_DIR",
           "class": "install_roots",
           "derived_at_line": 1448
@@ -305,7 +300,7 @@
           "root": "INSTRUCTIONS_STATUS_PATH = pathlib.Path("
         }
       ],
-      "$comment": "The launcher: it writes its profile, venv, update-check and version state, the distill nudge state, and reads both config homes to place per-host files.",
+      "$comment": "The launcher: it writes its profile, venv and update-check state, the distill nudge state, and reads both config homes to place per-host files.",
       "root_from": "home",
       "release_1_invoked": false
     },

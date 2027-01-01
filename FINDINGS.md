@@ -350,17 +350,19 @@ Alternatives:
 - Transfer the settled ids of the transferred events into the private per-host upload state, under the upload lock.
 - Rely on the receiving service to discard a known `learning_id`, and record that dependency in `ENDPOINTS.md`.
 
-## F-50 — the launcher shows no version and no update notice on a private installation
+## F-50 — no update notice on Windows or where npm is not installed
 
-`launch/agent-launch.py` `version_label` reads `version.json`, which only the retired global installer wrote. A
-private installation therefore shows neither its version nor an available update, and never starts the daily
-`agent-bios update --check`. Found by the same review.
+The launcher shows its version everywhere, and a newer one only where its release's `install.sh update
+--check` can ask npm. `compose/native_cli.py` has no `update` command, so Windows never asks, and the macOS
+and Linux install command needs no npm, so a person who used it on a machine without npm is told nothing.
+No shipped file may name a registry address (`gates/check-endpoints.py`), and the Windows build of a release
+appears after its npm version does, so an npm answer can name a version Windows cannot install yet.
 
 Alternatives:
 
-- Read the active package's `package.json`. This also starts the daily registry lookup for every private
-  installation, which is the owner's call.
-- Show the version only, and leave the lookup to an explicit `agent-bios update --check`.
+- The lookup moves into Python, runs through npm where there is one on every system, and the no-npm case stays.
+- The installers record the address they installed from, and the lookup asks that.
+- It stays: these people learn of a version when they run the install command again.
 
 ## F-52 — a Codex launch command line passes what an npm shim takes on native Windows
 
