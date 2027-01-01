@@ -64,6 +64,14 @@ where `cmd.exe` reads them inside quotation marks: in a prompt that holds a spac
 after an even number of the prompt's own quotation marks. `%` is refused in any
 position.
 
+## Version and updates
+
+The launcher shows the installed version and, once a day, asks the installation page which
+release it installs on Windows now ([Version and update notice](recovery.md#version-and-update-notice)).
+In an installation the PowerShell command made, `agent-bios update` prints that command, which
+run again installs the release. A copy from the setup program or a checkout is told to update
+the way it was installed.
+
 ## App defaults on native Windows
 
 [App defaults](advanced-launch.md#app-defaults) give sessions started without the

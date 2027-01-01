@@ -112,6 +112,7 @@
     "DEPENDENCIES.md",
     "provenance.json",
     "compose/native_cli.py",
+    "compose/install_page.py",
     "compose/host_platform.py",
     "compose/runtime_entry.py",
     "compose/windows_deploy.py",

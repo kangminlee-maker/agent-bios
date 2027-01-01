@@ -301,9 +301,10 @@ requires your confirmation.
   projections. `activation: unverified` is deliberate; it does not certify model
   consumption. Authenticated resume and some native integrations remain
   [incompletely verified](docs/session-model.md#verification-and-limits).
-- **One lookup a day.** When you open the launcher, it asks npm for the latest
-  agent-bios version, at most once a day, and shows a newer one beside yours. It
-  sends the package name only; `AGENT_BIOS_UPDATE_CHECK=0` turns it off.
+- **One lookup a day.** When you open the launcher, it asks for the latest
+  agent-bios version, at most once a day, and shows a newer one beside yours. It asks
+  npm, or the project's installation page on Windows and where there is no npm, and
+  sends nothing about you; `AGENT_BIOS_UPDATE_CHECK=0` turns it off.
 - **Inspect recovery before applying it.** Migration and reset have previews.
   Conflicting user-owned paths are reported, not permission to delete them.
 

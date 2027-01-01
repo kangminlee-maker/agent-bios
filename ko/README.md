@@ -269,8 +269,9 @@ agent-bios app defaults off
 - `agent-bios verify`는 저장된 내용과 관리 파일을 검사합니다.
   `activation: unverified`는 모델이 읽었다는 증명이 아니라는 뜻입니다.
   인증된 세션 재개와 일부 native 연동은 [미검증 범위](../docs/session-model.md#verification-and-limits)가 남아 있습니다.
-- 실행기를 열면 하루 한 번까지 npm에 agent-bios의 최신 버전을 묻고, 새 버전이 있으면
-  현재 버전 옆에 보여 줍니다. 보내는 것은 패키지 이름뿐이며 `AGENT_BIOS_UPDATE_CHECK=0`으로 끕니다.
+- 실행기를 열면 하루 한 번까지 agent-bios의 최신 버전을 묻고, 새 버전이 있으면 현재 버전 옆에
+  보여 줍니다. npm에 묻고, Windows이거나 npm이 없으면 이 프로젝트의 설치 페이지에 묻습니다.
+  사용자에 관한 정보는 보내지 않으며 `AGENT_BIOS_UPDATE_CHECK=0`으로 끕니다.
 - 마이그레이션·초기화는 미리보기를 확인한 뒤 적용합니다.
   소유권 충돌이 난 파일을 설치를 위해 임의로 삭제하지 마세요.
 

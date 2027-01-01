@@ -64,7 +64,8 @@ run()  { if [ "$DRY_RUN" = 1 ]; then printf '  [dry-run] %s\n' "$*"; else "$@"; 
 
 json_field() {  # $1=file $2=key
   [ -f "$1" ] || return 1
-  "$PY" -c 'import json,sys
+  # -I: without it `-c` imports from the working directory, where a json.py can be anyone's.
+  "$PY" -I -c 'import json,sys
 try:
     v=json.load(open(sys.argv[1])).get(sys.argv[2])
 except Exception:
@@ -78,8 +79,8 @@ source_version() { json_field "$REPO/package.json" version; }
 # and nothing derived from this machine, which is the same class as provision-venv's
 # PyPI fetch — see ENDPOINTS.md "Zero egress by default",
 # whose claim is scoped to DATA egress. It delegates to `npm view` rather than naming
-# a registry, so a private registry, a proxy, and the user's auth all keep working and
-# no shipped file carries a URL (gates/check-endpoints.py forbids that outright).
+# a registry, so a private registry, a proxy, and the user's auth all keep working.
+# Without npm it reads the project's own installation page (compose/install_page.py).
 #
 # `checked_at` is written even when the lookup FAILS. An offline machine that recorded
 # nothing would retry on every launch, which is the opposite of once a day.
@@ -99,28 +100,30 @@ refresh_update_cache() {
   if ! pwd -P >/dev/null 2>&1; then
     cd "$HOME" 2>/dev/null || cd /
   fi
-  local asked=0
+  local asked="registry"
   if command -v npm >/dev/null 2>&1; then
-    asked=1
     # `|| latest=""` is not defensive noise: this file runs under `set -euo pipefail`,
     # so an npm that exits non-zero (offline, firewalled, private registry down) makes
     # the PIPELINE fail and `set -e` abort the function before it can record the
     # attempt — turning every offline launch into a retry and `update --check` into
     # exit 1.
     latest="$(npm view "$name" version 2>/dev/null | tr -d '[:space:]')" || latest=""
+  else
+    # The install command works without npm, so its absence is the normal case there. The
+    # page that serves that command says which version it installs.
+    asked="installation page"
+    latest="$("$PY" "$REPO/compose/install_page.py" 2>/dev/null)" || latest=""
   fi
   mkdir -p "$STATE_DIR" || return 1
   out="$STATE_DIR/update-check.json"
+  # The launcher reads the record where this names it.
+  if [ -n "${AGENT_BIOS_UPDATE_CHECK_STATE:-}" ]; then out="$AGENT_BIOS_UPDATE_CHECK_STATE"; fi
   # Atomic: a half-written cache read by the launcher is a crash in the TUI.
   "$PY" "$REPO/compose/write-update-cache.py" "$out" "$now" "$latest" "$(source_version)" || return 1
   if [ -n "$latest" ]; then
     log "update check: latest $latest (installed $(source_version))"
-  elif [ "$asked" = 0 ]; then
-    # The standalone route installs without npm, so its absence is the normal case
-    # there; calling that an unreachable registry blamed a network nobody asked.
-    log "update check: npm is not installed, so no registry was asked; recorded the attempt"
   else
-    log "update check: could not reach the registry; recorded the attempt"
+    log "update check: could not reach the $asked; recorded the attempt"
   fi
 }
 
@@ -184,9 +187,10 @@ agent-bios — manage private instructions content for explicitly activated sess
   agent-bios cost        the session cost / context meter (session-cost.py), from any
                          directory: agent-bios cost [--context [--budget N]] <transcript>
   agent-bios update      git pull + reinstall (clone), or print the npm or install-command update line
-  agent-bios update --check   ask the registry for the latest version and cache it
-                      for the launcher's badge; sends the package name and nothing
-                      else, runs at most daily, AGENT_BIOS_UPDATE_CHECK=0 disables it
+  agent-bios update --check   ask the npm registry, or without npm the installation
+                      page, for the latest version and cache it for the launcher's
+                      badge; sends nothing about you or this machine, runs at most
+                      daily, AGENT_BIOS_UPDATE_CHECK=0 disables it
   agent-bios uninstall   remove the private runtime; preserve personal and session data
   agent-bios help
 

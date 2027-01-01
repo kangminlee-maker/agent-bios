@@ -260,7 +260,7 @@
           "root": "STATE_DIR=\"$HOME/.local/share/agent-bios\""
         }
       ],
-      "$comment": "The command front end. It writes one file itself, the update check's cache, under a STATE_DIR it fixes from $HOME with no override; every installation write belongs to compose/instructions_install.py.",
+      "$comment": "The command front end. It writes one file itself, the update check's cache, under a STATE_DIR it fixes from $HOME, or in the file AGENT_BIOS_UPDATE_CHECK_STATE names, which the repository's checks set; every installation write belongs to compose/instructions_install.py.",
       "root_from": "home",
       "release_1_invoked": false
     },

@@ -23,6 +23,13 @@ class HostPlatformTests(unittest.TestCase):
         with patch.object(host_platform,'WINDOWS',True):
             argv=host_platform.cli_argv(Path('folder with spaces'),'instructions','show','한글 & value')
         self.assertEqual(argv,[sys.executable,str(Path('folder with spaces/compose/native_cli.py')),'instructions','show','한글 & value'])
+    def test_the_posix_entrypoint_runs_the_bash_there_is(self):
+        # NixOS and Guix have bash on PATH and no /bin/bash.
+        for system, found in (('/bin/bash', '/bin/bash'), (None, '/run/current-system/sw/bin/bash')):
+            with self.subTest(system=system), patch.object(host_platform,'WINDOWS',False), \
+                    patch.object(host_platform.os,'access',lambda path, mode: path == system), \
+                    patch.object(host_platform.shutil,'which',return_value='/run/current-system/sw/bin/bash'):
+                self.assertEqual([found,str(Path('root/install.sh')),'update'],host_platform.cli_argv(Path('root'),'update'))
     def test_existing_lock_is_reentrant_without_creating_readonly_state(self):
         with tempfile.TemporaryDirectory() as t:
             root=Path(t)/'state'

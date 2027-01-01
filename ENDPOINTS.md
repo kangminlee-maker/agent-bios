@@ -20,26 +20,34 @@ decision, not this file.
 | `ingest-learning` | **extracted** — operating, contract below | `learn/collect-learning.py` upload drain |
 | `publish-instructions` | **defined** — name and subject reserved; no network implementation, deliberately | `npm publish` (gated by `gates/check-publish.sh`) |
 | `fetch-instructions` | **defined** — same | `npm install` / `git pull` (`install.sh` `cmd_update`) |
-| `check-version` | **extracted** — operating, no endpoint of ours | `install.sh` `refresh_update_cache` via `npm view <name> version` |
+| `check-version` | **extracted** — operating; the registry, or the project's installation page | `install.sh` `refresh_update_cache` via `npm view <name> version`; `compose/install_page.py` without npm and on Windows |
 | `ingest-session` | **not in the extracted contract** — vocabulary reserved, home undecided | dashboard-owned collectors, entirely outside this repo |
 
-`check-version` reads a public version number and sends the package name — nothing
-derived from this machine. Selected dependency installation in `compose/instructions_setup.py`
+`check-version` reads a public version number and sends the package name, or asks the
+installation page for one fixed file — nothing derived from this machine. Like any web
+request it shows the asked server the machine's network address. Selected dependency installation in `compose/instructions_setup.py`
 and `launch/provision-venv.sh` likewise uses the user's package-manager configuration;
 neither configures instructions ingestion. Three properties
 make that true rather than merely intended, and each is worth stating because losing
 any one of them turns it into a different operation:
 
-- **It names no registry.** The lookup delegates to `npm view`, so it resolves through
-  whatever registry, proxy, and credentials the user already configured — a private
-  registry keeps working. `gates/check-endpoints.py` rejects shipped URLs outside
-  its declared namespace, documentation and source-repository exceptions.
+- **It names no registry.** Where there is npm, the lookup delegates to `npm view`, so it
+  resolves through whatever registry, proxy, and credentials the user already configured —
+  a private registry keeps working.
+- **Without npm, and always on Windows, it asks the page the installation came from.**
+  `GET https://<owner>.github.io/<repository>/bootstrap.json`, from the repository that
+  `package.json` names, so a fork on GitHub asks its own page and one elsewhere asks none. Its `tag` names the release the page
+  installs on Windows, which is the npm registry's latest or, until that release's Windows
+  build has passed its checks, an older one; a version is never announced before Windows can
+  install it. No header but a fixed `User-Agent: agent-bios` is set, the answer is read to 64 KiB, and only a
+  version number is taken from it. `gates/check-endpoints.py` admits this one address and
+  rejects other shipped URLs outside its declared namespace, documentation and
+  source-repository exceptions.
 - **The launcher never performs it.** In a private installation the TUI reads a local cache
   (`~/.local/share/agent-bios/update-check.json`) and at most spawns its own release's
-  installer, detached and from the release's directory, to refresh it, at most once every
+  `update --check`, detached and from the home folder, to refresh it, at most once every
   24h (decided by the owner, 2027-01-01). A launch is never blocked on the network, and an
-  offline machine records the attempt rather than retrying every launch. Where the installer
-  has no such command (Windows) or no npm, nothing is asked and only the version shows.
+  offline machine records the attempt rather than retrying every launch.
 - **`AGENT_BIOS_UPDATE_CHECK=0` turns it off**, and the gates' launcher fixture sets
   exactly that — a gate that reaches the network is not a gate.
 

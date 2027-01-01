@@ -3,6 +3,7 @@ from __future__ import annotations
 import errno
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -227,7 +228,9 @@ def codex_protocol_for(anchor) -> object:
 def cli_argv(root: Path, *args: str) -> list[str]:
     if WINDOWS:
         return python_argv(root / 'compose/native_cli.py', *args)
-    return ['/bin/bash', str(root / 'install.sh'), *args]
+    # /bin/bash first: it outlives a bash on PATH that may be removed later. Some systems have only that one.
+    bash = '/bin/bash' if os.access('/bin/bash', os.X_OK) else shutil.which('bash') or '/bin/bash'
+    return [bash, str(root / 'install.sh'), *args]
 
 
 def runtime_environment(environ=None) -> dict[str, str]:

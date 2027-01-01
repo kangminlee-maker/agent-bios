@@ -147,6 +147,10 @@ URL_EXEMPT_STATIC = (
      "the same dialect pointer inside the validator's own fixture document"),
     # S5b's fixture check compiles one definition of a schema as a schema of its own, which names the dialect the
     # file names; the merge of wp/11b-delivery with wp/20-review is where the line first meets this list
+    ("compose/install_page.py", 'return f"https://{owner.lower()}.github.io/{name}"',
+     frozenset({"{owner.lower()}.github.io"}), 1,
+     "the project's installation page, derived from package.json's repository: check-version reads "
+     "the version it serves, where there is no npm and on Windows (ENDPOINTS.md)"),
     ("session-distill/runlib/stage_delivery.py", 'held["$schema"] = "https://json-schema.org/draft/2020-12/schema"',
      frozenset({"json-schema.org"}), 1,
      "the JSON-Schema dialect pointer a compiled definition names, a namespace and not an endpoint"),

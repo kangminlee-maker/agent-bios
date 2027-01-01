@@ -10497,26 +10497,31 @@ def spawn_update_check() -> None:
     refresh that reported its own problems would interrupt a launch to say something
     the user did not ask for and cannot act on.
 
-    The installer is the one of this release, which an installation without `agent-bios` on
-    PATH has too. It runs from the release, because npm reads the .npmrc of the project it is
-    started in and the registry of someone's project is not the one to ask."""
+    The command is the one of this release, which an installation without `agent-bios` on
+    PATH has too. It runs from the home folder, because npm reads the .npmrc of the project it
+    is started in and the registry of someone's project is not the one to ask."""
     global _UPDATE_CHECK_STARTED
-    bash = shutil.which("bash")
-    if _UPDATE_CHECK_STARTED or not bash or os.name == "nt":  # `update` is install.sh's command
+    if _UPDATE_CHECK_STARTED:
         return
     _UPDATE_CHECK_STARTED = True
     try:
         root = instructions_package_root()
+        module_root = str(root / "compose")
+        if module_root not in sys.path:
+            sys.path.insert(0, module_root)
+        from host_platform import cli_argv
         subprocess.Popen(
-            [bash, str(root / "install.sh"), "update", "--check"],
+            cli_argv(root, "update", "--check"),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
-            cwd=root,
+            cwd=pathlib.Path.home(),
             env={"AGENT_BIOS_PYTHON": sys.executable, **os.environ},
+            # Windows opens a console window for a background program without this.
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-    except (OSError, LaunchError):
+    except (OSError, RuntimeError):
         pass
 
 
