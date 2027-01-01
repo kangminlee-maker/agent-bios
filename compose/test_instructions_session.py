@@ -224,6 +224,12 @@ class PinTests(unittest.TestCase):
         written = session._toml_value(value)
         self.assertEqual(tomllib.loads('v = ' + written)['v'], value)
         self.assertTrue(result[-1].isascii() and written.isascii())
+        # Windows hands an argument over in UTF-16, and a Korean letter there counts one, not six.
+        with mock.patch.object(session, 'ARGUMENTS_ARE_UTF16', True):
+            short = session.replace_developer(['--model', 'm'], text)
+        self.assertEqual(text, session.instruction_value(short, 'codex'))
+        self.assertIn('한글 — 🔬', short[-1])
+        self.assertNotIn('\x7f', short[-1])
         # A folder name the locale cannot decode is held as a lone surrogate, which no TOML spells.
         with self.assertRaisesRegex(session.SessionError, 'developer_instructions .* not TOML'):
             session.instruction_value(session.replace_developer([], 'at /home/caf\udce9/x'), 'codex')

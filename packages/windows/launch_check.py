@@ -383,6 +383,8 @@ TYPED_NPM = (
     "Select-Object -First 1).Extension)",
 )
 STARTED_NPM = {"launcher": ["claude"], "hosts": [[], [], ["resume", "--last"]], "notes": ".cmd"}
+# The same lines where npm's package is beside the three files: the launcher starts the program in it.
+STARTED_NPM_PACKAGE = {"launcher": ["codex", "codex", "claude"], "hosts": [["resume", "--last"]], "notes": ".cmd"}
 
 
 def npm_files(shim: Path, host: str) -> Path:
@@ -399,6 +401,16 @@ def npm_files(shim: Path, host: str) -> Path:
     return shim
 
 
+def npm_package(shim: Path, folder: Path) -> Path:
+    """The files of `shim` in `folder`, with a program where npm's Codex package holds one."""
+    if not folder.is_dir():
+        shutil.copytree(shim, folder)
+        program = folder / connection().NPM_CODEX_PROGRAMS[0]
+        program.parent.mkdir(parents=True)
+        shutil.copy2(shim / "stub-host.exe", program)
+    return folder
+
+
 def typed(shell: Path, env: dict[str, str], hosts: Path, logs: Path, lines: tuple[str, ...] = TYPED,
           codex: str = "program") -> dict[str, object]:
     """Type `lines` at the prompt of a new session of the edition and return what started.
@@ -406,17 +418,20 @@ def typed(shell: Path, env: dict[str, str], hosts: Path, logs: Path, lines: tupl
     The session is one a person opens: it has a console of its own, loads its profiles and the line
     editor, and takes each line from the keys written to its console. First on its PATH are a
     launcher that writes its arguments down where the real one would open a menu, and the stub
-    host as `claude` and as `codex`: `codex` as a program, or with `codex="npm shim"` as the three
-    files npm installs. Another process types, so this one keeps its own console.
+    host as `claude` and as `codex`: `codex` as a program, with `codex="npm shim"` as the three
+    files npm writes, or with `codex="npm package"` as those beside the package they start. Another process types, so this one keeps its own console.
 
     Returns the launcher's starts, each start of a host with its arguments, what was piped to the
     one start that read its input, the notes the lines left (the exit status with `$?`, what kind
     of command `claude` is, whether the session is one into another computer, and what a function
     the person named `claude` wrote), what PSReadLine lists for the Enter key, whether the line
     reader is the connection's, and the screen."""
-    programs = [host_forms(hosts / "claude", "claude")["program"], host_forms(hosts / "codex", "codex")[codex]]
-    if codex == "npm shim":
+    forms = host_forms(hosts / "codex", "codex")
+    programs = [host_forms(hosts / "claude", "claude")["program"], forms["program" if codex == "program" else "npm shim"]]
+    if codex != "program":
         npm_files(programs[1], "codex")
+    if codex == "npm package":
+        programs[1] = npm_package(programs[1], hosts / "codex" / "as an npm package")
     stubs = hosts / "launcher"
     if not stubs.is_dir():
         stubs.mkdir()

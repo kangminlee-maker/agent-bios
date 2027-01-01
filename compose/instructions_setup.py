@@ -141,8 +141,11 @@ def dependency_inventory(repo: Path, environ: dict[str, str] | None = None, *,
         if set(pins) != {"textual", "jsonschema"}:
             raise SetupError("Bundled managed dependency pins are incomplete; verify or reinstall the agent-bios package.")
 
+    # `-c` puts the working directory first on the import path, where a file of any name can be anyone's.
+    here_left_out = "import sys; sys.path[:] = [p for p in sys.path if p]; "
+
     def module_probe(interpreter: str, name: str, *, managed: bool = False) -> list[str]:
-        code = f"import {name}; import importlib.metadata; actual = importlib.metadata.version({name!r}); print(actual)"
+        code = here_left_out + f"import {name}; import importlib.metadata; actual = importlib.metadata.version({name!r}); print(actual)"
         if name == "jsonschema":
             code += "; from jsonschema import Draft202012Validator"
         if managed and name in pins:
@@ -154,7 +157,7 @@ def dependency_inventory(repo: Path, environ: dict[str, str] | None = None, *,
         return [interpreter, "-c", code]
 
     bootstrap = add("python-venv", "Python venv / pip bootstrap", "managed dependency prerequisite", "Creates the managed environment using AGENT_LAUNCH_PYTHON when set, otherwise python3.", path=bootstrap_python,
-        argv=[bootstrap_python, "-c", "import sys, venv, ensurepip; print('venv; bundled pip ' + ensurepip.version()); raise SystemExit(sys.version_info < (3, 12))"] if bootstrap_python else None,
+        argv=[bootstrap_python, "-c", here_left_out + "import venv, ensurepip; print('venv; bundled pip ' + ensurepip.version()); raise SystemExit(sys.version_info < (3, 12))"] if bootstrap_python else None,
         reason="Install venv/ensurepip for Python 3.12+; check AGENT_LAUNCH_PYTHON if configured. An existing managed environment does not need this bootstrap.")
     can_provision = system != "Windows" and bool(paths["bash"] and provisioner.is_file() and (vpy.is_file() or bootstrap["status"] == "available"))
     try:

@@ -350,33 +350,25 @@ Alternatives:
 - Transfer the settled ids of the transferred events into the private per-host upload state, under the upload lock.
 - Rely on the receiving service to discard a known `learning_id`, and record that dependency in `ENDPOINTS.md`.
 
-## F-52 — a Codex launch command line passes what an npm shim takes on native Windows
+## F-52 — a Codex launch is held to the length of a command line on native Windows
 
 The launcher hands a Codex host its instruction snapshot on the command line, in
-`-c developer_instructions=`. Written as Windows writes a command line, the argument list measured 28,617 to
-30,120 UTF-16 units for `balanced` and `deep-review` from a default private installation, and 25,404 to 28,463
-for the four shipped presets from another installation on Codex 0.180.0. `CreateProcessW` takes 32,766, so a
-Codex installed as a program starts with 2,600 to 7,400 units to spare. `cmd.exe`, which runs the `.cmd` shim
-npm installs, takes 8,191: such a launch is refused before it starts, with the form, the length and the limit
-(`compose/instructions_session.py` `start_refusal`). Measured on macOS from the argument list; no Codex launch
-was run on Windows. A Claude launch hands its text by file
+`-c developer_instructions=`. `CreateProcessW` takes 32,766 UTF-16 units, and the default selection
+of instructions takes 25,000 to 30,000, so a larger selection, or one with more child descriptions, is
+refused before it starts with the length and the limit (`compose/instructions_session.py` `start_refusal`).
+Behind a `.cmd` file the limit is the 8,191 of `cmd.exe`. For npm's `codex.cmd` the launcher starts the program
+inside npm's package (`compose/host_platform.py` `npm_codex_program`), which `packages/windows/npm-codex-check.py`
+runs against the real package; a `.cmd` file of another package manager, and an npm package that holds its
+program elsewhere, are refused as before. A Claude launch hands its text by file
 (`design/windows-install/2026-12-28T1418--92566056--a-claude-launch-hands-its-text-by-file.md`).
-The text is written in ASCII on every system (`_toml_value`), so a character outside ASCII takes six units
-there, or ten past U+FFFF, and a selection in Korean reaches either limit several times sooner than its
-length says. Windows hands an argument over in UTF-16 and would take each as it is.
 
-Four things beside the length, read from the code and not run on Windows. The length turns on the
-instructions installed and selected. On an installation in the default selection mode, a launch with
-`--instructions-domains none` measured 5,981 units for `solo` on macOS, which fits the shim, and 7,958 to
-9,085 for the presets that delegate, which do not: their child configuration stays on the line. A reviewer's
-measurement, not derived again here, has all four presets fit on an installation of selected instructions
-and on one of none. The
-questions a launch asks Codex first, its version and its protocol schema, are started by
-`wrappers/codex_protocol.py` with lines of their own that `start_refusal` does not see; the schema line holds
-a folder under the temporary directory, so a temporary directory with `&` or `%` in its path reaches `cmd.exe`
-unchecked. The reviewers `agent-launch --review` starts are started outside the rule as well
-(`launch/agent-launch.py` `run_reviewer_command`). And a reviewer's calculation, not derived again here, has a preview
-pass at 32,765 units where the launch is refused on a line of 32,773.
+Three things beside the length, read from the code and not run on Windows. The questions a launch asks Codex
+first, its version and its protocol schema, are started by `wrappers/codex_protocol.py` with lines of their own
+that `start_refusal` does not see; the schema line holds a folder under the temporary directory, so for a Codex
+behind a `.cmd` file a temporary directory with `&` or `%` in its path reaches `cmd.exe` unchecked. The reviewers
+`agent-launch --review` starts are started outside the rule as well (`launch/agent-launch.py`
+`run_reviewer_command`). And a reviewer's calculation, not derived again here, has a preview pass at 32,765 units
+where the launch is refused on a line of 32,773.
 
 Alternatives:
 
@@ -385,7 +377,7 @@ Alternatives:
   resume read it by different routes.
 - Start and resume the session through `app-server`, which takes the text in the request, and hand the user a
   terminal attached to that thread.
-- Keep the refusal, and name in `docs/windows.md` the program inside the npm package as the backend command.
+- Keep the refusal.
 
 ## F-53 — commands a session is told to type are not in the syntax of a native Windows shell
 
@@ -749,20 +741,18 @@ after a status of 7; `AGENT_LAUNCH_TUI=0` makes the bare name run the CLI; and a
 `claude` runs in the launcher's place. Without the block every one of those lines reaches the CLI.
 
 `codex` alone is returned as typed where the first file the session finds for `codex` among programs is a
-`.cmd` or `.bat` file, the form npm installs: the launcher starts that form through `cmd.exe`, and a Codex
-launch that carries instructions is longer than `cmd.exe` takes (F-52). 0.21.7 sent that line to the
-launcher, so a person whose `codex` opened Codex met a refusal in its place. The qualification types
-`codex` where it is the three files npm writes, a shell script under the bare name, a `.cmd` file and a
-`.ps1` file: in both editions the first program found is the `.cmd` file, `codex` alone starts the CLI
-with no argument, and `claude` alone starts the launcher.
+`.cmd` or `.bat` file with no npm package beside it that holds the program: the launcher starts such a file
+through `cmd.exe`, and a Codex launch that carries instructions is longer than `cmd.exe` takes (F-52). The
+qualification types `codex` where it is the three files npm writes, a shell script under the bare name, a
+`.cmd` file and a `.ps1` file: in both editions the first program found is the `.cmd` file. Without the package
+`codex` alone starts the CLI with no argument, and with it the launcher; `claude` alone starts the launcher.
 
 Not covered:
 
 - The rule reads the form of `codex`, not whether a launch would be refused. An installation whose
   selection of instructions leaves a Codex line short enough for a `.cmd` file (F-52) has `codex` alone
   run as typed all the same, and so does a person whose launch profile names another Codex program than
-  the one `PATH` gives; `agent-launch codex` opens the launcher for both. A Codex that npm installed was
-  not run: the stub host stands in the three files' place.
+  the one `PATH` gives; `agent-launch codex` opens the launcher for both.
 - Shells without a connection: bash and fish, cmd.exe and Git Bash. On macOS and Linux install says so and
   names `agent-launch claude`; on Windows it names PowerShell as the shell the connection is in and
   the command to type in the other two, `agent-launch.cmd claude` in Git Bash, which was not run there. zsh is recognised by `$SHELL`, so a person whose
@@ -973,18 +963,4 @@ Alternatives:
   instruction file or by leaving the block out of that session.
 - The launcher leaves the selection out of a Codex child's role file while the home file holds the same
   text.
-- It stays.
-
-## F-82 — `agent-bios learn` imports from the folder it is called in
-
-`install.sh` asks with `python -c 'from jsonschema import ...'` whether the Python can validate a learning, and
-`-c` puts the working directory first on the import path. In a project that holds a `jsonschema.py` or a
-`json.py`, `learn` runs that file, and where it does not answer as the library would, `learn` takes the other
-Python or says that JSON Schema support is missing. Run on 2027-01-01 with a `jsonschema.py` in the folder: the
-file ran and `learn` ended with status 1. The collector itself starts as a script, which does not read the folder.
-
-Alternatives:
-
-- Both probes take `''` off `sys.path` before the import, which keeps a library in the user's own site folder.
-- Both probes run with `-I`, which does not.
 - It stays.

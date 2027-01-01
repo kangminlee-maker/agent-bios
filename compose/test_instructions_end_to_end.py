@@ -185,13 +185,22 @@ class LearningSubmissionTests(unittest.TestCase):
                         AGENT_BIOS_STATE_DIR=str(self.root / "private-state"),
                         PYTHONDONTWRITEBYTECODE="1")
 
-    def submit(self, host, *args, env=None):
+    def submit(self, host, *args, env=None, cwd=None):
         return subprocess.run(
             ["bash", str(REPO / "install.sh"), "learn", "--host", host, *args],
             input=json.dumps({"lesson": "Verify the actual storage destination before capture.",
                               "domain": "unclassified",
                               "supporting_sessions": [f"{host}:abcd1234"]}),
-            text=True, capture_output=True, env=env or self.env, timeout=20)
+            text=True, capture_output=True, env=env or self.env, cwd=cwd, timeout=20)
+
+    def test_a_file_in_the_folder_learn_is_called_in_is_not_run(self):
+        project = self.root / "project"
+        project.mkdir()
+        for name in ("json.py", "jsonschema.py"):
+            (project / name).write_text("open('ran', 'w')\nraise SystemExit(1)\n")
+        result = self.submit("claude", "--no-upload", cwd=project)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertFalse((project / "ran").exists())
 
     def test_private_capture_uses_private_root_and_preserves_native_files(self):
         native = {}

@@ -609,6 +609,24 @@ class DependencyInventoryTests(unittest.TestCase):
             self.assertIsNone(missing["python-venv"]["path"])
             self.assertIsNone(missing["textual"]["install_argv"])
 
+    def test_no_question_runs_a_file_of_the_folder_it_is_asked_in(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "project"
+            project.mkdir()
+            for name in ("json", "jsonschema", "textual", "venv", "importlib", "pip", "ensurepip"):
+                (project / f"{name}.py").write_text("open('ran', 'w')\nraise SystemExit(1)\n", encoding="utf-8")
+            asked = []
+            def runner(argv, **kwargs):
+                if argv[0] != sys.executable:
+                    return SimpleNamespace(returncode=1, stdout="", stderr="")
+                asked.append(argv)
+                return subprocess.run(argv, **{**kwargs, "cwd": project})
+            dependency_inventory(Path(__file__).resolve().parents[1],
+                                 {"HOME": tmp, "AGENT_LAUNCH_PYTHON": sys.executable}, runner=runner,
+                                 which=lambda name, **kwargs: sys.executable if name in {"python3", sys.executable} else None)
+            self.assertTrue(any("jsonschema" in argv[-1] for argv in asked) and any("ensurepip" in argv[-1] for argv in asked), asked)
+            self.assertFalse((project / "ran").exists())
+
     def test_broken_package_managers_never_offer_install_recipes(self):
         def which(name, **kwargs):
             return "/fixture/" + name if name in {"node", "npm", "brew"} else None
@@ -696,6 +714,17 @@ class ProvisionerTests(unittest.TestCase):
 
     def installed_specs(self):
         return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()] if self.log.exists() else []
+
+    def test_a_file_of_the_folder_it_runs_in_is_not_run(self):
+        project = self.root / "project"
+        project.mkdir()
+        for name in ("json", "jsonschema", "textual", "venv", "importlib", "pip", "ensurepip"):
+            (project / f"{name}.py").write_text("open('ran', 'w')\nraise SystemExit(1)\n", encoding="utf-8")
+        shutil.rmtree(self.managed)
+        result = subprocess.run(["bash", str(self.script), "--learning-only"], stdin=subprocess.DEVNULL, cwd=project,
+                                capture_output=True, text=True, env=dict(self.env, PIP_NO_INDEX="1"), timeout=60)
+        self.assertTrue((self.managed / "bin/python").exists(), result.stderr)
+        self.assertFalse((project / "ran").exists(), result.stderr)
 
     def test_learning_only_installs_only_pinned_validator_and_preserves_textual(self):
         self.package("textual", "8.2.8")

@@ -12,6 +12,7 @@ import argparse
 import base64
 import contextlib
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,14 @@ import shlex
 import subprocess
 import tempfile
 import time
+
+# By path, from this file's own package: in a session of another release, `host_platform` can be that
+# release's module.
+_spec = importlib.util.spec_from_file_location(
+    "agent_bios_connection_platform", Path(__file__).resolve().parents[1] / "compose/host_platform.py")
+_platform = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_platform)
+NPM_CODEX_PROGRAMS = _platform.NPM_CODEX_PROGRAMS
 
 
 START = b"# >>> agent-bios shell connection >>>\n"
@@ -56,13 +65,14 @@ ASK_READER = ("$found = ''; try { if (Test-Path -LiteralPath function:PSConsoleH
 # it is, unless it is one of the two names alone, which is returned as `agent-launch <name>`. A name
 # the person has an alias or a function for stays theirs, and so does a line typed for another
 # computer's session. A name is compared character for character, which PowerShell's own operators
-# do not do. A `codex` that is a .cmd or .bat file, the form npm installs, is returned as typed:
-# the launcher hands Codex its instructions on the command line, which is longer than cmd.exe
-# takes for such a file (compose/instructions_session.py start_refusal). Whatever goes wrong
-# inside it, the line is returned as it was read.
+# do not do. A `codex` that is a .cmd or .bat file is returned as typed unless npm's package is beside
+# it: the launcher hands Codex its instructions on the command line, which is longer than cmd.exe
+# takes for such a file (compose/instructions_session.py start_refusal), and starts the program
+# inside that package in its place (compose/host_platform.py npm_codex_program). Whatever goes
+# wrong inside it, the line is returned as it was read.
 POWERSHELL_BLOCK = (
     "# Typing claude or codex alone runs agent-launch claude or agent-launch codex. Every other line",
-    "# runs as typed, and so does codex alone where codex is a .cmd or .bat file, as npm installs it.",
+    "# runs as typed, and so does codex alone where codex is a .cmd or .bat file without npm's package.",
     "# agent-bios manages this block: agent-bios shell remove takes it out.",
     "& {",
     "    try {",
@@ -88,6 +98,14 @@ POWERSHELL_BLOCK = (
     "                            $found = Get-Command codex -CommandType Application"
     + " -ErrorAction SilentlyContinue | Select-Object -First 1",
     "                            if ($found) { $form = ([string]$found.Extension).ToLowerInvariant() }",
+    "                            if ($form.Equals('.cmd')) {",
+    "                                $folder = [IO.Path]::GetDirectoryName([string]$found.Source)",
+    "                                foreach ($program in " + ", ".join(
+        "'" + program + "'" for program in NPM_CODEX_PROGRAMS) + ") {",
+    "                                    if (Test-Path -LiteralPath ([IO.Path]::Combine($folder, $program))) "
+    "{ $form = '' }",
+    "                                }",
+    "                            }",
     "                        }",
     "                        if (-not ($form.Equals('.cmd') -or $form.Equals('.bat'))) {",
     "                            $lines = @('agent-launch ' + $name)",

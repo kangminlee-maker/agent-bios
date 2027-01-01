@@ -6,11 +6,11 @@ discovery registration is copied.
 """
 from __future__ import annotations
 try:
-    from host_platform import (codex_protocol_for, sync_directory, cli_argv, redirected, rename_folder,
-                               RenameWaitExpired)
+    from host_platform import (codex_protocol_for, sync_directory, cli_argv, npm_codex_environment, redirected,
+                               rename_folder, RenameWaitExpired)
 except ImportError:
-    from .host_platform import (codex_protocol_for, sync_directory, cli_argv, redirected, rename_folder,
-                                RenameWaitExpired)
+    from .host_platform import (codex_protocol_for, sync_directory, cli_argv, npm_codex_environment, redirected,
+                                rename_folder, RenameWaitExpired)
 
 import hashlib
 import json
@@ -550,14 +550,20 @@ def _codex_hook_config(snapshot):
     return hooks
 
 
+# Windows hands an argument over in UTF-16; another system in its locale's encoding, which need not
+# hold every character.
+ARGUMENTS_ARE_UTF16 = os.name == 'nt'
+
+
 def _toml_value(value):
     """The TOML of one `-c` value: the instruction text, or the JSON values used by hook config. It
-    is ASCII, since a system hands an argument over in its locale's encoding, which need not hold the
-    character. TOML's own escapes, because JSON spells a character past U+FFFF, an emoji for one, as
+    is ASCII where an argument is not UTF-16, and as it reads where it is, since Windows limits the
+    length of a command line and an escape takes six characters or ten. TOML's own escapes, because JSON spells a character past U+FFFF, an emoji for one, as
     two halves TOML refuses, and Codex takes a value that is not TOML as the characters it is written
     with."""
     if isinstance(value, str):
-        return re.sub('[^\x00-\x7e]', lambda found: (
+        escaped = '[\x7f\ud800-\udfff]' if ARGUMENTS_ARE_UTF16 else '[^\x00-\x7e]'
+        return re.sub(escaped, lambda found: (
             f'\\u{ord(found[0]):04x}' if ord(found[0]) < 0x10000 else f'\\U{ord(found[0]):08x}'),
             json.dumps(value, ensure_ascii=False))
     if isinstance(value, bool):
@@ -1635,7 +1641,7 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
         else:
             validate_codex_hooks(command, pinned, argv, record['cwd'], env, state_root)
         _no_server_running()
-        return _exit_status(subprocess.call(native, cwd=record['cwd'], env=env))
+        return _exit_status(subprocess.call(native, cwd=record['cwd'], env=npm_codex_environment(command, env)))
     snapshot = _verified_launch_snapshot(state_root, snapshot)
     argv = compose_argv(command, argv, host, snapshot, cwd, env, include_global_instructions, state_root,
                         own=own)
@@ -1652,7 +1658,7 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
         create_codex_session(command, argv, state_root, record, cwd, env)
         native = host_command(command, ['resume', record['session_id'], *argv])
         _no_server_running()
-        return _exit_status(subprocess.call(native, cwd=cwd, env=env))
+        return _exit_status(subprocess.call(native, cwd=cwd, env=npm_codex_environment(command, env)))
     requested_id = str(uuid.uuid4())
     record['requested_session_id'] = requested_id
     intents, _ = session_paths(state_root)

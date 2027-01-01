@@ -26,6 +26,7 @@ from instructions_transaction import operation_scope, pending_status
 
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE / "launch"))
+import host_platform
 import shell_integration
 from shell_integration import END, OFF, ShellIntegration, ShellIntegrationError, START
 
@@ -773,6 +774,18 @@ class PowerShellFixture:
         return json.loads(self.manager.receipt.read_bytes())
 
 
+class OtherReleaseTests(unittest.TestCase):
+    def test_the_connection_reads_its_own_package_beside_another_release(self):
+        # A session of an earlier release exports that release's package, whose modules load first.
+        script = ("import importlib.util, sys; sys.modules['host_platform'] = type(sys)('host_platform'); "
+                  "spec = importlib.util.spec_from_file_location('connection', sys.argv[1]); "
+                  "module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module); "
+                  "print(len(module.NPM_CODEX_PROGRAMS))")
+        result = subprocess.run([sys.executable, "-c", script, shell_integration.__file__],
+                                capture_output=True, text=True)
+        self.assertEqual("4", result.stdout.strip(), result.stderr)
+
+
 class PowerShellConnectionTests(PowerShellFixture, unittest.TestCase):
     def test_both_editions_get_a_new_profile_holding_the_block_alone(self):
         result = self.manager.apply("restore")
@@ -811,8 +824,12 @@ class PowerShellConnectionTests(PowerShellFixture, unittest.TestCase):
         self.assertIn("$lines = @('agent-launch ' + $name)", block)
         for absent in ("function claude", "function codex", "Set-Alias", "Set-PSReadLineKeyHandler"):
             self.assertNotIn(absent, block)
+        # The one place it names is inside npm's Codex package, from the folder codex was found in.
+        named = block
+        for program in host_platform.NPM_CODEX_PROGRAMS:
+            named = named.replace(f"'{program}'", "")
         for held in (str(self.home), str(self.state), "\\", "/", ":\\"):
-            self.assertNotIn(held, block)
+            self.assertNotIn(held, named)
         # It acts only in a PowerShell console that is in the full language mode and has a line
         # reader, and wraps that reader once. The line is read before anything else runs. A line
         # for another computer's session and a name the person has an alias or a function for stay
@@ -828,15 +845,23 @@ class PowerShellConnectionTests(PowerShellFixture, unittest.TestCase):
                        "Get-Command agent-launch.cmd, agent-launch.exe -CommandType Application",
                        "            } catch { }\n            $lines\n        }.GetNewClosure()"):
             self.assertIn(needed, block)
-        # codex alone stays as typed where the first file PATH gives for it is a .cmd or .bat file,
-        # the form the launcher starts through cmd.exe: the launcher is named only inside that test,
-        # and claude is not asked about.
+        # codex alone stays as typed where the first file PATH gives for it is a .cmd or .bat file
+        # the launcher would start through cmd.exe, which it does not where npm's package holds the
+        # program: the launcher is named only inside that test, and claude is not asked about.
         self.assertIn("                        $form = ''\n"
                       "                        if ($name.Equals('codex')) {\n"
                       "                            $found = Get-Command codex -CommandType Application "
                       "-ErrorAction SilentlyContinue | Select-Object -First 1\n"
                       "                            if ($found) { $form = ([string]$found.Extension)"
                       ".ToLowerInvariant() }\n"
+                      "                            if ($form.Equals('.cmd')) {\n"
+                      "                                $folder = [IO.Path]::GetDirectoryName([string]$found.Source)\n"
+                      "                                foreach ($program in " + ", ".join(
+                          f"'{path}'" for path in host_platform.NPM_CODEX_PROGRAMS) + ") {\n"
+                      "                                    if (Test-Path -LiteralPath ([IO.Path]::Combine($folder, $program))) "
+                      "{ $form = '' }\n"
+                      "                                }\n"
+                      "                            }\n"
                       "                        }\n"
                       "                        if (-not ($form.Equals('.cmd') -or $form.Equals('.bat'))) {\n"
                       "                            $lines = @('agent-launch ' + $name)\n"

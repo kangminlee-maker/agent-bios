@@ -26,8 +26,10 @@ power-loss durability on Windows.
 ## Starting a model host
 
 `agent-launch` starts the host by the file `PATH` resolves its command to, and that
-file's form sets what the command line may hold. A program takes 32,766 characters. A
-`.cmd` shim, the form npm installs, runs under `cmd.exe`, which takes 8,191, for the
+file's form sets what the command line may hold. A program takes 32,766 characters. Where
+`PATH` gives the `codex.cmd` that npm writes, the launcher starts the Codex program inside
+npm's package in its place, so a Codex installed through npm takes as much. Any other
+`.cmd` shim runs under `cmd.exe`, which takes 8,191, for the
 command line and again for the shim's own last line, and reads `& | < > ^` outside
 quotation marks, and `%` anywhere, as its own syntax. The shim's last line holds more
 than the arguments: in the longest form npm writes, its folder twice and the values
@@ -46,17 +48,18 @@ none of those characters in any position, since a shim names its folder on a lin
 without quotation marks; such a host is refused before anything is asked of it.
 
 Three things the check does not look at. `cmd.exe` with delayed expansion turned on
-also reads `!`; it is off unless a machine's settings turn it on. Codex is asked for
-its version and its protocol schema by lines of their own, the second with a folder
-under the temporary directory in it (`FINDINGS.md` F-52). And the reviewers that
-`agent-launch --review` starts are started outside this check.
+also reads `!`; it is off unless a machine's settings turn it on. A Codex behind another
+`.cmd` shim is asked for its version and its protocol schema by lines of their own, the
+second with a folder under the temporary directory in it (`FINDINGS.md` F-52). And the
+reviewers that `agent-launch --review` starts are started outside this check.
 
 A Claude launch of a private installation hands its instructions by file, so its
 command line is a few hundred characters on both forms. A Codex launch holds its
 instructions on the command line, at 25,000 to 30,000 characters with the default
-selection of instructions. That fits a program and passes what a shim takes, so such a
-launch of a Codex installed through npm is refused (`FINDINGS.md` F-52). The length
-turns on the instructions installed and selected: on an installation in the default
+selection of instructions, where a Korean letter counts as one. That fits a program and
+passes what a shim takes, so such a launch is refused for a Codex that another package
+manager installed behind a `.cmd` file, and for an npm package that holds its program
+elsewhere (`FINDINGS.md` F-52). The length turns on the instructions installed and selected: on an installation in the default
 selection mode, `--instructions-domains none` left `solo` at 5,981 characters, which
 starts, and the presets that delegate at 7,958 to 9,085, which are refused. A
 prompt forwarded to a shim may hold `&`, `|`, `<`, `>` or `^`
@@ -110,12 +113,13 @@ pipe, a redirection or an assignment reaches the CLI exactly as it does without 
 block, and so does every call from a script. An alias or a function you have named
 `claude` or `codex` stays yours: the line runs it.
 
-`codex` alone also runs as typed where `codex` is a `.cmd` or `.bat` file, which is
-how npm installs it. The launcher hands Codex its instructions on the command line,
-and that line is longer than `cmd.exe` takes for such a file
+`codex` alone also runs as typed where `codex` is a `.cmd` or `.bat` file the launcher
+would have to start through `cmd.exe`. The launcher hands Codex its instructions on the
+command line, and that line is longer than `cmd.exe` takes for such a file
 ([Starting a model host](#starting-a-model-host)), so a launch of a preset that
 carries instructions would be refused. The block reads the first file PowerShell
-finds for `codex` among programs; a Codex installed as a program opens the launcher.
+finds for `codex` among programs; a Codex installed as a program or through npm opens
+the launcher.
 `agent-launch codex` still opens the launcher with either form, and its Vanilla
 preset starts a Codex that npm installed.
 
