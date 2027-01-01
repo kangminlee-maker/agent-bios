@@ -16573,19 +16573,23 @@ def review_by_target_surface(fx):
             # The entries are built each time the menu is shown: the plan changes inside the
             # Custom menu, and an entry says what a launch of the plan as it stands does.
             # Shown, the main moved to SWEEP, shown again: one showing served a list built
-            # before the loop.
+            # before the loop. Review is turned off at the first showing, since the menu
+            # offers SWEEP only to a plan that asks for no review.
             twice = launcher_module.build_plan(custom_config, host, "fast-batch")
-            steps = iter(["review", twice["review_setup"], "main", "sweep", "review", "none", "exit"])
+            steps = iter(["review", "none", "main", "sweep", "review", "none", "exit"])
             showings = []
 
             def stepping(title, options, *rest, **more):
+                answer = next(steps)
+                if not next((option.enabled for option in options if option.value == answer), False):
+                    raise AssertionError(f"the menu {title!r} does not offer {answer!r} to choose")
                 if title == "Review setup":
                     showings.append((
                         {option.value: option.description for option in options},
                         {option.value: option.description
                          for option in launcher_module.review_setup_options(twice)},
                     ))
-                return next(steps)
+                return answer
 
             globals_["choose"] = stepping
             try:

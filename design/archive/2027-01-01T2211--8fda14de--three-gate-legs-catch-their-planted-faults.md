@@ -12,7 +12,7 @@ holds a check the fault fails, and each was run with the fault planted and witho
 
 | Fault | What let it pass | The check now | Leg |
 |---|---|---|---|
-| The Custom menu's review entries built once before its loop | The gate opened the review menu once, and one showing is served by a list built before it | The menu is shown, the main moved to SWEEP, and shown again; each showing is compared with the entries of the plan as it stands, and a control fails where the two showings are the same | `review_by_target_surface` |
+| The Custom menu's review entries built once before its loop | The gate opened the review menu once, and one showing is served by a list built before it | The menu is shown and review turned off, the main moved to SWEEP, and the menu shown again, each answer one the menu offers; each showing is compared with the entries of the plan as it stands, and a control fails where the two showings are the same | `review_by_target_surface` |
 | A registered capability's command quoted while the profile is loaded | The subject handed over a config already read | The same capability is read from a profile file; the loaded command, the status and the rendered row are held | `deep_review_surface` |
 | The warning about a reviewer's folder left behind, withheld for a Claude reviewer that exited 0 | The folder check ran on the Codex recorder alone | Both hosts, each with a failing and a clean exit | `reviewer_runner` |
 
