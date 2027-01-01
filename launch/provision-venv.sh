@@ -19,12 +19,14 @@ case "${1:-}" in
   *) printf 'usage: provision-venv.sh [--learning-only]\n' >&2; exit 2 ;;
 esac
 
+# -I below: `-c`, `-` and `-m` otherwise import from the working directory, where a venv.py or a
+# jsonschema.py can be anyone's.
 runtime_python_ready() {
   "$1" -c 'import sys; sys.exit("agent-bios requires Python 3.12+; select it with AGENT_LAUNCH_PYTHON and use a new AGENT_LAUNCH_VENV path for an incompatible existing environment" if sys.version_info < (3, 12) else 0)'
 }
 
 pinned_ready() {
-  "$VENV/bin/python" - "${PACKAGES[@]}" <<'PY'
+  "$VENV/bin/python" -I - "${PACKAGES[@]}" <<'PY'
 import importlib
 import importlib.metadata
 import sys
@@ -54,7 +56,7 @@ fi
 
 printf 'Provisioning agent-launch venv at %s ...\n' "$VENV"
 if [ ! -x "$VENV/bin/python" ]; then
-  "$PYTHON" -m venv "$VENV"
+  "$PYTHON" -I -m venv "$VENV"
 fi
-"$VENV/bin/python" -m pip install --quiet --force-reinstall "${PACKAGES[@]}"
+"$VENV/bin/python" -I -m pip install --quiet --force-reinstall "${PACKAGES[@]}"
 pinned_ready

@@ -225,6 +225,39 @@ def codex_protocol_for(anchor) -> object:
     return module
 
 
+# The Codex program inside the package npm installs, from the folder that holds npm's codex.cmd. npm
+# puts the package of the machine's processor under Codex's own or beside it.
+NPM_CODEX_PROGRAMS = tuple(
+    f'node_modules/@openai/{holder}codex-win32-{processor}/vendor/{target}-pc-windows-msvc/bin/codex.exe'
+    for holder in ('codex/node_modules/@openai/', '')
+    for processor, target in (('x64', 'x86_64'), ('arm64', 'aarch64')))
+
+
+def npm_codex_program(command: str) -> str | None:
+    """The program npm's `codex.cmd` ends up running, or None where `command` is another file or its
+    package is laid out otherwise. cmd.exe, which runs a .cmd file, takes a command line a quarter as
+    long as a program does and reads some characters of it as its own syntax."""
+    shim = Path(command)
+    if shim.name.lower() != 'codex.cmd':
+        return None
+    programs = (shim.parent / relative for relative in NPM_CODEX_PROGRAMS)
+    return next((str(program) for program in programs if program.is_file()), None)
+
+
+def npm_codex_environment(command: str, env) -> dict[str, str]:
+    """`env` for a start of `command`: where that is the program inside npm's package, with what npm's
+    start script tells Codex, which is passed by. Codex's update notice names npm by the one value, and
+    `codex doctor` checks the installation by the other."""
+    program = Path(command)
+    for relative in NPM_CODEX_PROGRAMS:
+        depth = relative.count('/')
+        if len(program.parents) > depth and program.parents[depth] / relative == program:
+            package = (program.parents[depth] / 'node_modules/@openai/codex').resolve()
+            return {**{name: value for name, value in env.items() if not name.startswith('CODEX_MANAGED_')},
+                    'CODEX_MANAGED_BY_NPM': '1', 'CODEX_MANAGED_PACKAGE_ROOT': str(package)}
+    return dict(env)
+
+
 def cli_argv(root: Path, *args: str) -> list[str]:
     if WINDOWS:
         return python_argv(root / 'compose/native_cli.py', *args)

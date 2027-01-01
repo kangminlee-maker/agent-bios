@@ -281,9 +281,14 @@ if [ "$CMD" = "learn" ]; then
   collector="$REPO/learn/collect-learning.py"
   [ -f "$collector" ] || { log "learn: collector missing at $collector"; exit 1; }
   learning_python="$PY"
-  if ! "$PY" -c 'from jsonschema import Draft202012Validator' </dev/null >/dev/null 2>&1; then
+  # `-c` puts the working directory first on the import path, where a jsonschema.py can be anyone's.
+  validates() {
+    "$1" -c 'import sys; sys.path[:] = [p for p in sys.path if p]; from jsonschema import Draft202012Validator' \
+      </dev/null >/dev/null 2>&1
+  }
+  if ! validates "$PY"; then
     learning_python="${AGENT_LAUNCH_VENV:-$HOME/.local/share/agent-launch/venv}/bin/python"
-    if [ ! -x "$learning_python" ] || ! "$learning_python" -c 'from jsonschema import Draft202012Validator' </dev/null >/dev/null 2>&1; then
+    if [ ! -x "$learning_python" ] || ! validates "$learning_python"; then
       log "learn: JSON Schema support is missing; select jsonschema in agent-bios install --interactive."
       exit 1
     fi

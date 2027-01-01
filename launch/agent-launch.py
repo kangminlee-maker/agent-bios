@@ -1885,7 +1885,7 @@ def run_reviewer_command(host: str, model: str, effort: str, config_path: pathli
                 folder = tempfile.mkdtemp(prefix="reviewer-")
                 process = subprocess.Popen(
                     reviewer_argv(host, executable, model, effort, folder, excluded), cwd=folder,
-                    env=environment_without_review_settings(),
+                    env=_start_environment(executable, environment_without_review_settings()),
                     start_new_session=os.name != "nt",
                 )
             # Wait for the CLI and leave it unreaped: `end_process_group` reaps it once
@@ -6005,7 +6005,26 @@ def resolve_command(value: str) -> str:
     # as written, and that spelling entered the contract as the reviewer's route while
     # `host_dispatch_command` promised an absolute one (round 18, #14). A relative PATH
     # entry makes `which` return the same shape, so both branches go through this.
-    return os.path.abspath(command)
+    return _program_of(os.path.abspath(command))
+
+
+def _program_of(command: str) -> str:
+    """`command`, or on Windows the program inside npm's Codex package where `command` is its shim."""
+    platform = _own_platform()
+    return (platform.npm_codex_program(command) if platform and platform.WINDOWS else None) or command
+
+
+def _own_platform():
+    """compose/host_platform.py of this launcher's own package, which in a session of another release
+    is not the module loaded under that name; None for a launcher that stands without it."""
+    own = pathlib.Path(__file__).resolve().parents[1] / "compose" / "host_platform.py"
+    return lock_platform(own) if own.is_file() else None
+
+
+def _start_environment(command: str, env: dict[str, str]) -> dict[str, str]:
+    """`env` as a start of `command` takes it (compose/host_platform.py `npm_codex_environment`)."""
+    platform = _own_platform()
+    return platform.npm_codex_environment(command, env) if platform and platform.WINDOWS else env
 
 
 def expand_config_path(value: str) -> pathlib.Path:
@@ -6067,9 +6086,10 @@ def exec_backend(command: str, args: list[str], env: dict[str, str] | None = Non
         raise LaunchError(refusal)
     if _UI_RUNTIME_RELEASE is not None:
         _UI_RUNTIME_RELEASE()
+    env = _start_environment(command, os.environ.copy() if env is None else env)
     if os.name == "nt":
-        raise SystemExit(subprocess.call([command, *args], env=os.environ.copy() if env is None else env))
-    os.execve(command, [command, *args], os.environ.copy() if env is None else env)
+        raise SystemExit(subprocess.call([command, *args], env=env))
+    os.execve(command, [command, *args], env)
 
 
 def _instructions_environment(canonical: str, legacy: str, default=None):
@@ -8420,13 +8440,17 @@ def _toml_str_list(values: list[str]) -> str:
     return "[" + ", ".join(_toml_str(v) for v in values) + "]"
 
 
+ARGUMENTS_ARE_UTF16 = os.name == "nt"
+
+
 def _toml_argument(value: str | list[str]) -> str:
-    """The TOML of one `-c` value, in ASCII: a system hands an argument over in its locale's
-    encoding, which need not hold the character. TOML's own escapes, because JSON spells a
+    """The TOML of one `-c` value, by the rule of compose/instructions_session.py `_toml_value`: in
+    ASCII, since a system hands an argument over in its locale's encoding, which need not hold the
+    character; as it reads on Windows, whose arguments are UTF-16. TOML's own escapes, because JSON spells a
     character past U+FFFF, an emoji for one, as two halves TOML refuses, and Codex takes a
     value that is not TOML as the characters it is written with."""
     written = _toml_str(value) if isinstance(value, str) else _toml_str_list(value)
-    return re.sub(r"[^\x00-\x7f]", lambda found: (
+    return re.sub("[\ud800-\udfff]" if ARGUMENTS_ARE_UTF16 else r"[^\x00-\x7f]", lambda found: (
         f"\\u{ord(found[0]):04x}" if ord(found[0]) < 0x10000 else f"\\U{ord(found[0]):08x}"), written)
 
 

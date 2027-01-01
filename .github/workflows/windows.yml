@@ -33,6 +33,18 @@ jobs:
             dist/windows/build-manifest.json
             dist/windows/smoke-result.json
             dist/windows/*.log
+  npm-codex:
+    # The real Codex package npm installs, read back without an account or a model call.
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          architecture: x64
+      - name: Hand a launch's instructions to the Codex npm installs
+        run: python packages/windows/npm-codex-check.py
   windows-script:
     # Script distribution: signed PowerShell bootstrap + wrappers, approved or
     # provisioned CPython 3.14 x64, no custom EXE. Test-signed on this runner only.

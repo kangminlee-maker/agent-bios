@@ -430,7 +430,7 @@ print(json.dumps({"label": label, "path": str(record), "record": json.loads(reco
         profiles as they are, which on a new account is none. Lines are typed at the prompt of a
         new session of each edition, in a console of its own: with the block, `claude` or `codex`
         alone starts the launcher and every other line reaches the CLI as it was typed, as does
-        `codex` alone where it is the files npm installs; without
+        `codex` alone where it is npm's .cmd file with no package beside it; without
         it, every line reaches the CLI. `agent-bios shell remove` gives every profile back byte
         for byte and leaves the off record, and an install after it writes nothing. Returns what
         `disconnected` holds the profiles to once the application is uninstalled.
@@ -513,11 +513,19 @@ print(json.dumps({"label": label, "path": str(record), "record": json.loads(reco
                                          lines=launch_check.TYPED_NPM, codex="npm shim")
             found = {name: shimmed[name] for name in launch_check.STARTED_NPM}
             assert found == launch_check.STARTED_NPM and shimmed["reader"] == "True", shimmed
-            self.checked("typed where codex is the files npm installs, a .cmd file first among programs: codex "
+            self.checked("typed where codex is the files npm writes without its package, a .cmd file first among programs: codex "
                          "alone starts the CLI as typed, and claude alone starts agent-launch",
                          edition=row["shell"].name, launcher=shimmed["launcher"], hosts=shimmed["hosts"],
                          first_program=shimmed["notes"],
                          not_run=["a Codex that npm installed, which the stub host stands in for"])
+            packaged = launch_check.typed(row["shell"], person, hosts, home / "connection calls" / f"npm package {number}",
+                                          lines=launch_check.TYPED_NPM, codex="npm package")
+            found = {name: packaged[name] for name in launch_check.STARTED_NPM_PACKAGE}
+            assert found == launch_check.STARTED_NPM_PACKAGE and packaged["reader"] == "True", packaged
+            self.checked("typed where npm's Codex package is beside its .cmd file: codex alone starts agent-launch, "
+                         "which starts the program in the package", edition=row["shell"].name,
+                         launcher=packaged["launcher"], hosts=packaged["hosts"],
+                         not_run=["a Codex that npm installed, which npm-codex-check.py starts"])
 
         self.cli(shell, root, person, "shell", "remove")
         assert turned_off() and all(launch_check.as_found(row) for row in before), [

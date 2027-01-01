@@ -30,6 +30,24 @@ class HostPlatformTests(unittest.TestCase):
                     patch.object(host_platform.os,'access',lambda path, mode: path == system), \
                     patch.object(host_platform.shutil,'which',return_value='/run/current-system/sw/bin/bash'):
                 self.assertEqual([found,str(Path('root/install.sh')),'update'],host_platform.cli_argv(Path('root'),'update'))
+    def test_an_npm_codex_shim_gives_way_to_the_program_inside_its_package(self):
+        # npm's codex.cmd runs under cmd.exe, which takes a quarter of the command line the program does.
+        with tempfile.TemporaryDirectory() as t:
+            folder=Path(t)
+            for name in ('codex.CMD','codex.exe','claude.cmd'):(folder/name).write_text('')
+            shim=str(folder/'codex.CMD')
+            self.assertIsNone(host_platform.npm_codex_program(shim))
+            for relative in reversed(host_platform.NPM_CODEX_PROGRAMS):
+                program=folder/relative
+                program.parent.mkdir(parents=True)
+                program.write_text('')
+                self.assertEqual(str(program),host_platform.npm_codex_program(shim))
+            for relative in host_platform.NPM_CODEX_PROGRAMS:
+                self.assertEqual({'A':'1','CODEX_MANAGED_BY_NPM':'1','CODEX_MANAGED_PACKAGE_ROOT':str(folder.resolve()/'node_modules/@openai/codex')},
+                                 host_platform.npm_codex_environment(str(folder/relative),{'A':'1','CODEX_MANAGED_BY_PNPM':'1'}))
+            self.assertEqual({'CODEX_MANAGED_BY_PNPM':'1'},host_platform.npm_codex_environment(shim,{'CODEX_MANAGED_BY_PNPM':'1'}))
+            for other in ('codex.exe','claude.cmd'):
+                self.assertIsNone(host_platform.npm_codex_program(str(folder/other)))
     def test_existing_lock_is_reentrant_without_creating_readonly_state(self):
         with tempfile.TemporaryDirectory() as t:
             root=Path(t)/'state'

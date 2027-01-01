@@ -234,6 +234,41 @@ class ReviewWrapperResolutionTests(unittest.TestCase):
             self.assertIn(f"{tier} = {written[f'agents.{tier}.description']} at "
                           f"{written[f'agents.{tier}.config_file']}", contract)
 
+    def test_windows_starts_the_program_of_an_npm_codex_as_npm_does(self):
+        # The launcher asks its own package, whatever `host_platform` another release left loaded.
+        host_platform = launcher.lock_platform(Path(launcher.__file__).resolve().parents[1] / 'compose/host_platform.py')
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(host_platform, 'WINDOWS', True), \
+                mock.patch.dict(sys.modules, host_platform=type(sys)('host_platform')), mock.patch.dict(os.environ):
+            for name in [name for name in os.environ if name.startswith('CODEX_MANAGED_')]:
+                del os.environ[name]
+            shim = Path(temporary).resolve() / 'codex.cmd'
+            shim.write_text('')
+            shim.chmod(0o755)
+            self.assertEqual(launcher.resolve_command(str(shim)), str(shim))
+            program = shim.parent / host_platform.NPM_CODEX_PROGRAMS[0]
+            program.parent.mkdir(parents=True)
+            program.write_text('')
+            self.assertEqual(launcher.resolve_command(str(shim)), str(program))
+            # Finding the program tells nothing to anyone; starting it tells Codex what npm's start
+            # script does, without which `codex doctor` reports a broken installation.
+            self.assertFalse([name for name in os.environ if name.startswith('CODEX_MANAGED_')])
+            with mock.patch.object(launcher.os, 'execve') as started, \
+                    mock.patch.object(launcher, 'host_start_refusal', return_value=None):
+                launcher.exec_backend(str(program), ['x'], {'KEPT': '1', 'CODEX_MANAGED_BY_BUN': '1'})
+                launcher.exec_backend(str(shim), ['x'], {'KEPT': '1'})
+            self.assertEqual([call.args[2] for call in started.call_args_list], [
+                {'KEPT': '1', 'CODEX_MANAGED_BY_NPM': '1',
+                 'CODEX_MANAGED_PACKAGE_ROOT': str(shim.parent / 'node_modules/@openai/codex')}, {'KEPT': '1'}])
+            with mock.patch.object(host_platform, 'WINDOWS', False):
+                self.assertEqual(launcher.resolve_command(str(shim)), str(shim))
+
+    def test_windows_hands_a_codex_value_over_as_it_is(self):
+        text = '한글 🔬 \x7f "q"'
+        with mock.patch.object(launcher, 'ARGUMENTS_ARE_UTF16', True):
+            written = launcher._toml_argument([text, 'a'])
+        self.assertEqual(tomllib.loads('v = ' + written)['v'], [text, 'a'])
+        self.assertIn('한글 🔬', written)
+
     def test_private_review_adapters_win_over_native_decoys(self):
         with mock.patch.dict(os.environ, self.env, clear=True):
             actual = self.resolved()
