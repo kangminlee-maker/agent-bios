@@ -27,6 +27,7 @@ import hashlib
 import importlib.util
 import inspect
 import io
+import itertools
 import json
 import os
 import pathlib
@@ -16101,6 +16102,50 @@ def deep_review_surface(fx):
                 f"agent-launch registered method whose program sits under a path with a space: "
                 f"status {lab_row.status}, {lab_row.detail!r}, row {(lab_row.instruction or '')[:200]!r}"
             )
+    # And from a profile file, which is where a person registers one: the subject above hands
+    # over a config already read, so a command changed while the profile is loaded passed it.
+    lab_profile = tmp / "gate-lab-profile" / "agent-launch.toml"
+    lab_profile.parent.mkdir()
+    lab_profile.write_text(
+        profile_text + f"""
+[capabilities.gate-lab]
+command = {json.dumps(str(spaced))}
+offers = [{{ operation = "lab-review", adapter = {json.dumps(launcher_module.PANEL_ADAPTER)}, hosts = ["codex", "claude"] }}]
+
+[review_methods.gate-lab]
+label = "Lab"
+description = "Gate fixture: a program under a path with a space."
+capability = "gate-lab"
+operation = "lab-review"
+instructions = "dispatch {{command}} on {{model}}/{{effort}}"
+output = "review-v1"
+perspectives = ["refutation"]
+trials = 1
+severity_emits = ["high"]
+severity_map = {{ high = "high" }}
+"""
+    )
+    try:
+        read_config = launcher_module.load_config(lab_profile)
+        read_command = read_config["capabilities"]["gate-lab"]["command"]
+        read_row = launcher_module._resolve_one(
+            launcher_module.load_review_methods(read_config)["gate-lab"],
+            launcher_module.parse_review_binding({"provider": "openai", "tier": "frontier"}, read_config, "gate"),
+            launcher_module.parse_review_binding({"provider": "anthropic", "tier": "frontier"}, read_config, "gate"),
+            read_config,
+        )
+    except Exception as exc:  # noqa: BLE001 — a profile that will not load or resolve is the finding
+        mark_fail(f"agent-launch registered method read from a profile file did not resolve: {exc!r}")
+    else:
+        if (
+            read_command != str(spaced) or read_row.status != launcher_module.STATUS_OK
+            or f"dispatch {shlex.quote(str(spaced))} on " not in (read_row.instruction or "")
+        ):
+            mark_fail(
+                f"agent-launch registered method read from a profile file, its program under a path "
+                f"with a space: the loaded command is {read_command!r}, status {read_row.status}, "
+                f"{read_row.detail!r}, row {(read_row.instruction or '')[:200]!r}"
+            )
 
     # Controls: a host no session runs on, tiers that are incomplete, a
     # frontier model that takes no effort, and a profile in which neither CLI resolves are
@@ -16524,6 +16569,51 @@ def review_by_target_surface(fx):
                     f"agent-launch Custom menu on {host}: By target selected from fast-batch and "
                     f"saved left the plan on {customized['review_setup']!r} and loads as "
                     f"{reloaded['review_setup']!r}/{reloaded['review_family']!r}"
+                )
+            # The entries are built each time the menu is shown: the plan changes inside the
+            # Custom menu, and an entry says what a launch of the plan as it stands does.
+            # Shown, the main moved to SWEEP, shown again: one showing served a list built
+            # before the loop. Review is turned off at the first showing, since the menu
+            # offers SWEEP only to a plan that asks for no review.
+            twice = launcher_module.build_plan(custom_config, host, "fast-batch")
+            steps = iter(["review", "none", "main", "sweep", "review", "none", "exit"])
+            showings = []
+
+            def stepping(title, options, *rest, **more):
+                answer = next(steps)
+                if not next((option.enabled for option in options if option.value == answer), False):
+                    raise AssertionError(f"the menu {title!r} does not offer {answer!r} to choose")
+                if title == "Review setup":
+                    showings.append((
+                        {option.value: option.description for option in options},
+                        {option.value: option.description
+                         for option in launcher_module.review_setup_options(twice)},
+                    ))
+                return answer
+
+            globals_["choose"] = stepping
+            try:
+                launcher_module.customize(twice, custom_config, custom_profile)
+            except KeyboardInterrupt:
+                pass
+            except Exception as exc:  # noqa: BLE001 — a crash here is the finding
+                mark_fail(f"agent-launch customize did not show the review menu twice on {host}: {exc!r}")
+                continue
+            finally:
+                globals_.update(real)
+            stale = [
+                name for shown, fresh in showings for name, description in fresh.items()
+                if shown.get(name) != description
+            ]
+            if len(showings) != 2 or stale:
+                mark_fail(
+                    f"agent-launch Custom menu on {host}: the review entries shown do not say what "
+                    f"the plan as it stands does ({len(showings)} showings, stale: {sorted(set(stale))})"
+                )
+            elif showings[0][0] == showings[1][0]:
+                mark_fail(
+                    f"agent-launch menu control on {host}: moving the main to SWEEP changed no review "
+                    "entry, so the two showings could not tell a list built once from one built twice"
                 )
     finally:
         launcher_module.PINNED_CONFIG = None
@@ -17980,13 +18070,14 @@ def reviewer_runner(fx):
     # A folder the runner cannot remove is named on stderr and the CLI's status still
     # comes back: a reviewer that left a read-only directory used to leave the folder
     # with nothing said. With a CLI that failed and with one that ended cleanly, because a
-    # warning given only after a failure passed while every subject failed.
-    _, calls = recorders["codex"]
-    for status in (7, 0):
+    # warning given only after a failure passed while every subject failed. On both hosts,
+    # because a warning withheld for one host's clean exit passed while only the other ran.
+    for host, status in itertools.product(("codex", "claude"), (7, 0)):
+        _, calls = recorders[host]
         (calls / "cwd").unlink(missing_ok=True)
         locked = invoke(
             [sys.executable, str(launcher), "--config", str(runner_profile),
-             flag, "codex", "gate-model", "gate-effort"],
+             flag, host, "gate-model", "gate-effort"],
             input_text="packet\n",
             env={**(env or os.environ), "GATE_REVIEWER_LOCK": "1", "GATE_REVIEWER_EXIT": str(status)},
         )
@@ -18000,7 +18091,7 @@ def reviewer_runner(fx):
             or [os.path.realpath(row) for row in named] != [os.path.realpath(left)]
         ):
             mark_fail(
-                f"agent-launch reviewer runner, with a directory it cannot remove in the "
+                f"agent-launch reviewer runner on {host}, with a directory it cannot remove in the "
                 f"reviewer's folder, did not return the CLI's {status} and name the folder "
                 f"it left: exit {locked.returncode}, named {named}, folder {left!r}"
             )

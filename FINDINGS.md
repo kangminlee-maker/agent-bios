@@ -471,29 +471,6 @@ Alternatives:
 - The launch leaves the skill out of the listing for a main whose tier allows no reviewing setup.
 - It stays.
 
-## F-68 — three planted faults in the launcher pass the gate legs that cover them
-
-One fault at a time on c240957c, 2026-12-31, where the unplanted tree passed `gates/check_parity.py`,
-which holds every leg named, and the Custom menu's own entries built once before its loop failed it:
-
-- The review entries of the Custom menu built once before its loop and not each time they are shown:
-  `deep_review_surface` and `launcher_module_api` pass. The gate drives `customize` through the review
-  entries once, and a list built before the loop serves that one showing.
-- A registered capability's command quoted when the profile is loaded: `deep_review_surface`,
-  `launcher_review_contract` and `reviewer_runner` pass.
-- The warning about a reviewer's folder left behind withheld for a Claude reviewer that exited 0:
-  `reviewer_runner` passes.
-
-Whether each fault changes what a session or a user sees was not run. A planted fault is run for the
-checks that guard the goal of the change in hand (D-20261227-4f4082), so these wait for a change to
-their area.
-
-Alternatives:
-
-- Each leg is strengthened when its area is next changed.
-- All three are strengthened now.
-- It stays.
-
 ## F-69 — the override line references of the destinations table are stale
 
 `derived_at_line` in `session-distill/tables/destinations.json` is, in the table's own words, "for a
