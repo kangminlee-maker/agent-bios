@@ -379,22 +379,22 @@ Alternatives:
   terminal attached to that thread.
 - Keep the refusal.
 
-## F-53 — commands a session is told to type are not in the syntax of a native Windows shell
+## F-53 — the native review route hands a native Windows session a shell script
 
-`shell_words` writes a command for a POSIX shell, and on Windows by the C runtime's argument rules
-(`subprocess.list2cmdline`). A process parses that text; the shells a session types into there read it another
-way. PowerShell takes a quoted first word as a string and needs the call operator before it, Git Bash drops the
-backslashes of a path that got no quotes, and Command Prompt splits at an `&` in a path that got none. The
-reviewer start, the Codex built-in review command and the tool paths of the other routes all go through that
-function. Derived from the code and the shells' documentation; not run on Windows.
+The native route and the panel name the reviewer wrappers, `wrappers/codex-run.sh` and `claude-run.sh`
+(`launch/agent-launch.py` `review_wrapper_command`). On native Windows a Claude session with Git Bash can start
+them; PowerShell, the shell of a Codex session and the first one of a Claude session there, does not run a `.sh`
+file. The line that names them is one both shells read (`_windows_words`, held to the real shells by
+`packages/windows/session-command-check.py`). The deep route and the reviewers a preset row starts go through the
+launcher and need no wrapper. Derived from the code; not run on Windows.
+
+Command Prompt reads neither the quotes nor the `/` of such a line. Codex falls back to it where a machine has no
+PowerShell.
 
 Alternatives:
 
-- Write each command for the shell the host's session uses there, chosen per host when the text is rendered.
-- Give the session a form no shell parses: the launcher writes the reviewer's arguments to a file at launch,
-  and the command is the launcher with that one path.
-- State native Windows as unsupported for the routes that hand a session a command, until one of these is
-  built.
+- Have these routes name the launcher's own runner on Windows, as the preset rows do.
+- Report the wrappers as unavailable on native Windows, which leaves the routes to their fallback.
 
 ## F-54 — an extensionless npm shim is accepted as a backend path on native Windows
 
@@ -409,20 +409,6 @@ Alternatives:
 - On Windows accept a path only with an extension in `PATHEXT`, and try those extensions for a path that has
   none.
 - Decide availability by starting the CLI with `--version`, once per launch.
-
-## F-55 — a relative backend command is resolved against each reader's working directory
-
-`[backends.<host>].command` written as a relative path (`./bin/claude`) is resolved by the launch against its
-working directory, and by the reviewer runner, which reads the profile again, against the directory the
-session ran it from. A printed reviewer start run from two directories started the executable found at that
-path in each, exit 0 both times: the seat was called available for one file and the reviewer ran another. The
-main session's own backend has one reader, so the route with a second reader is where it shows.
-
-Alternatives:
-
-- Resolve a relative backend command against the folder of the profile that names it, for every reader.
-- Refuse a backend command that is a relative path with a separator when the profile is loaded.
-- Have the rendered start carry the executable the launch resolved, and the runner start that file.
 
 ## F-56 — a reviewer runner stopped without a turn leaves its folder and its CLI
 
@@ -470,29 +456,19 @@ Alternatives:
 - The compiler leaves out a rule's sentence that names a guide that is not selected.
 - A selection is refused while a selected rule names a guide that is off.
 
-## F-60 — a registered review method's tool path is written into the session's text as it stands
+## F-60 — a review template that quotes `{command}` owns what the shell reads in the path
 
-`render_review_method` fills `{command}` of a method on an adapter other than the reviewer runner's with the
-mechanism's command as it stands: the resolved dispatcher for the panel, and for a registered capability the
-command as its profile spells it. The session types that text into a shell, so the shell reads the path:
-
-- The shipped panel template names the slot bare (`dispatch {command} as a fresh read-only process …`), and
-  a path with a space splits.
-- A `$NAME` in the path is expanded, bare or inside double quotes. With `tools$EDITION/proof` registered,
-  `EDITION` unset and a second program at `tools/proof`, the session's command ran the second program and
-  the method's row read OK. Inside single quotes the path stays literal.
-- A registered `~/tools/proof` is found when the method is resolved, where `~` is expanded, and runs bare;
-  inside either kind of quotes the shell leaves `~` as it is and the command ends with 127.
-
-A launcher that quoted the path would break the templates that quote it themselves, which is why the command
-is left as it stands, as on the base launcher. The three cases were typed into `/bin/sh` from the rows the
-launcher rendered.
+Where a registered review method writes `{command}` without quotes, as a word of its own, the launcher fills in
+the word the shell reads as the tool's path (`launch/agent-launch.py` `render_review_method`). In quotes or inside
+other text the command goes in as the profile spells it, because the launcher cannot tell a shell word from a JSON
+value or a nested command. So with `"{command}"` a `$NAME` in the path is expanded, which can start another
+program, a leading `~` stays a `~`, and on native Windows PowerShell takes the quoted first word for text. The
+shipped templates write the slot without quotes, and `docs/advanced-launch.md` says to.
 
 Alternatives:
 
-- The launcher quotes the path and refuses, by name, a template that quotes `{command}` itself.
-- A second slot carries the quoted form and the shipped templates move to it.
-- Templates own the quoting, and the shipped panel template quotes the slot.
+- Refuse, by name, a template that quotes `{command}`. It would stop methods that work today.
+- Give a template a second slot for the path as plain text, and make `{command}` always the shell's word.
 
 ## F-61 — a cross-family native launch does not say when its review runs
 

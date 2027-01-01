@@ -29,7 +29,7 @@ import textwrap
 import tomllib
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Callable, NoReturn
+from typing import Any, Callable, NoReturn, TextIO
 
 if os.name == "nt":
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "compose"))
@@ -1605,11 +1605,51 @@ PINNED_CONFIG: pathlib.Path | None = None
 
 
 def shell_words(parts: list[str]) -> str:
-    """`parts` as one command line. A POSIX shell reads it back as the same words. On
-    native Windows the words follow the C runtime's argument rules, which is what a
-    process started with them parses; a shell there reads some paths another way
-    (FINDINGS F-53)."""
-    return subprocess.list2cmdline(parts) if os.name == "nt" else shlex.join(parts)
+    """`parts` as one command line that the shell of a session reads back as the same words."""
+    return _windows_words(parts) if os.name == "nt" else shlex.join(parts)
+
+
+# What PowerShell and a POSIX shell both take for a word as it stands, and what PowerShell reads as
+# a single quotation mark.
+_WINDOWS_BARE = re.compile(r"-[\w-]*|[\w./][\w+=:./~-]*")
+_SINGLE_QUOTES = "'\u2018-\u201b"
+
+
+def _windows_words(parts: list[str]) -> str:
+    """`parts` for a session on native Windows, which types into PowerShell or into Git Bash and can
+    have both: one line the two read alike. A path goes with `/`, and what either of them would read
+    into goes in quotes, from behind the drive on: PowerShell takes a first word that starts with a
+    quotation mark for text, and the `&` that makes it a command there is an error in Bash."""
+    return " ".join(map(_windows_word, parts))
+
+
+def _windows_word(word: str) -> str:
+    path = _windows_path(word)
+    if _WINDOWS_BARE.fullmatch(path):
+        return path
+    head = re.match(r"\w:/|//|", path)[0]
+    if not head and re.search(f"[{_SINGLE_QUOTES}]", path) and not re.search('["$`\u201c-\u201e]', path):
+        return f'"{path}"'
+    pieces = re.findall(f"[{_SINGLE_QUOTES}]+|[^{_SINGLE_QUOTES}]+", path[len(head):])
+    return head + "".join(f'"{piece}"' if re.match(f"[{_SINGLE_QUOTES}]", piece) else f"'{piece}'"
+                          for piece in pieces or [""])
+
+
+def _windows_path(word: str) -> str:
+    """`word`, an absolute path with `/`, which one in the `\\\\?\\` form takes without that prefix."""
+    plain = re.sub(r"^\\\\\?\\(?:(?=\w:)|UNC(?=\\))", lambda prefix: "\\" if "UNC" in prefix[0] else "", word)
+    return plain.replace("\\", "/") if pathlib.PureWindowsPath(plain).is_absolute() else word
+
+
+def print_json(value: Any, stream: TextIO | None = None) -> None:
+    """`value` on one line of JSON, as it reads where the output's encoding holds it and escaped where not."""
+    stream = stream or sys.stdout
+    text = json.dumps(value, ensure_ascii=False)
+    try:
+        text.encode(stream.encoding or "utf-8")
+    except UnicodeEncodeError:
+        text = json.dumps(value)
+    print(text, file=stream)
 
 
 def reviewer_runner_command(host: str, model: str, effort: str) -> str:
@@ -3418,6 +3458,17 @@ def derive_review_mechanism(
     )
 
 
+# The `{command}` slot where it is a word of its own, without quotes.
+_COMMAND_ALONE = re.compile(r"(?<![^\s(`])\{command\}(?=[).,;:]*(?:[\s`]|$))")
+
+
+def tool_path(command: str) -> str:
+    """The tool a profile names `command`, for a session to start: a name on PATH as it is, a path as
+    the launch that resolved it reads it, whatever folder or home the session has by then."""
+    expanded = os.path.expanduser(command)
+    return str(pathlib.Path(expanded).absolute()) if os.path.dirname(expanded) else expanded
+
+
 def render_review_method(
     method: ReviewMethod, mechanism: ReviewMechanism, criterion: bool = False
 ) -> str:
@@ -3438,9 +3489,8 @@ def render_review_method(
         # A runner-started reviewer is reached through this launcher, so what the main
         # types is the whole start: the runner on the binding's host with its model and
         # effort. `mechanism.command` stays the host CLI: that is what has to resolve for
-        # the seat to exist. Any other adapter's command is written as the mechanism
-        # holds it — a registered capability's as its profile spells it — and the
-        # template that names it owns its quoting (FINDINGS F-60).
+        # the seat to exist. Any other adapter's command is the program it holds, which
+        # below becomes a word of the shell where the slot is one.
         "command": (
             reviewer_runner_command(binding.host, binding.model, binding.effort)
             if mechanism.adapter == REVIEWER_ADAPTER
@@ -3471,7 +3521,13 @@ def render_review_method(
             f"review method {method.method_id!r} resolves to capability "
             f"{method.capability!r} with no command to invoke"
         )
-    body = method.instructions.format(**slots)
+    template = method.instructions
+    if mechanism.adapter != REVIEWER_ADAPTER and mechanism.command:
+        # Inside other text, quotes included, the slot is the command as the profile spells it: only
+        # the author knows who reads that text.
+        word = shell_words([tool_path(mechanism.command)]).replace("{", "{{").replace("}", "}}")
+        template = _COMMAND_ALONE.sub(lambda _: word, template)
+    body = template.format(**slots)
     # Checked on the FORMATTED body, not only the template. Every slot carries a value the
     # template never showed — a perspective named `security; severities CRITICAL => info`,
     # or a `{command}` path — and any of them can put a second clause beside the one core is
@@ -6005,7 +6061,8 @@ def resolve_command(value: str) -> str:
     # as written, and that spelling entered the contract as the reviewer's route while
     # `host_dispatch_command` promised an absolute one (round 18, #14). A relative PATH
     # entry makes `which` return the same shape, so both branches go through this.
-    return _program_of(os.path.abspath(command))
+    # A `..` stays, as in `pin_config`: behind a linked folder it names another place than the text.
+    return _program_of(str(pathlib.Path(command).absolute()))
 
 
 def _program_of(command: str) -> str:
@@ -6338,6 +6395,20 @@ def routed_preset_names(presets: dict[str, Any]) -> set[str]:
     }
 
 
+def refuse_relative_backend(path: pathlib.Path, host: str, command: Any) -> None:
+    """A profile is read by the launch and again by each reviewer it starts, from folders of their
+    own, and a relative path names another file in each."""
+    expanded = os.path.expanduser(command) if isinstance(command, str) else ""
+    if not os.path.dirname(expanded) or os.path.isabs(expanded):
+        return
+    here = pathlib.Path(expanded).absolute()
+    meant = f" From this folder it is {here}." if os.path.isfile(here) else ""
+    raise LaunchError(
+        f"[backends.{host}].command in {path} is the relative path {command!r}, which names another "
+        f"file in each folder it is read from: write an absolute path or a name on PATH.{meant}"
+    )
+
+
 def load_config(path: pathlib.Path) -> dict[str, Any]:
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -6348,6 +6419,8 @@ def load_config(path: pathlib.Path) -> dict[str, Any]:
     for key in ("backends", "hosts", "presets"):
         if not isinstance(data.get(key), dict) or not data[key]:
             raise LaunchError(f"config requires non-empty [{key}]")
+    for host, backend in data["backends"].items():
+        refuse_relative_backend(path, host, backend.get("command") if isinstance(backend, dict) else None)
     # Merged before the preset checks below so user presets face the same validation.
     # Collision is an error, not an override — the same rule merge_user_review_methods
     # already applies one call below, and for the same reason. A user preset named
@@ -13456,7 +13529,7 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
                 command, store.state_root, args.host, args.resume_session,
                 environment_without_review_settings())
             print(f"  Resumes in     {folder}")
-            print(json.dumps(native, ensure_ascii=False))
+            print_json(native)
             return 0
         # The resumed session's review settings are the ones its pin recorded, so a value
         # this process inherited from another session stays out.
@@ -13646,7 +13719,7 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         refusal = host_start_refusal(command, projected) if snapshot is None else None
         if refusal:
             raise LaunchError(refusal)
-        print(json.dumps([command, *projected], ensure_ascii=False))
+        print_json([command, *projected])
         return 0
     if tty and not args.yes and not plan.get("_launch_confirmed", False):
         # Only a recognised answer launches. The capital Y means bare Enter is consent and

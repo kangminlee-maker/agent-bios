@@ -67,6 +67,12 @@ where `cmd.exe` reads them inside quotation marks: in a prompt that holds a spac
 after an even number of the prompt's own quotation marks. `%` is refused in any
 position.
 
+What a session is told to type, such as the start of a review, is one line that
+PowerShell and Git Bash read alike: a Codex session types into PowerShell, and a Claude
+session into either. Paths in it go with `/`, and one that needs quotes has them behind the
+drive (`C:/'Users/My Name/…'`), which both shells start as a program. The native review route
+names a `.sh` file, which PowerShell does not run (`FINDINGS.md` F-53).
+
 ## Version and updates
 
 The launcher shows the installed version and, once a day, asks the installation page which

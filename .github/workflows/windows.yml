@@ -45,6 +45,9 @@ jobs:
           architecture: x64
       - name: Hand a launch's instructions to the Codex npm installs
         run: python packages/windows/npm-codex-check.py
+      - name: Type a session's commands into the shells of Windows
+        if: always()
+        run: python packages/windows/session-command-check.py
   windows-script:
     # Script distribution: signed PowerShell bootstrap + wrappers, approved or
     # provisioned CPython 3.14 x64, no custom EXE. Test-signed on this runner only.
