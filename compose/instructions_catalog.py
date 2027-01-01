@@ -644,10 +644,21 @@ def _safe_ref_path(ref: str) -> str:
     return "item-" + re.sub(r"[^A-Za-z0-9._-]", "_", ref)
 
 
-def _rewrite_resources(text: str, rewrites: dict[str, str]) -> str:
+_SHIPPED_GUIDES = pathlib.Path(__file__).resolve().parents[1] / "claude/guides"
+_GUIDE_HOME = re.compile(
+    r"`?\$\{(?:CLAUDE_CONFIG_DIR:-\$HOME/\.claude|CODEX_HOME:-\$HOME/\.codex)\}/guides/([A-Za-z0-9][A-Za-z0-9._-]*\.md)`?")
+
+
+def _rewrite_resources(text: str, rewrites: dict[str, str], item: dict[str, Any]) -> str:
     for source, replacement in sorted(rewrites.items(), key=lambda pair: len(pair[0]), reverse=True):
         text = text.replace(source, replacement)
-    return text
+    if item["package_id"] != CORE:
+        return text
+    # A shipped guide still named by its path in the host's home is not selected, and a file there is no
+    # file of this installation. Another name is one a person wrote into the item.
+    return _GUIDE_HOME.sub(
+        lambda named: f"`{named[1]}` (a guide this selection leaves out: go on without it)"
+        if (_SHIPPED_GUIDES / named[1]).is_file() else named[0], text)
 
 
 def _rewrite_native_hook_guide(item: dict[str, Any], text: str, rewrites: dict[str, str]) -> str:
@@ -844,7 +855,7 @@ def compile_items(items: list[dict[str, Any]], destination: pathlib.Path, host: 
         for member, content in item["members"].items():
             relative = pathlib.PurePosixPath("items") / _safe_ref_path(item["ref"]) / member
             target = _destination_path(destination, relative.as_posix())
-            rewritten = _rewrite_resources(content, rewrites)
+            rewritten = _rewrite_resources(content, rewrites, item)
             if native and item["surface"] == "event":
                 rewritten = _rewrite_native_hook_guide(item, rewritten, rewrites)
             _write_private(target, rewritten)
@@ -865,7 +876,7 @@ def compile_items(items: list[dict[str, Any]], destination: pathlib.Path, host: 
     if always:
         instruction_parts.append("## Always in this environment")
         instruction_parts.append("")
-        instruction_parts.extend(_rewrite_resources(item["body"], rewrites).rstrip("\n") for item in always)
+        instruction_parts.extend(_rewrite_resources(item["body"], rewrites, item).rstrip("\n") for item in always)
         instruction_parts.append("")
     if router_path is not None:
         instruction_parts.append(f"Relevant procedures: {reference_root / 'router/relevant.md'}")

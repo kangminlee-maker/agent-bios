@@ -1552,6 +1552,11 @@ def review_wrapper_command(host: str, name: str) -> str | None:
     return str(path.absolute()) if path.is_file() and os.access(path, os.X_OK) else None
 
 
+def _codex_is_here(backend: Any) -> bool:
+    """Whether this machine has a Codex for the reviewer adapter, which starts `codex` by name."""
+    return shutil.which("codex") is not None or _resolves(backend)
+
+
 def host_dispatch_command(host: str, config: dict[str, Any]) -> str | None:
     """The absolute command that spawns a fresh, exactly-pinned, read-only session on
     `host`, or None when this machine cannot.
@@ -1561,8 +1566,10 @@ def host_dispatch_command(host: str, config: dict[str, Any]) -> str | None:
     named the reviewer's seat but never said how to reach it — the launched agent was
     told to run isolated passes on a model with no way to spawn them."""
     if host == "codex":
-        return review_wrapper_command("codex", "codex-run")
-    if host == "claude":
+        backend = config.get("backends", {}).get(host, {}).get("command", "")
+        return review_wrapper_command("codex", "codex-run") if _codex_is_here(backend) else None
+    # The adapter starts `claude` by name.
+    if host == "claude" and shutil.which("claude"):
         # The bare Claude backend remains a usable fallback without adapter receipts.
         adapter = review_wrapper_command("claude", "claude-run")
         if adapter is not None:
@@ -6051,10 +6058,12 @@ def resolve_command(value: str) -> str:
     if not isinstance(value, str) or not value:
         raise LaunchError(f"command must be a non-empty string, not {type(value).__name__}")
     expanded = os.path.expanduser(value)
-    if os.path.sep in expanded:
-        command = expanded if pathlib.Path(expanded).is_file() and os.access(expanded, os.X_OK) else None
-    else:
-        command = shutil.which(expanded)
+    # On Windows `which` looks at a path too, and finds `codex.cmd` for npm's `codex`, a shell script
+    # Windows does not start. A file without such a neighbour is a tool the session's shell can start.
+    path = os.path.sep in expanded
+    command = shutil.which(expanded) if os.name == "nt" or not path else None
+    if not command and path and pathlib.Path(expanded).is_file() and os.access(expanded, os.X_OK):
+        command = expanded
     if not command:
         raise LaunchError(f"executable not found: {value}")
     # Absolute, whatever spelling arrived: a relative `./bin/x` was validated and returned
@@ -6641,7 +6650,8 @@ def cross_native_command(plan: dict[str, Any]) -> str | None:
     """Absolute command a cross-family main dispatches to for native review, or
     None if unresolvable. Codex uses the active review adapter; Claude uses its backend."""
     if plan["review_host"] == "codex":
-        return review_wrapper_command("codex", "codex-run")
+        here = _codex_is_here(plan.get("review_backend", ""))
+        return review_wrapper_command("codex", "codex-run") if here else None
     try:
         return resolve_command(plan["review_backend"])
     except LaunchError:
@@ -8291,6 +8301,14 @@ def review_provider_options(
             if same
             else f"Different family from this session's main. Review runs on {host}."
         )
+        if method is None or method.capability is None:
+            if host_dispatch_command(host, config) is None:
+                leads_to = (
+                    "this reviewer is dropped" if method is not None
+                    else "the launch would stop" if same
+                    else "the review falls back to this session's main"
+                )
+                note = f"No command on this machine starts a reviewer on {host}: {leads_to}."
         serves = servable is None or host in servable
         reason = "" if serves else (blanket or f"{unservable}{host!r}")
         rank = (
@@ -12024,7 +12042,8 @@ def _cross_review_route(
     # that dispatches nothing.
     if effective:
         parts = [
-            f"Cross-family review: this main is {main_family}; run EVERY review route on "
+            f"Cross-family review: this main is {main_family}; when review gates fire and when "
+            f"the user asks for a review, run EVERY review route on "
             f"{review_family} ({review_host}) models. Do not use your own same-family "
             "subagents for primary review — they are the delegation/fallback floor only.",
             f"Reviewer tier bindings ({review_host}): {review_bindings}.",
@@ -12056,8 +12075,9 @@ def _cross_review_route(
         parts.append(f"Unavailable cross-family route(s) at launch: {', '.join(dropped)}.")
     if floor == "native":
         parts.append(
-            "No cross-family route resolved at launch; using same-family native "
-            "subagent review labeled PROPOSED (family collapse)."
+            "No cross-family route resolved at launch: when review gates fire and when the user "
+            "asks for a review, use same-family native subagent review labeled PROPOSED (family "
+            "collapse)."
         )
     elif floor:
         parts.append(

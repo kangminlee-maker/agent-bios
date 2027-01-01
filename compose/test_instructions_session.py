@@ -471,8 +471,8 @@ class PinTests(unittest.TestCase):
         result = session.recover_activations(self.root, env=env)
         self.assertEqual(result, {'pinned': [fresh['requested_session_id']], 'pending': [pending['intent_id']]})
 
-    def _launch_fresh_claude(self, command, env):
-        with mock.patch.object(session, 'compose_argv', return_value=[]), \
+    def _launch_fresh_claude(self, command, env, argv=()):
+        with mock.patch.object(session, 'compose_argv', return_value=list(argv)), \
                 mock.patch.object(session, 'validate_claude_plugins'), \
                 contextlib.redirect_stderr(io.StringIO()) as err:
             status = session.launch(command, [], self.root, 'claude', self.snapshot, self.root, env)
@@ -490,6 +490,24 @@ class PinTests(unittest.TestCase):
         self.assertEqual(list((self.root / 'runtime/activations').glob('*/journal.json')), [])
         self.assertEqual(session.recover_activations(self.root, env=env), {'pinned': [], 'pending': []})
         self.assertTrue(self.path.is_dir())
+
+    def test_a_session_claude_started_in_the_background_is_said_to_run(self):
+        env = {'CLAUDE_CONFIG_DIR': str(self.root / 'native'), 'PATH': os.environ.get('PATH', '')}
+        fake = self.root / 'fake-claude'
+        fake.write_text('#!/bin/sh\nexit "${FAKE_STATUS:-0}"\n')
+        fake.chmod(0o755)
+        for option in ('--bg', '--background'):
+            status, err = self._launch_fresh_claude(str(fake), env, [option, 'task'])
+            self.assertEqual(status, 0)
+            self.assertIn('runs in the background with the instructions of this launch', err)
+            self.assertIn('claude attach', err)
+            self.assertNotIn('without creating', err)
+            self.assertEqual(list((self.root / 'runtime/activations').glob('*/journal.json')), [])
+        # One that failed, and the word behind the end of the options, which is a prompt.
+        for argv, failed in ((['--bg', 'task'], '1'), (['--', '--bg'], '0')):
+            status, err = self._launch_fresh_claude(str(fake), {**env, 'FAKE_STATUS': failed}, argv)
+            self.assertEqual(status, int(failed))
+            self.assertIn('exited without creating session', err)
 
     def test_a_new_session_pin_holds_the_launch_environment_it_was_started_with(self):
         native = self.root / 'recorded-launch'

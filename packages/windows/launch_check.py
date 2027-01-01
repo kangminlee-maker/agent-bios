@@ -283,6 +283,15 @@ def forwarded_prompts(start, env: dict[str, str], folder: Path, host: str = "cla
     return [f"{row['prompt']!r} with {row['path']} is {row['expected']}" for row in passed]
 
 
+def load_launcher():
+    """The launcher of this checkout, as a module."""
+    spec = importlib.util.spec_from_file_location("launcher_under_check", CONNECTION.with_name("agent-launch.py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def connection():
     """The module that writes the shell connection, as this checkout has it: the block's text and
     the off record are read from it."""

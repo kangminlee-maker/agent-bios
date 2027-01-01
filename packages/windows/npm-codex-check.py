@@ -65,6 +65,11 @@ def main() -> int:
         shim = shutil.which("codex", path=str(npm))
         program = host_platform.npm_codex_program(shim)
         assert program, {"no program in the package": sorted(str(path) for path in npm.rglob("codex.exe")), "shim": shim}
+        # The path without an extension names npm's shell script, which Windows does not start.
+        beside = Path(shim).with_suffix("")
+        assert beside.is_file(), sorted(path.name for path in npm.iterdir())
+        launcher = launch_check.load_launcher()
+        assert Path(launcher.resolve_command(str(beside))) == Path(program), launcher.resolve_command(str(beside))
         bios("install", "--non-interactive")
         rows = []
         for preset in launch_check.PRESETS:

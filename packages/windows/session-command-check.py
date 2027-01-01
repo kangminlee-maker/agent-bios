@@ -9,7 +9,6 @@ in Windows PowerShell, PowerShell 7 and Git Bash, and compares the words the pro
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -19,18 +18,11 @@ import sys
 import tempfile
 import venv
 
-ROOT = Path(__file__).resolve().parents[2]
+import launch_check
+
 ECHO = "import json, sys\nsys.stdout.reconfigure(encoding='utf-8')\nprint(json.dumps(sys.argv[1:]))\n"
 FOLDERS = ("plain", "My Name", "민수 폴더", "O'Brien & Co", "a$HOME (x86)", "it’s, 100%", "O'Brien $HOME")
 WORDS = ("--run-reviewer", "codex", "claude-opus[1m]", "a b", "@x", "a;b", "#x", "-a.b", "$HOME", "한글", "team's")
-
-
-def launcher():
-    spec = importlib.util.spec_from_file_location("launcher_session_command_check", ROOT / "launch/agent-launch.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def shells() -> dict[str, list[str]]:
@@ -45,7 +37,7 @@ def shells() -> dict[str, list[str]]:
 
 
 def main() -> int:
-    module, rows = launcher(), []
+    module, rows = launch_check.load_launcher(), []
     with tempfile.TemporaryDirectory(prefix="agent-bios commands ", ignore_cleanup_errors=True) as temporary:
         for name in FOLDERS:
             folder = Path(temporary).resolve() / name

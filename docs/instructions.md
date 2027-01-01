@@ -73,7 +73,10 @@ and imported items retain their applicable host/project scope. Turning an item o
 or identity, and old snapshots and session pins remain intact. Choices survive
 updates and content restoration; full reset returns to installed defaults.
 Enabling a removed item requires Restore/Recover first. A guide switched off is
-marked in its referring rule, without automatically changing that rule. Native
+marked in its referring rule, without automatically changing that rule; the text a
+session reads names the guide and says to go on without it. A guide of your own that an
+edited item names by its path in the host's home stays named, unless it has the name of a
+shipped guide: give yours another name. Native
 hook/agent opt-in, trust, host support, and promotion rules still apply: a checked
 item is a projection choice, not proof of execution. This does not block host
 global/project instructions or a tool from opening a file independently.

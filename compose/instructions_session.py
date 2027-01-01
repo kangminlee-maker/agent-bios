@@ -1544,9 +1544,17 @@ def _exit_status(returncode):
     return 128 - returncode if returncode < 0 else returncode
 
 
-def _settle_exited_claude(state_root, record, requested_id, env):
+def _in_background(argv):
+    """Whether Claude Code is asked to start the session in the background, where it gives the session
+    an id of its own and returns at once."""
+    options = argv[:argv.index('--')] if '--' in argv else argv
+    return any(option in ('--bg', '--background') for option in options)
+
+
+def _settle_exited_claude(state_root, record, requested_id, env, background=False):
     """After Claude exited with its session unpinned: pin the transcript, keep the activation where a
-    transcript may exist, and close it otherwise."""
+    transcript may exist, and close it otherwise. `background` is a session Claude went on with under
+    another id, which has no pin."""
     if record['state'] != 'PREPARED':
         return
     # The transcript may land between the last poll and the exit.
@@ -1580,6 +1588,11 @@ def _settle_exited_claude(state_root, record, requested_id, env):
         print(f"agent-bios: Claude exited without creating session {requested_id}; "
               f"activation {record['intent_id']} {left}: {exc}", file=sys.stderr)
     else:
+        if background:
+            print("agent-bios: the session runs in the background with the instructions of this launch, under "
+                  "the id Claude printed. Open it with `claude attach`: --resume-session does not know it.",
+                  file=sys.stderr)
+            return
         print(f"agent-bios: Claude exited without creating session {requested_id}; "
               f"activation {record['intent_id']} closed.", file=sys.stderr)
 
@@ -1696,7 +1709,7 @@ def launch(command, argv, state_root, host, snapshot, cwd=None, env=None, resume
                 child.wait(timeout=5)
     status = _exit_status(child.returncode)
     try:
-        _settle_exited_claude(state_root, record, requested_id, env)
+        _settle_exited_claude(state_root, record, requested_id, env, status == 0 and _in_background(argv))
     except (OSError, RuntimeError, ValueError) as exc:
         print(f"agent-bios: the record of Claude session {requested_id} could not be kept: "
               f"{type(exc).__name__}: {exc}; activation {record['intent_id']} stays pending.", file=sys.stderr)

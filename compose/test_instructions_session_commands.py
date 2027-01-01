@@ -111,6 +111,57 @@ class RegisteredToolTests(unittest.TestCase):
         self.assertIn("<< proof >>", self.render("<< {command} >>", "proof"))
 
 
+class ReviewerReachTests(unittest.TestCase):
+    """A reviewer a wrapper starts is there where the wrapper and the CLI it calls are."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.wrapper = self.root / "bin/codex-run"
+        (self.root / "path").mkdir()
+        self.program(self.wrapper)
+        patched = mock.patch.dict(os.environ, {"CODEX_HOME": str(self.root), "PATH": str(self.root / "path"),
+                                               "AGENT_BIOS_PRIVATE_INSTRUCTIONS": "0"})
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.config = launcher.load_config(SHIPPED)
+
+    def program(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\n")
+        path.chmod(0o755)
+
+    def note(self, provider, main="anthropic", method=None):
+        return next(option.description for option in launcher.review_provider_options(self.config, main, method)
+                    if option.value == provider)
+
+    def test_a_backend_that_is_not_on_path_keeps_the_reviewer_of_its_host(self):
+        self.program(self.root / "opt/codex")
+        self.config["backends"]["codex"]["command"] = str(self.root / "opt/codex")
+        plan = {"review_host": "codex", "review_backend": str(self.root / "opt/codex")}
+        self.assertEqual(launcher.cross_native_command(plan), str(self.wrapper))
+        self.assertEqual(launcher.host_dispatch_command("codex", self.config), str(self.wrapper))
+
+    def test_the_picker_says_what_an_unreachable_reviewer_leads_to(self):
+        self.assertIn("falls back to this session's main", self.note("openai"))
+        self.assertIn("the launch would stop", self.note("openai", main="openai"))
+        added = dataclasses.replace(launcher.load_review_methods(self.config)["codex-exec"], capability=None)
+        self.assertIn("this reviewer is dropped", self.note("openai", method=added))
+
+    def test_the_wrapper_alone_starts_no_reviewer(self):
+        plan = {"review_host": "codex", "review_backend": "codex"}
+        self.assertIsNone(launcher.cross_native_command(plan))
+        self.assertIsNone(launcher.host_dispatch_command("codex", self.config))
+        self.assertIn("No command on this machine starts a reviewer on codex", self.note("openai"))
+        self.assertNotIn("Review runs on codex", self.note("openai"))
+        self.program(self.root / "path/codex")
+        self.assertEqual(launcher.cross_native_command(plan), str(self.wrapper))
+        self.assertIn("Review runs on codex", self.note("openai"))
+        self.wrapper.unlink()
+        self.assertIn("No command on this machine starts a reviewer on codex", self.note("openai"))
+
+
 class RelativeBackendTests(unittest.TestCase):
     def load(self, command):
         with tempfile.TemporaryDirectory() as temporary:
