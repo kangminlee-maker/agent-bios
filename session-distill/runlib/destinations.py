@@ -2280,7 +2280,9 @@ def _self_test_body(failures, ran):
             "INVENTORY_FIXED_ROOT_ABSENT compose/no-such-writer.py")
     control("the line the destination is computed from is read from the WRITER's source, not from "
             "the table's 160-character excerpt of it",
-            "yes" if (source_line("compose/instructions_install.py", 327) or "").endswith(
+            "yes" if (source_line("compose/instructions_install.py", next(
+                entry["derived_at_line"] for row in writers() if row["writer"] == "compose/instructions_install.py"
+                for entry in row["fixed_roots"])) or "").endswith(
                 ".expanduser()") else "the excerpt is what was read", "yes")
     control("and a multi-line statement is read to where its parentheses balance, because one line "
             "of it establishes nothing",

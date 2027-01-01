@@ -390,8 +390,8 @@ def main(argv: Sequence[str] | None = None, *, bundled_ui: bool = False) -> int:
     raw = [value for value in raw if value != "--json"]
     args = parser.parse_args(raw)
     args.as_json = args.as_json or json_requested
-    store = InstructionsStore(args.repo, state_root=args.state_dir, user_root=args.user_dir)
     try:
+        store = InstructionsStore(args.repo, state_root=args.state_dir, user_root=args.user_dir)
         if args.command is None:
             if sys.stdin.isatty() and sys.stdout.isatty():
                 if bundled_ui:

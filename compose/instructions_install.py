@@ -87,6 +87,7 @@ if __name__ == "__main__":
 
 from instructions_transaction import (
     environment_value,
+    require_absolute,
     _valid_release,
     TransactionError,
     guard_pending,
@@ -323,6 +324,7 @@ class InstructionsInstaller:
     def __init__(self, repo: Path, environ: dict[str, str] | None = None):
         self.repo = Path(repo).resolve()
         self.env = dict(os.environ if environ is None else environ)
+        require_absolute(self.env)
         home = Path(self.env.get("HOME", str(Path.home()))).expanduser()
         self.state_root = Path(self.env.get("AGENT_BIOS_STATE_DIR", str(home / ".local/share/agent-bios"))).expanduser()
         self.user_root = Path(environment_value(self.env, "AGENT_BIOS_INSTRUCTIONS_DIR", "AGENT_BIOS_CORPUS_DIR", str(home / ".config/agent-bios/corpus"))).expanduser()
@@ -746,6 +748,7 @@ class InstructionsInstaller:
     def _shell_report(self, unconnected: list[dict[str, str]] | None = None) -> dict[str, Any]:
         """The shell connection as it stands, read without writing.
 
+        `shell` is the shell a connection on this system is in, whichever one the caller ran from.
         `state` is connected, off (the person turned it off), none (the person's shell has no
         connection) or not_connected. `startup_paths` are the startup files that hold the block,
         and `unconnected` says, for each shell left out, which one and why: its execution policy
@@ -753,8 +756,10 @@ class InstructionsInstaller:
         """
         rows = list(unconnected or [])
         paths: list[str] = []
+        shell = "PowerShell" if WINDOWS else "zsh"
         try:
             manager = self._shell_manager()
+            shell = "PowerShell" if manager.windows else "zsh"
             status, choice = manager.status(), manager.choice()
             paths = list(status.get("startup_paths", []))
             if status.get("enabled"):
@@ -765,12 +770,11 @@ class InstructionsInstaller:
                 state = "none"
             else:
                 state = "not_connected"
-                rows = rows or [{"shell": "PowerShell" if manager.windows else "zsh", "why": "failed",
-                                 "detail": str(message)} for message in status.get("needs_action", [])]
+                rows = rows or [{"shell": shell, "why": "failed", "detail": str(message)} for message in status.get("needs_action", [])]
         except (InstallError, OSError, RuntimeError, ValueError) as exc:
             state = "not_connected"
-            rows = rows or [{"shell": "PowerShell" if WINDOWS else "zsh", "why": "failed", "detail": str(exc)}]
-        return {"state": state, "startup_paths": paths, "unconnected": rows}
+            rows = rows or [{"shell": shell, "why": "failed", "detail": str(exc)}]
+        return {"shell": shell, "state": state, "startup_paths": paths, "unconnected": rows}
 
     def _connect_shell(self) -> dict[str, Any]:
         """Connect the person's shell where the record holds no choice, and report the connection.
@@ -2217,9 +2221,9 @@ def main(argv: list[str] | None = None) -> int:
     reset.add_argument("--yes", action="store_true")
     reset.add_argument("--expected-revision", help="reset preview generation to accept")
     args = parser.parse_args(argv)
-    installer = InstructionsInstaller(Path(args.repo) if args.repo else Path(__file__).resolve().parent.parent)
     interactive = False
     try:
+        installer = InstructionsInstaller(Path(args.repo) if args.repo else Path(__file__).resolve().parent.parent)
         if args.command in {"install", "onboard"}:
             if args.with_capabilities:
                 raise InstallError("--with is not an option here; use --interactive to select dependency installation")

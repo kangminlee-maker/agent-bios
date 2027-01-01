@@ -52,6 +52,26 @@ def environment_value(env, canonical: str, legacy: str, default=None):
     return current if current is not None else previous if previous is not None else default
 
 
+STATE_DIR_VARIABLES = ("AGENT_BIOS_STATE_DIR",)
+INSTRUCTIONS_DIR_VARIABLES = ("AGENT_BIOS_INSTRUCTIONS_DIR", "AGENT_BIOS_CORPUS_DIR")
+
+
+def require_absolute(env, names=STATE_DIR_VARIABLES + INSTRUCTIONS_DIR_VARIABLES) -> None:
+    """Refuse a private root one of the variables `names` gives as a relative path, an empty value among them.
+
+    A session's commands inherit the variable and run in folders of their own, so a relative
+    root names one store for the launch and another for a `learn` inside the session.
+    """
+    for name in names:
+        value = env.get(name)
+        if value is None:
+            continue
+        path = Path(value).expanduser()
+        if not path.is_absolute():
+            meant = f", or set it to {path.resolve()}" if value else ""
+            raise TransactionError(f"{name} must be an absolute path: unset it for the default place{meant}")
+
+
 def reject_symlink_ancestors(path: Path) -> None:
     """Refuse redirected user paths, allowing only macOS's fixed system aliases.
 

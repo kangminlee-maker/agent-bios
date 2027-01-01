@@ -111,7 +111,7 @@
       "writes_without_override": "install_roots",
       "fixed_roots": [
         {
-          "derived_at_line": 327,
+          "derived_at_line": 330,
           "root": "self.user_root = Path(environment_value(self.env, \"AGENT_BIOS_INSTRUCTIONS_DIR\", \"AGENT_BIOS_CORPUS_DIR\", str(home / \".config/agent-bios/corpus\"))).expanduser()"
         }
       ],
@@ -188,7 +188,7 @@
       "writes_without_override": "install_roots",
       "fixed_roots": [
         {
-          "derived_at_line": 388,
+          "derived_at_line": 389,
           "root": "self.user_root = Path(user_root or environment_value(os.environ,"
         }
       ],
@@ -301,7 +301,7 @@
       "writes_without_override": "install_roots",
       "fixed_roots": [
         {
-          "derived_at_line": 10401,
+          "derived_at_line": 10407,
           "root": "INSTRUCTIONS_STATUS_PATH = pathlib.Path("
         }
       ],

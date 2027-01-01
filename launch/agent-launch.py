@@ -1874,7 +1874,7 @@ def run_reviewer_command(host: str, model: str, effort: str, config_path: pathli
             file=sys.stderr,
         )
     session = app_defaults_module() if host == "claude" else None
-    excluded = session.app_default_delivery(app_defaults_state_root())[0] if session else None
+    excluded = session.app_default_delivery(private_state_root())[0] if session else None
     signals = TerminationSignals()
     folder = None
     process = None
@@ -6041,8 +6041,14 @@ def app_defaults_module():
     return instructions_session
 
 
-def app_defaults_state_root() -> pathlib.Path:
-    return pathlib.Path(os.environ.get("AGENT_BIOS_STATE_DIR", str(pathlib.Path.home() / ".local/share/agent-bios"))).expanduser()
+def private_state_root() -> pathlib.Path:
+    """The state directory, by the rule of compose/instructions_transaction.py `require_absolute`."""
+    root = pathlib.Path(os.environ.get("AGENT_BIOS_STATE_DIR", str(pathlib.Path.home() / ".local/share/agent-bios"))).expanduser()
+    value = os.environ.get("AGENT_BIOS_STATE_DIR")
+    if value is not None and not root.is_absolute():
+        meant = f", or set it to {root.resolve()}" if value else ""
+        raise LaunchError(f"AGENT_BIOS_STATE_DIR must be an absolute path: unset it for the default place{meant}")
+    return root
 
 
 def session_start_args(host: str, args: list[str], state_root: pathlib.Path | None = None) -> list[str]:
@@ -6052,7 +6058,7 @@ def session_start_args(host: str, args: list[str], state_root: pathlib.Path | No
     session = app_defaults_module() if host == "claude" else None
     if session is None:
         return args
-    return session.app_default_session_args(args, state_root or app_defaults_state_root())
+    return session.app_default_session_args(args, state_root or private_state_root())
 
 
 def exec_backend(command: str, args: list[str], env: dict[str, str] | None = None) -> NoReturn:
@@ -6078,7 +6084,7 @@ def private_instructions_enabled() -> bool:
     explicit = _instructions_environment("AGENT_BIOS_PRIVATE_INSTRUCTIONS", "AGENT_BIOS_PRIVATE_CORPUS")
     if explicit is not None:
         return explicit == "1"
-    state = pathlib.Path(os.environ.get("AGENT_BIOS_STATE_DIR", str(pathlib.Path.home() / ".local/share/agent-bios"))).expanduser()
+    state = private_state_root()
     return (state / "runtime/private-install.json").is_file()
 
 
@@ -6089,7 +6095,7 @@ def instructions_package_root() -> pathlib.Path:
     source = pathlib.Path(__file__).resolve().parents[1]
     if any((source / "compose" / name).is_file() for name in ("instructions_store.py", "corpus_store.py")):
         return source
-    state = pathlib.Path(os.environ.get("AGENT_BIOS_STATE_DIR", str(pathlib.Path.home() / ".local/share/agent-bios"))).expanduser()
+    state = private_state_root()
     try:
         root = pathlib.Path(json.loads((state / "runtime/private-install.json").read_text())["package_root"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -13399,6 +13405,13 @@ def main(argv: list[str], *, bundled_ui: bool = False) -> int:
         store = instructions_store()
         import instructions_session
         instructions_session.raise_on_termination()
+        if args.dry_run:
+            native, folder = instructions_session.preview_resume(
+                command, store.state_root, args.host, args.resume_session,
+                environment_without_review_settings())
+            print(f"  Resumes in     {folder}")
+            print(json.dumps(native, ensure_ascii=False))
+            return 0
         # The resumed session's review settings are the ones its pin recorded, so a value
         # this process inherited from another session stays out.
         return instructions_session.launch(command, [], store.state_root, args.host, {},

@@ -6,9 +6,9 @@ generated `.mcpb` bundle whose server calls the session operations here.
 """
 from __future__ import annotations
 try:
-    from host_platform import cli_argv, create_junction, python_argv, redirected, runtime_environment
+    from host_platform import cli_argv, create_junction, python_argv, redirected, rename_folder, runtime_environment
 except ImportError:
-    from .host_platform import cli_argv, create_junction, python_argv, redirected, runtime_environment
+    from .host_platform import cli_argv, create_junction, python_argv, redirected, rename_folder, runtime_environment
 
 import argparse
 import contextlib
@@ -35,13 +35,13 @@ try:
     from instructions_session import (APP_DEFAULTS_BLOCK_CLOSE, APP_DEFAULTS_BLOCK_OPEN, APP_DEFAULTS_RECORD,
                                       APP_DEFAULTS_TEXT, SessionError, tier_file)
     from instructions_store import InstructionsStore, InstructionsStoreError
-    from instructions_transaction import (environment_value, TransactionError, confirmed_release, guard_pending,
+    from instructions_transaction import (environment_value, require_absolute, TransactionError, confirmed_release, guard_pending,
                                     reject_symlink_ancestors, transaction_lock)
 except ImportError:
     from .instructions_session import (APP_DEFAULTS_BLOCK_CLOSE, APP_DEFAULTS_BLOCK_OPEN, APP_DEFAULTS_RECORD,
                                       APP_DEFAULTS_TEXT, SessionError, tier_file)
     from .instructions_store import InstructionsStore, InstructionsStoreError
-    from .instructions_transaction import (environment_value, TransactionError, confirmed_release, guard_pending,
+    from .instructions_transaction import (environment_value, require_absolute, TransactionError, confirmed_release, guard_pending,
                                      reject_symlink_ancestors, transaction_lock)
 
 
@@ -133,6 +133,7 @@ def _tree_digest(members: dict[str, bytes]) -> str:
 
 def _roots(environ: dict[str, str] | None) -> tuple[dict[str, str], Path, Path, Path]:
     env = dict(os.environ if environ is None else environ)
+    require_absolute(env)
     home = Path(env.get("HOME", str(Path.home()))).expanduser().absolute()
     state = Path(env.get("AGENT_BIOS_STATE_DIR", str(home / ".local/share/agent-bios"))).expanduser().absolute()
     user = Path(environment_value(env, "AGENT_BIOS_INSTRUCTIONS_DIR", "AGENT_BIOS_CORPUS_DIR", str(home / ".config/agent-bios/corpus"))).expanduser().absolute()
@@ -311,7 +312,7 @@ class AppBridge:
                         path.parent.mkdir(parents=True, exist_ok=True)
                         path.write_bytes(data)
                         path.chmod(0o600)
-                    os.replace(temporary, generation)
+                    rename_folder(temporary, generation, replace=True)
                 finally:
                     if temporary.exists():
                         shutil.rmtree(temporary)
@@ -1605,9 +1606,9 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args([token for token in raw if token != "--json"])
     env = dict(os.environ)
     if args.state_dir is not None:
-        env["AGENT_BIOS_STATE_DIR"] = str(args.state_dir)
+        env["AGENT_BIOS_STATE_DIR"] = str(args.state_dir.expanduser().absolute())
     if args.user_dir is not None:
-        env["AGENT_BIOS_INSTRUCTIONS_DIR"] = str(args.user_dir)
+        env["AGENT_BIOS_INSTRUCTIONS_DIR"] = str(args.user_dir.expanduser().absolute())
     try:
         if args.command == "session":
             manager = AppSessions(args.repo, env, host=args.host)

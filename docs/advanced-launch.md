@@ -107,7 +107,9 @@ uninstall remove the connection and its record.
 The completion summary of an install says what it did: the startup file it wrote and
 how to remove the connection; that you turned it off and how to restore it; that your
 shell has no connection, with `agent-launch claude` as the command to type (bash,
-fish, cmd.exe, Git Bash); or why it did not connect. A connection install cannot make
+fish); or why it did not connect. On Windows it names PowerShell as the shell the
+connection is in, whichever shell ran the install, and the command to type in the two
+that have none: `agent-launch claude` in cmd.exe, `agent-launch.cmd claude` in Git Bash. A connection install cannot make
 — a startup file that is a symlink, a managed block that was edited — leaves the
 install a success and is reported with its reason and `agent-bios shell restore`.
 

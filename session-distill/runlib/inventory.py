@@ -2670,7 +2670,11 @@ def host_homes(environ=None, repo=REPO):
     A checkout without that file refuses rather than returning a shorter list: protection that cannot
     be resolved must not quietly become protection of less."""
     module = install_module(repo)
-    installer = module.InstructionsInstaller(repo, dict(os.environ if environ is None else environ))
+    # The private roots have their own resolution (`configured_roots`), and the installer refuses a
+    # relative one; the homes asked for here do not turn on them.
+    roots = {STATE_DIR_VAR, CORPUS_DIR_VAR, "AGENT_BIOS_CORPUS_DIR"}
+    installer = module.InstructionsInstaller(repo, {name: value for name, value in (
+        os.environ if environ is None else environ).items() if name not in roots})
     return [installer.claude_root, installer.codex_root]
 
 
@@ -12180,6 +12184,9 @@ def self_test():
                   [str(root) for root in host_homes(moved_env)]
                   == [moved_env["CLAUDE_CONFIG_DIR"], moved_env["CODEX_HOME"]],
                   f"{[str(root) for root in host_homes(moved_env)]}")
+            check("and they are answered under private-root variables the installer refuses",
+                  host_homes({**moved_env, STATE_DIR_VAR: "", CORPUS_DIR_VAR: "relative",
+                              "AGENT_BIOS_CORPUS_DIR": "other"}) == host_homes(moved_env))
             # The rule has one owner. Nothing this module EXECUTES may name either variable — a string
             # literal is how a second copy of the rule would read. Prose that explains the rule is not a
             # copy of it, so docstrings are excluded by construction rather than by a text search, and
