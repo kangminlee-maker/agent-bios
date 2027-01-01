@@ -186,8 +186,14 @@ class ReviewWrapperResolutionTests(unittest.TestCase):
             decoy.write_text("#!/bin/sh\nexit 99\n")
             decoy.chmod(0o755)
             self.native[name] = decoy
+        # The CLI each wrapper starts by name.
+        for host in ("codex", "claude"):
+            program = self.root / "programs" / host
+            program.parent.mkdir(exist_ok=True)
+            program.write_text("#!/bin/sh\nexit 99\n")
+            program.chmod(0o755)
         self.env = {
-            "HOME": str(self.root / "home"), "PATH": os.environ["PATH"],
+            "HOME": str(self.root / "home"), "PATH": os.pathsep.join([str(self.root / "programs"), os.environ["PATH"]]),
             "CODEX_HOME": str(self.root / "codex"),
             "CLAUDE_CONFIG_DIR": str(self.root / "claude"),
             "AGENT_BIOS_PRIVATE_INSTRUCTIONS": "1",

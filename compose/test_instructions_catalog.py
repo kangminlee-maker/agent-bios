@@ -204,6 +204,33 @@ class InstructionsCatalogTests(unittest.TestCase):
                 self.assertNotIn("${CLAUDE_CONFIG_DIR:-$HOME/.claude}/guides/", emitted)
                 self.assertNotIn("${CODEX_HOME:-$HOME/.codex}/guides/", emitted)
 
+    def test_a_guide_left_out_is_named_without_the_path_of_another_installation(self) -> None:
+        kept = [copy.deepcopy(item) for item in self.catalog["items"] if item["item_id"] != "guide-review-request"]
+        # A shipped rule the person edited to name a guide of their own.
+        edited = next(item for item in kept if item["kind"] == "rule" and item["surface"] == "always")
+        theirs = "Read `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/guides/team-style.md` first."
+        kept[kept.index(edited)] = update_content(edited, {"body": edited["body"].rstrip("\n") + " " + theirs + "\n"})
+        self.assertEqual(len(kept), len(self.catalog["items"]) - 1)
+        mine = "- Mine: `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/guides/review-request.md`\n"
+        own = {"package_id": "@local/personal", "item_id": "own", "title": "Own", "surface": "always",
+               "tier": "domain", "domains": ["personal"], "kind": "rule",
+               "body": mine, "members": {"rule.md": mine},
+               "origin": {"source_path": "personal/own.md"}}
+        for host in ("claude", "codex"):
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as temp:
+                destination = pathlib.Path(temp) / "private-snapshot"
+                compiled = compile_items([*kept, own], destination, host)
+                texts = {path: (destination / path).read_text(encoding="utf-8") for path in compiled["files"]}
+                said = "`review-request.md` (a guide this selection leaves out: go on without it)"
+                self.assertIn(f"read and use {said} as a scoped extension", compiled["instruction_text"])
+                self.assertIn(theirs, compiled["instruction_text"])
+                naming = [path for path, text in texts.items() if said in text]
+                self.assertTrue(any("guide-coding-staged-workflow" in path or "guide-review-defect-criteria" in path
+                                    for path in naming), naming)
+                # A person's own rule names a file of theirs, and stays as they wrote it.
+                left = [line for text in texts.values() for line in text.splitlines() if "/guides/review-request.md" in line]
+                self.assertTrue(left and all(line.startswith("- Mine: ") for line in left), left)
+
     def test_shared_router_keeps_sibling_after_removal(self) -> None:
         def guide(item_id: str, title: str) -> dict:
             return {

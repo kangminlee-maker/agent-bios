@@ -32,7 +32,9 @@ receives no automatic agent-bios content; the user's own native global and proje
 instructions still follow the host's normal loading rules. `--resume-session ID`
 loads the recorded host/session pin rather than resolving current defaults; with
 `--dry-run` it prints the command that resume would start and the folder it would
-start it in, and starts nothing.
+start it in, and starts nothing. A Claude session started with `--bg` runs with the
+launch's instructions under an id of Claude's own and has no pin: open it with
+`claude attach`.
 
 [App defaults](advanced-launch.md#app-defaults) are the opt-in exception: while they
 are on for a host, its sessions read the saved selection and are offered one preset's

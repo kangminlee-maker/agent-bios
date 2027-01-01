@@ -389,26 +389,13 @@ file. The line that names them is one both shells read (`_windows_words`, held t
 launcher and need no wrapper. Derived from the code; not run on Windows.
 
 Command Prompt reads neither the quotes nor the `/` of such a line. Codex falls back to it where a machine has no
-PowerShell.
+PowerShell. Two words have no form that PowerShell reads as one: a tool registered by a NAME that holds a space,
+which is a quoted first word, and an argument that is no path and holds both `'` and `$`.
 
 Alternatives:
 
 - Have these routes name the launcher's own runner on Windows, as the preset rows do.
 - Report the wrappers as unavailable on native Windows, which leaves the routes to their fallback.
-
-## F-54 — an extensionless npm shim is accepted as a backend path on native Windows
-
-`resolve_command` accepts a configured path that has a separator when the file exists and
-`os.access(path, os.X_OK)` holds, and on Windows that call does not say whether the file can be started. npm
-writes `codex`, `codex.cmd` and `codex.ps1` side by side, and the first is a shell script. A backend set to that
-path makes the seat available and is then handed to `Popen`, which cannot start it. A bare command name
-resolves through `PATHEXT` and is unaffected. Derived from the code; not run on Windows.
-
-Alternatives:
-
-- On Windows accept a path only with an extension in `PATHEXT`, and try those extensions for a path that has
-  none.
-- Decide availability by starting the CLI with `--version`, once per launch.
 
 ## F-56 — a reviewer runner stopped without a turn leaves its folder and its CLI
 
@@ -435,34 +422,15 @@ Alternatives:
 - Take the host from the row's binding, as the launcher does.
 - Have the real mode read the mechanism the launcher resolved for the row and resolve none itself.
 
-## F-59 — a rule keeps naming a guide that is switched off
-
-A guide, the rule that names it and a skill are items a user selects one by one (`compose/domains.json`). The
-instructions compiler rewrites a guide's path to the private copy only for a guide that is selected
-(`compose/instructions_catalog.py` `_resource_rewrites`). With `guide-review-request` off and the rule that
-names it on, the session's instructions keep
-`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/guides/review-request.md`, a path outside the private store, which a
-private installation does not write. The `deep-review` skill and the named deep route send a session to the
-guide where its instructions name it, so that session is sent to that path. Where no file is there the read
-fails and the procedure is what the session has. Where a file is there, left by a global installation, the
-session reads it: the guide its user switched off, in whatever version that file holds. The same holds for
-every guide a rule names. Two reviewers reproduced it on an installation with `builder-base` selected and
-that guide switched off, one of them with a file placed at the kept path, which the session's path then
-read; read here from the compiler.
-
-Alternatives:
-
-- Switching a guide off switches off the rules that name it, or asks about them.
-- The compiler leaves out a rule's sentence that names a guide that is not selected.
-- A selection is refused while a selected rule names a guide that is off.
-
 ## F-60 — a review template that quotes `{command}` owns what the shell reads in the path
 
 Where a registered review method writes `{command}` without quotes, as a word of its own, the launcher fills in
 the word the shell reads as the tool's path (`launch/agent-launch.py` `render_review_method`). In quotes or inside
 other text the command goes in as the profile spells it, because the launcher cannot tell a shell word from a JSON
 value or a nested command. So with `"{command}"` a `$NAME` in the path is expanded, which can start another
-program, a leading `~` stays a `~`, and on native Windows PowerShell takes the quoted first word for text. The
+program, a leading `~` stays a `~`, and on native Windows PowerShell takes the quoted first word for text. Only
+quotes that touch the slot count: with spaces around it inside a longer quoted text it is still written for the
+shell, which breaks a JSON value where the path holds a `'`. The
 shipped templates write the slot without quotes, and `docs/advanced-launch.md` says to.
 
 Alternatives:
@@ -470,74 +438,38 @@ Alternatives:
 - Refuse, by name, a template that quotes `{command}`. It would stop methods that work today.
 - Give a template a second slot for the path as plain text, and make `{command}` always the shell's word.
 
-## F-61 — a cross-family native launch does not say when its review runs
+## F-62 — a Claude session started in the background cannot be resumed by its pin
 
-Each reviewing setup's sentence in `REVIEW_SETUPS` names its occasion, "when review gates fire", and a
-same-family launch carries the sentence. A cross-family launch of `native-panel` renders its review section
-in `_cross_review_route` and leaves the sentence out: with the dispatcher available it says to run every
-review route on the other family's models and how to dispatch one, and on the native floor it says
-same-family subagent review is used. A session of the deep setup whose contract stated its procedure and no
-occasion reviewed a change alone when asked for a review
-(`design/review-process-learnings/2026-12-26T1241--9e13f0d--deep-review-one-procedure.md`), so a session of
-this launch may do the same; no session was run on it. No shipped preset selects `native-panel`; the Custom
-menu reaches it. Two reviewers read it from the contracts both hosts render and from the seven such cases
-in `gates/goldens/review-matrix.json`.
+With `--bg` (`--background`) among the forwarded arguments, Claude Code 2.1.358 gives the session an id of its
+own and returns at once. The session runs with the instructions the launch composed, and the launch says so
+(`compose/instructions_session.py` `_settle_exited_claude`); nothing pins it, so `--resume-session` does not know
+it, and `claude attach` opens it. A `--resume` among the forwarded arguments is Claude's own option, which the
+launcher passes on unread behind a new `--session-id`; that was not run.
+
+Not run: `--tmux`, a session dispatched from `claude agents`, and a foreground session moved to the background
+before its first turn, whose transcript could appear after the launch has closed the activation.
 
 Alternatives:
 
-- `_cross_review_route` opens the native dispatch with the occasion, in the words the setup's sentence uses.
-- The cross-family section carries a sentence of its own for the setup, which names the other family's
-  reviewers and the occasion.
-- The `native-panel` setup leaves the menu, as no shipped preset selects it.
+- Pin the id the host reports. `claude agents --json` lists the full ids with the folder and the start time.
+  Risk: that output becomes a contract, and two sessions started together in one folder cannot be told apart.
+- It stays.
 
-## F-62 — a Claude session started in the background is not tied to the instructions its launch chose
+## F-67 — a Codex that is not on PATH has no reviewer, and a SWEEP main lists a skill it may not use
 
-`launch` in `compose/instructions_session.py` starts Claude with `--session-id <id>` ahead of the
-forwarded arguments, waits for that process, and pins the activation once a transcript for that id
-appears. With `--bg` (`--background`) among the forwarded arguments, Claude Code 2.1.358 returns in
-about a second with exit 0, prints "--bg manages the session id; ignoring --session-id", and runs the
-session under an id of its own. No transcript ever carries the requested id, so the launch removes the
-activation and prints that Claude exited without creating a session, while that session runs with the
-instructions the launch composed. Nothing pins it: `launch` reads the pin of a session it is asked to
-resume, so a later `--resume-session` of the background session is refused, and the snapshot it runs
-from is retained for no session. A `--resume` among the forwarded arguments is Claude's own option,
-which the launcher passes on unread behind a new `--session-id`; that was not run. Before the
-removal was added the activation stayed pending on every later launch instead, with the same
-missing pin.
+The reviewer wrapper for Codex starts `codex` by name. Where a profile names Codex by an absolute path and PATH has
+no `codex`, the launch takes the reviewer for available (`launch/agent-launch.py` `_codex_is_here`) and the dispatch
+exits 127. Refusing it there stopped launches whose panel nobody had dispatched yet.
 
-Run once on macOS, hooks and tool servers off; the background session was stopped and removed
-afterwards. Not run: `--tmux`, a session dispatched from `claude agents`, and a foreground session
-moved to the background before its first turn, whose transcript could appear after the launch has
-closed the activation.
+A SWEEP main with `builder-base` selected lists the `deep-review` skill, while its contract and its tools allow
+no reviewing setup. The snapshot a session reads is made from the selection alone, which does not know the main's
+tier. A reviewer's reading.
 
 Alternatives:
 
-1. **Refuse the option.** `launch` stops when `--bg` or `--background` is among the forwarded Claude
-   arguments and says a background session cannot be tied to the chosen instructions. Risk: a list of
-   host options the launcher has to keep current.
-2. **Pin the id the host reports.** Read the short id Claude prints, resolve the full one through
-   `claude agents --json`, and pin that session. Risk: two host output formats become a contract.
-3. **Keep the activation and recover by transcript.** Leave the activation pending when the host
-   returned at once, and let recovery match a transcript by working directory and start time. Risk:
-   the match is a judgement, and the activation is closed a day later where nothing matches.
-
-## F-67 — a menu entry or a skill listing offers a review the launch cannot run
-
-- `native-panel` on a Claude main with the Codex CLI missing. Availability asks whether the `codex-run`
-  wrapper is there, and the wrapper calls `codex` from PATH. The menu and the launch summary say the
-  review runs cross-family, and the dispatch the contract names exits 127. On a Codex main the same
-  question resolves the Claude executable itself. Read from the code; a reviewer reproduced it.
-- The composable provider picker says "Review runs on codex" with `codex-run` absent, and the launch
-  then gives the panel to the main. A reviewer's run.
-- A SWEEP main with `builder-base` selected lists the `deep-review` skill, while its contract and its
-  tools allow no reviewing setup. A reviewer's reading.
-
-Alternatives:
-
-- Availability of a reviewer that a wrapper dispatches asks for the wrapper and for the CLI it calls,
-  and the picker reads the same answer.
-- The skill is left out of the listing for a main whose tier allows no reviewing setup.
-- It stays, with the fallback disclosed after the choice as now.
+- The launch hands the wrapper the program the profile names.
+- The launch leaves the skill out of the listing for a main whose tier allows no reviewing setup.
+- It stays.
 
 ## F-68 — three planted faults in the launcher pass the gate legs that cover them
 
@@ -634,7 +566,8 @@ named by what it holds, so launches with the same instructions and preset share 
 session needs its folder to be resumed. Nothing removes a folder no pin names, nor the staging
 folder, `.<digest>.staging-<id>`, that a reviewer's run had a launch leave beside them when it was
 killed while it wrote. A folder measured 28 KB on disk for `solo` and 116 KB for a preset that
-delegates.
+delegates. An installation in daily use held two such folders, 240 KB, beside 87 snapshots of 148 MB and
+136 pins on 2027-01-01.
 
 Alternatives:
 
