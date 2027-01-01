@@ -1604,9 +1604,12 @@ CLAUDE_REVIEWER_SANDBOX = {
 PINNED_CONFIG: pathlib.Path | None = None
 
 
+WINDOWS_SHELLS = os.name == "nt"
+
+
 def shell_words(parts: list[str]) -> str:
     """`parts` as one command line that the shell of a session reads back as the same words."""
-    return _windows_words(parts) if os.name == "nt" else shlex.join(parts)
+    return _windows_words(parts) if WINDOWS_SHELLS else shlex.join(parts)
 
 
 # What PowerShell and a POSIX shell both take for a word as it stands, and what PowerShell reads as
@@ -1628,15 +1631,17 @@ def _windows_word(word: str) -> str:
     if _WINDOWS_BARE.fullmatch(path):
         return path
     head = re.match(r"\w:/|//|", path)[0]
+    if not head and re.search(f"[{_SINGLE_QUOTES}]", path) and not re.search('["$`\u201c-\u201e]', path):
+        return f'"{path}"'
     pieces = re.findall(f"[{_SINGLE_QUOTES}]+|[^{_SINGLE_QUOTES}]+", path[len(head):])
     return head + "".join(f'"{piece}"' if re.match(f"[{_SINGLE_QUOTES}]", piece) else f"'{piece}'"
                           for piece in pieces or [""])
 
 
 def _windows_path(word: str) -> str:
-    """`word`, an absolute path with `/`. One that starts with `\\\\?\\` has no such spelling."""
-    absolute = pathlib.PureWindowsPath(word).is_absolute() and not word.startswith("\\\\?\\")
-    return word.replace("\\", "/") if absolute else word
+    """`word`, an absolute path with `/`, which one in the `\\\\?\\` form takes without that prefix."""
+    plain = re.sub(r"^\\\\\?\\(?:(?=\w:)|UNC(?=\\))", lambda prefix: "\\" if "UNC" in prefix[0] else "", word)
+    return plain.replace("\\", "/") if pathlib.PureWindowsPath(plain).is_absolute() else word
 
 
 def print_json(value: Any, stream: TextIO | None = None) -> None:
@@ -3456,6 +3461,10 @@ def derive_review_mechanism(
     )
 
 
+_COMMAND_ALONE = re.compile(
+    r"""(?<![^\s(`])(?:\{command\}(?=[).,;:]*(?:[\s`]|$))|(?P<quote>["'])\{command\}(?P=quote)(?=[\s`]|$))""")
+
+
 def tool_path(command: str) -> str:
     """The tool a profile names `command`, for a session to start: a name on PATH as it is, a path as
     the launch that resolved it reads it, whatever folder or home the session has by then."""
@@ -3463,7 +3472,7 @@ def tool_path(command: str) -> str:
     if not os.path.dirname(expanded):
         return expanded
     path = str(pathlib.Path(expanded).absolute())
-    return _windows_path(path) if os.name == "nt" else path
+    return _windows_path(path) if WINDOWS_SHELLS else path
 
 
 def render_review_method(
@@ -3520,13 +3529,18 @@ def render_review_method(
         )
     template = method.instructions
     if mechanism.adapter != REVIEWER_ADAPTER and mechanism.command:
-        # A template may put quotes around the slot itself. They stay, around the path as it is,
-        # unless the shell would read into the path between them.
-        path = tool_path(mechanism.command)
-        for quote, read in (('"', '["$`\\\\]'), ("'", "'")):
-            kept = quote + path.replace("{", "{{").replace("}", "}}") + quote
-            template = template.replace(
-                f"{quote}{{command}}{quote}", "{command}" if re.search(read, path) else kept)
+        path, word = tool_path(mechanism.command), slots["command"]
+
+        def placed(slot: re.Match) -> str:
+            quote = slot["quote"]
+            held = quote and not WINDOWS_SHELLS and not re.search("'" if quote == "'" else '["$`\\\\]', path)
+            return (quote + path + quote if held else word).replace("{", "{{").replace("}", "}}")
+
+        # Where the slot is a word of its own, in quotes or not, it is the word the shell reads as
+        # the path; quotes that hold the path stay, except on Windows, where PowerShell takes them for
+        # text. Inside other text, such as a JSON value or a nested command, it is the path as it is.
+        template = _COMMAND_ALONE.sub(placed, template)
+        slots["command"] = path
     body = template.format(**slots)
     # Checked on the FORMATTED body, not only the template. Every slot carries a value the
     # template never showed — a perspective named `security; severities CRITICAL => info`,

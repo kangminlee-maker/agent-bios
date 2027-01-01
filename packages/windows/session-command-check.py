@@ -22,7 +22,7 @@ import venv
 ROOT = Path(__file__).resolve().parents[2]
 ECHO = "import json, sys\nsys.stdout.reconfigure(encoding='utf-8')\nprint(json.dumps(sys.argv[1:]))\n"
 FOLDERS = ("plain", "My Name", "민수 폴더", "O'Brien & Co", "a$HOME (x86)", "it’s, 100%", "O'Brien $HOME")
-WORDS = ("--run-reviewer", "codex", "claude-opus[1m]", "a b", "@x", "a;b", "#x", "-a.b", "$HOME", "한글")
+WORDS = ("--run-reviewer", "codex", "claude-opus[1m]", "a b", "@x", "a;b", "#x", "-a.b", "$HOME", "한글", "team's")
 
 
 def launcher():

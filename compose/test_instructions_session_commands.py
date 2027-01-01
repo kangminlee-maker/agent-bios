@@ -42,6 +42,8 @@ class WindowsWordsTests(unittest.TestCase):
             line = self.words("C:\\" + name)
             self.assertRegex(line, "^C:/['\"]")
             self.assertEqual(shlex.split(line), ["C:/" + name])
+        self.assertEqual(self.words("x", "team's-model"), "x \"team's-model\"")
+        self.assertEqual(self.words("\\\\?\\C:\\My Name\\a.exe", "\\\\?\\UNC\\srv\\d\\a"), "C:/'My Name/a.exe' //srv/d/a")
         for word in ("claude-opus[1m]", "@x", "#x", "~x", "-a.b", "a%b", "a b"):
             self.assertEqual(self.words("x", word), f"x '{word}'")
 
@@ -78,14 +80,23 @@ class RegisteredToolTests(unittest.TestCase):
         self.tool("tools it's/a")
         for relative in ("tools$EDITION/proof", "my tools/proof", "tools it's/proof", "tools;x/proof"):
             tool = self.tool(relative)
-            for template in ("<<{command}>>", '<<"{command}">>', "<<'{command}'>>",
-                             """<<sh -c '"{command}" x'>>""" if relative == "my tools/proof" else "<<{command} x>>"):
+            for template in ("<< {command} >>", '<< "{command}" >>', "<< '{command}' >>",
+                             """<< sh -c '"{command}" x' >>""" if relative == "my tools/proof" else "<< {command} x >>"):
                 with self.subTest(tool=relative, template=template):
                     self.assertEqual(self.ran(self.render(template, tool)), tool)
 
-    def test_quotes_of_a_template_stay_where_the_path_is_plain_inside_them(self):
-        for template in ('send {{"tool": "{command}"}}', "send '{command}' on"):
+    def test_a_slot_inside_other_text_holds_the_path_as_it_is(self):
+        for template in ('send {{"tool": "{command}"}}', "send '{command}' on", 'run "{command}/run" now',
+                         'bash -c "\\"{command}\\" x"', """sh -c '"{command}" x'""", """sh -c 'exec "{command}" x'"""):
             self.assertIn(template.format(command="/my tools/proof"), self.render(template, "/my tools/proof"))
+        for template in ('send {{"tool": "{command}"}}', """sh -c '"{command}" x'""", "run {command}/run"):
+            self.assertIn(template.format(command="/a$b/proof"), self.render(template, "/a$b/proof"))
+
+    def test_a_quoted_slot_of_its_own_is_the_line_of_the_shells_on_windows(self):
+        line = "C:/'My Tools/proof.exe'"
+        with mock.patch.object(launcher, "WINDOWS_SHELLS", True):
+            for template in ('run "{command}" --json', "run '{command}' --json", "run {command} --json"):
+                self.assertIn(f"run {line} --json", self.render(template, r"C:\My Tools\proof.exe"))
 
     def test_the_tool_is_the_file_the_launch_found_behind_a_linked_folder(self):
         tool = self.tool("real/tools/proof")
@@ -93,20 +104,20 @@ class RegisteredToolTests(unittest.TestCase):
         (self.root / "link").symlink_to(self.root / "real/inner")
         spelled = str(self.root / "link") + "/../tools/proof"
         self.assertTrue(os.path.samefile(launcher.resolve_command(spelled), tool))
-        self.assertTrue(os.path.samefile(self.ran(self.render("<<{command}>>", spelled)), tool))
+        self.assertTrue(os.path.samefile(self.ran(self.render("<< {command} >>", spelled)), tool))
 
     def test_a_home_path_is_the_one_the_method_was_resolved_by(self):
         tool = self.tool("tools/proof")
         with mock.patch.dict(os.environ, {"HOME": str(self.root)}):
-            for template in ("<<{command}>>", '<<"{command}">>'):
+            for template in ("<< {command} >>", '<< "{command}" >>'):
                 self.assertEqual(self.ran(self.render(template, "~/tools/proof"), HOME="/nowhere"), tool)
 
     def test_a_relative_tool_is_the_one_found_at_the_launch_and_a_name_stays_a_name(self):
         tool = self.tool("tools/proof")
         with contextlib.chdir(self.root):
-            row = self.render("<<{command}>>", "./tools/proof")
-        self.assertIn(f"<<{shlex.quote(tool)}>>", row)
-        self.assertIn("<<proof>>", self.render("<<{command}>>", "proof"))
+            row = self.render("<< {command} >>", "./tools/proof")
+        self.assertIn(f"<< {shlex.quote(tool)} >>", row)
+        self.assertIn("<< proof >>", self.render("<< {command} >>", "proof"))
 
 
 class RelativeBackendTests(unittest.TestCase):

@@ -26,10 +26,9 @@ The line names the program the launcher runs by, as before, so the code a sessio
 
 ## F-60: the launcher owns the quoting
 
-The tool's path is written as one word of the shell. A template that puts quotes around `{command}` itself keeps them,
-around the path as it is, unless the shell would read into the path between them, where the word takes their place:
-refusing such a template would stop a method that works, and the quotes can be part of a JSON value or of a nested
-command, which the review named. A path is made absolute where the launch resolves it, `~` included and `..` kept, since
+Where `{command}` is a word of its own in the template, in quotes or not, it becomes the word the shell reads as the
+path. Inside other text, a JSON value, a nested command or a longer path, the path goes in as it was, since only the
+author knows who reads it: two review rounds named templates that worked and broke under a rule that guessed. A path is made absolute where the launch resolves it, `~` included and `..` kept, since
 behind a linked folder `..` names another place than the text does; a name on `PATH` stays a name.
 
 ## F-55: refused when the profile is read
